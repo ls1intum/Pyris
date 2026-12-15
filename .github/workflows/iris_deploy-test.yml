@@ -17,9 +17,7 @@ concurrency: pyris-test
 
 jobs:
   select:
-    if: >-
-      github.repository == 'ls1intum/Pyris' && github.ref == 'refs/heads/main' &&
-      vars.PYRIS_DELIVERY_ENABLED == 'true' && vars.PYRIS_TEST_DEPLOY_ENABLED == 'true'
+    if: github.repository == 'ls1intum/Pyris' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.select.outputs.sha }}

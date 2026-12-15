@@ -25,13 +25,13 @@ jobs:
           persist-credentials: false
       - run: docker build --tag pyris:check .
 
-  # Keep both existing latest tags untouched. Enable only after package access is verified.
+  # Keep both existing latest tags untouched.
   publish:
     needs: build
     concurrency: pyris-image-publish
     if: >-
-      github.repository == 'ls1intum/Pyris' && vars.PYRIS_DELIVERY_ENABLED == 'true' &&
-      github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      github.repository == 'ls1intum/Pyris' && github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
