@@ -4,7 +4,7 @@ const sidebars: SidebarsConfig = {
   overviewSidebar: [
     { type: "doc", id: "overview/what-is-iris", label: "What is Iris?" },
     { type: "doc", id: "overview/architecture", label: "Architecture" },
-    { type: "doc", id: "overview/ecosystem", label: "EduTelligence Ecosystem" },
+    { type: "doc", id: "overview/ecosystem", label: "Artemis ecosystem" },
     { type: "doc", id: "overview/compatibility", label: "Compatibility" },
   ],
   studentSidebar: [

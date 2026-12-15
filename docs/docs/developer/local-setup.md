@@ -17,14 +17,14 @@ This guide walks you through setting up Iris for local development. By the end, 
 
 ## 1. Clone the Repository
 
-Iris lives inside the [Edutelligence monorepo](https://github.com/ls1intum/edutelligence):
+Clone the Pyris repository.
 
 ```bash
-git clone https://github.com/ls1intum/edutelligence.git
-cd edutelligence/iris
+git clone https://github.com/ls1intum/Pyris.git
+cd Pyris
 ```
 
-All subsequent commands assume you are inside the `iris/` directory.
+All subsequent commands assume you are from the repository root.
 
 ## 2. Install Dependencies
 
@@ -38,12 +38,10 @@ This creates a virtual environment and installs all production and development d
 
 ## 3. Set Up Pre-commit Hooks
 
-The repository uses [pre-commit](https://pre-commit.com/) for automated code quality checks. Install the hooks from the **monorepo root** (one level above `iris/`):
+Install [pre-commit](https://pre-commit.com/) separately, for example with `pipx install pre-commit`. Then install the hooks from the repository root.
 
 ```bash
-cd ..  # back to edutelligence root
 pre-commit install
-cd iris
 ```
 
 This ensures linters (`black`, `isort`, `pylint`, etc.) run automatically before each commit.
@@ -52,7 +50,7 @@ This ensures linters (`black`, `isort`, `pylint`, etc.) run automatically before
 
 If you use PyCharm:
 
-1. Open the `iris` folder as a new PyCharm project.
+1. Open the repository root as a PyCharm project.
 2. Go to **File > Settings > Project > Python Interpreter**.
 3. Click the gear icon and select **Add...**.
 4. Select **Poetry Environment** and choose the `poetry` executable.
@@ -143,7 +141,7 @@ See [Configuration](./configuration.md) for full details on all configuration pa
 Iris uses [Weaviate](https://weaviate.io/) as its vector database. Start it with Docker Compose:
 
 ```bash
-docker compose -f docker/weaviate.yml up -d
+WEAVIATE_BIND_ADDRESS=127.0.0.1 docker compose -f compose/weaviate.yml up -d
 ```
 
 This starts Weaviate on port `8001` (REST) and `50051` (gRPC) by default.
@@ -170,10 +168,10 @@ The server starts at [http://localhost:8000](http://localhost:8000). The interac
 
 ## 8. Docker Development Setup (Alternative)
 
-If you prefer to run everything in Docker:
+To run the application in Docker too, set `weaviate.host` to `weaviate` in `application.local.yml` and start the development profile.
 
 ```bash
-docker compose -f docker/pyris-dev.yml up --build
+WEAVIATE_BIND_ADDRESS=127.0.0.1 docker compose -f compose/pyris-dev.yml up --build
 ```
 
 This builds the Iris application and starts it alongside Weaviate. Local configuration files are mounted into the container for easy modification.
@@ -182,13 +180,14 @@ This builds the Iris application and starts it alongside Weaviate. Local configu
 
 ### Port Conflicts
 
-If Weaviate or the app fails to start due to port conflicts, change the ports:
+If the Weaviate host ports are in use, publish it on different ports.
 
 ```bash
-export PYRIS_PORT=8080
 export WEAVIATE_PORT=8002
 export WEAVIATE_GRPC_PORT=50052
 ```
+
+If your app runs directly in Poetry, set its Weaviate ports in `application.local.yml` to match. For the app alone, choose its port with the Uvicorn `--port` option. Containers in the same Compose stack still use the internal Weaviate ports.
 
 ### Missing Models
 
@@ -200,4 +199,4 @@ Ensure Weaviate is running (`docker ps`) and the host/port in `application.local
 
 ### Import Errors
 
-If imports fail, ensure you have activated the Poetry environment (`poetry shell`) or are running commands through `poetry run`.
+If imports fail, run commands through `poetry run` so they use the Poetry environment.

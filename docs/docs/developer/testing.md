@@ -133,10 +133,9 @@ git ls-files -z | xargs -0 detect-secrets scan --baseline .secrets.baseline
 
 ## Pre-commit Hooks
 
-The pre-commit framework runs all quality checks automatically before each commit. Install hooks from the **monorepo root**:
+The pre-commit framework runs all quality checks automatically before each commit. Install the hooks from the repository root.
 
 ```bash
-cd ..  # from iris/ to edutelligence/
 pre-commit install
 ```
 
@@ -146,7 +145,7 @@ To run all hooks manually on all files:
 pre-commit run --all-files
 ```
 
-This executes Black, isort, Pylint, detect-secrets, and other configured hooks. Pre-commit configuration is defined in `.pre-commit-config.yaml` at the monorepo root.
+This executes Black, isort, Pylint, detect-secrets, and other configured hooks. Pre-commit configuration is defined in `.pre-commit-config.yaml` at the repository root.
 
 ## Writing New Tests
 

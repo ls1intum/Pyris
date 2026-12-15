@@ -1,4 +1,4 @@
-# Pyris V3
+# Pyris
 
 Pyris is an intermediary system that connects the [Artemis](https://github.com/ls1intum/Artemis) platform with various
 Large Language Models (LLMs). It provides a REST API that allows Artemis to interact with different pipelines based on
@@ -7,10 +7,12 @@ specific tasks.
 Currently, Pyris powers [Iris](https://artemis.cit.tum.de/about-iris), a virtual AI tutor that assists students with
 their programming exercises on Artemis in a pedagogically meaningful way.
 
+[Documentation](https://ls1intum.github.io/Pyris/) · [Installation](docs/docs/admin/deployment.md) · [Issues](https://github.com/ls1intum/Pyris/issues)
+
 ## Table of Contents
 
-- [Pyris V2](#pyris-v2)
-  - [Table of Contents](#table-of-contents)
+- [Pyris](#pyris)
+  - [Artemis compatibility](#artemis-compatibility)
   - [Features](#features)
   - [Global Search instance ownership](#global-search-instance-ownership)
   - [Setup](#setup)
@@ -28,9 +30,50 @@ their programming exercises on Artemis in a pedagogically meaningful way.
         - [**Production Environment**](#production-environment)
           - [**Option 1: With Nginx**](#option-1-with-nginx)
           - [**Option 2: Without Nginx**](#option-2-without-nginx)
+          - [External Weaviate](#external-weaviate)
       - [Managing the Containers](#managing-the-containers)
       - [Customizing Configuration](#customizing-configuration)
   - [Troubleshooting](#troubleshooting)
+
+## Artemis compatibility
+
+Choose the Pyris release for your Artemis version. The rows below come from the
+[historical EduTelligence matrix](https://github.com/ls1intum/edutelligence/blob/7fe1df7c3/iris/docs/docs/overview/compatibility.md) and refer only to Pyris.
+The Pyris team adds a row for each standalone release after testing it with Artemis.
+
+| Artemis version | Pyris version | Release                                                                               |
+| --------------- | ------------- | ------------------------------------------------------------------------------------- |
+| 10.9.x          | 3.9.x         | [EduTelligence v3.9](https://github.com/ls1intum/edutelligence/releases/tag/v3.9)     |
+| 10.8.x          | 3.8.x         | [EduTelligence v3.8](https://github.com/ls1intum/edutelligence/releases/tag/v3.8)     |
+| 10.7.x          | 3.7.x         | [EduTelligence v3.7](https://github.com/ls1intum/edutelligence/releases/tag/v3.7)     |
+| 10.6.x          | 3.6.x         | [EduTelligence v3.6](https://github.com/ls1intum/edutelligence/releases/tag/v3.6)     |
+| 10.5.x          | 3.5.x         | [EduTelligence v3.5](https://github.com/ls1intum/edutelligence/releases/tag/v3.5)     |
+| 10.4.x          | 3.4.x         | [EduTelligence v3.4](https://github.com/ls1intum/edutelligence/releases/tag/v3.4)     |
+| 10.3.x          | 3.3.x         | [EduTelligence v3.3](https://github.com/ls1intum/edutelligence/releases/tag/v3.3)     |
+| 10.2.x          | 3.2.x         | [EduTelligence v3.2](https://github.com/ls1intum/edutelligence/releases/tag/v3.2)     |
+| 10.1.x          | 3.1.x         | [EduTelligence v3.1](https://github.com/ls1intum/edutelligence/releases/tag/v3.1)     |
+| 10.0.x          | 3.0.x         | [EduTelligence v3.0](https://github.com/ls1intum/edutelligence/releases/tag/v3.0)     |
+| 9.7.x - 9.9.x   | 2.7.x         | [EduTelligence v2.7](https://github.com/ls1intum/edutelligence/releases/tag/v2.7)     |
+| 9.6.x           | 2.6.x         | [EduTelligence v2.6](https://github.com/ls1intum/edutelligence/releases/tag/v2.6)     |
+| 9.5.x           | 2.5.x         | [EduTelligence v2.5](https://github.com/ls1intum/edutelligence/releases/tag/v2.5)     |
+| 9.4.x           | 2.4.x         | [EduTelligence v2.4](https://github.com/ls1intum/edutelligence/releases/tag/v2.4)     |
+| 9.3.x           | 2.3.x         | [EduTelligence v2.3](https://github.com/ls1intum/edutelligence/releases/tag/v2.3)     |
+| 9.2.x           | 2.2.x         | [EduTelligence v2.2](https://github.com/ls1intum/edutelligence/releases/tag/v2.2)     |
+| 9.1.x           | 2.1.x         | [EduTelligence v2.1.0](https://github.com/ls1intum/edutelligence/releases/tag/v2.1.0) |
+| 9.0.x           | 2.0.x         | [EduTelligence v2.0.0](https://github.com/ls1intum/edutelligence/releases/tag/v2.0.0) |
+| 8.8.x           | 1.8.0         | [EduTelligence v1.8.0](https://github.com/ls1intum/edutelligence/releases/tag/v1.8.0) |
+| 8.7.2 - 8.7.4   | 1.7.2         | [EduTelligence v1.7.2](https://github.com/ls1intum/edutelligence/releases/tag/v1.7.2) |
+| 8.7.0 - 8.7.1   | 1.7.0         | [EduTelligence v1.7.0](https://github.com/ls1intum/edutelligence/releases/tag/v1.7.0) |
+| 8.6.2 - 8.6.4   | 1.6.2         | [EduTelligence v1.6.2](https://github.com/ls1intum/edutelligence/releases/tag/v1.6.2) |
+| 8.6.0 - 8.6.1   | 1.6.0         | [EduTelligence v1.6.0](https://github.com/ls1intum/edutelligence/releases/tag/v1.6.0) |
+| 8.5.x           | 1.5.x         | [EduTelligence v1.5.0](https://github.com/ls1intum/edutelligence/releases/tag/v1.5.0) |
+| 8.4.0 - 8.4.4   | 1.4.x         | [EduTelligence v1.4.0](https://github.com/ls1intum/edutelligence/releases/tag/v1.4.0) |
+| 8.3.0 - 8.3.4   | 1.3.x         | [EduTelligence v1.3.0](https://github.com/ls1intum/edutelligence/releases/tag/v1.3.0) |
+| 8.1.0 - 8.2.4   | 1.1.x         | [EduTelligence v1.1.0](https://github.com/ls1intum/edutelligence/releases/tag/v1.1.0) |
+| 8.0.x           | 1.0.x         | [EduTelligence v1.0.0](https://github.com/ls1intum/edutelligence/releases/tag/v1.0.0) |
+
+Follow the [deployment guide](docs/docs/admin/deployment.md) for a new installation.
+For paths and commands used before the repository split, see the [EduTelligence deployment guide](https://github.com/ls1intum/edutelligence/blob/7fe1df7c3/iris/docs/docs/admin/deployment.md).
 
 ## Features
 
@@ -101,15 +144,14 @@ most the configured number of selected-anchor reads, with query counts and time 
 
 #### Steps
 
-1. **Clone the Edutelligence Repository**
-
-   Clone the Edutelligence repository into a directory on your machine:
+1. **Clone Pyris**
 
    ```bash
-   git clone https://github.com/ls1intum/edutelligence.git Edutelligence
+   git clone https://github.com/ls1intum/Pyris.git
+   cd Pyris
    ```
 
-   Then navigate to the `iris` subdirectory and continue with the next steps.
+   Run the following commands from the repository root.
 
 2. **Install Dependencies**
 
@@ -126,7 +168,7 @@ most the configured number of selected-anchor reads, with query counts and time 
    tools.
    pre-commit is not part of the Poetry environment. Install it once as a tool, for example with
    `pipx install pre-commit` or `brew install pre-commit`.
-   To install the pre-commit hooks, run the following command **in the edutelligence repository root`**:
+   To install the pre-commit hooks, run the following command from the repository root:
 
    ```bash
    pre-commit install
@@ -136,8 +178,8 @@ most the configured number of selected-anchor reads, with query counts and time 
 
    If you use an IDE like PyCharm, you'll want to setup your interpreter to use the Poetry environment.
    For PyCharm you can do this by following these steps:
-   1. Open the `iris` folder as a new PyCharm project
-   2. Go to `File > Settings > Project: iris > Python Interpreter`
+   1. Open the repository root as a new PyCharm project
+   2. Go to `File > Settings > Project > Python Interpreter`
    3. Click the gear icon and select `Add...`
    4. Select `Poetry Environment` and choose the `poetry` executable
    5. Click `OK` and `Apply`
@@ -272,7 +314,7 @@ most the configured number of selected-anchor reads, with query counts and time 
 
 #### Testing
 
-To run the tests, run the following command in the `iris` folder:
+To run the tests, run the following command from the repository root:
 
 ```bash
 poetry run pytest
@@ -297,7 +339,7 @@ npm validation. Dependabot does not update overrides, so Renovate moves them.
 
 #### Linting
 
-To lint the code, you can use pre-commit. Run the following command **in the edutelligence repository root`**:
+To lint the code, you can use pre-commit. Run the following command from the repository root:
 
 ```bash
 pre-commit run --all-files
@@ -307,13 +349,13 @@ This will run all the pre-commit hooks on all files in the repository.
 
 #### Detect Secrets
 
-To manually scan all Iris files in the repository for secrets, run the following command in the `iris` folder:
+To manually scan all Iris files in the repository for secrets, run the following command from the repository root:
 
 ```bash
 git ls-files -z | xargs -0 detect-secrets-hook --baseline .secrets.baseline
 ```
 
-To add all current secrets to the `.secrets.baseline` file, run the following command in the `iris` folder:
+To add all current secrets to the `.secrets.baseline` file, run the following command from the repository root:
 
 ```bash
 git ls-files -z | xargs -0 detect-secrets scan --baseline .secrets.baseline
@@ -340,18 +382,26 @@ Deploying Pyris using Docker ensures a consistent environment and simplifies the
 
 #### Docker Compose Files
 
-- **Development**: `docker-compose/pyris-dev.yml`
-- **Production with Nginx**: `docker-compose/pyris-production.yml`
-- **Production without Nginx**: `docker-compose/pyris-production-internal.yml`
+- **Development**: `compose/pyris-dev.yml`
+- **Production with Nginx**: `compose/pyris-production.yml`
+- **Production without Nginx**: `compose/pyris-production-internal.yml`
+- **Production with external Weaviate**: `compose/pyris-production-external-weaviate.yml`
+
+Existing Pyris deployments using `docker/` keep their current Compose path. See
+the [deployment guide](docs/docs/admin/deployment.md#migration-from-edutelligence)
+for moving an EduTelligence deployment to `compose/`.
 
 #### Running the Containers
 
 ##### **Development Environment**
 
+Set `weaviate.host` to `weaviate` in `application.local.yml` so Pyris reaches
+the bundled database inside Docker.
+
 1. **Start the Containers**
 
    ```bash
-   docker-compose -f docker-compose/pyris-dev.yml up --build
+   WEAVIATE_BIND_ADDRESS=127.0.0.1 docker compose -f compose/pyris-dev.yml up --build
    ```
 
    - Builds the Pyris application.
@@ -364,6 +414,12 @@ Deploying Pyris using Docker ensures a consistent environment and simplifies the
 
 ##### **Production Environment**
 
+Prepare `docker.env` with the absolute paths to both configuration files, a
+compatible image tag, and the bind addresses for your network. See the
+[production setup](docs/docs/admin/deployment.md#production-deployment). Make
+sure the application configuration uses `weaviate` as its database host when
+running the bundled database.
+
 ###### **Option 1: With Nginx**
 
 1. **Prepare SSL Certificates**
@@ -373,10 +429,10 @@ Deploying Pyris using Docker ensures a consistent environment and simplifies the
 2. **Start the Containers**
 
    ```bash
-   docker-compose -f docker-compose/pyris-production.yml up -d
+   docker compose --env-file docker.env -f compose/pyris-production.yml up -d
    ```
 
-   - Pulls the latest Pyris image.
+   - Pulls the Pyris image with the tag you set in `docker.env`.
    - Starts Pyris, Weaviate, and Nginx.
    - Nginx handles SSL termination and reverse proxying.
 
@@ -388,14 +444,25 @@ Deploying Pyris using Docker ensures a consistent environment and simplifies the
 1. **Start the Containers**
 
    ```bash
-   docker-compose -f docker-compose/pyris-production-internal.yml up -d
+   docker compose --env-file docker.env -f compose/pyris-production-internal.yml up -d
    ```
 
-   - Pulls the latest Pyris image.
+   - Pulls the Pyris image with the tag you set in `docker.env`.
    - Starts Pyris and Weaviate.
 
 2. **Access the Application**
    - Application URL: [http://localhost:8000](http://localhost:8000)
+
+###### External Weaviate
+
+Configure the database endpoint and credentials in `application.yml`. This
+profile starts Pyris and Nginx. Use the same certificate settings as Option 1.
+
+```bash
+docker compose --env-file docker.env -f compose/pyris-production-external-weaviate.yml up -d
+```
+
+See [external Weaviate setup](docs/docs/admin/weaviate-setup.md#mode-2-external-weaviate).
 
 ---
 
@@ -404,7 +471,7 @@ Deploying Pyris using Docker ensures a consistent environment and simplifies the
 - **Stop the Containers**
 
   ```bash
-  docker-compose -f <compose-file> down
+  docker compose -f <compose-file> down
   ```
 
   Replace `<compose-file>` with the appropriate Docker Compose file.
@@ -412,13 +479,13 @@ Deploying Pyris using Docker ensures a consistent environment and simplifies the
 - **View Logs**
 
   ```bash
-  docker-compose -f <compose-file> logs -f <service-name>
+  docker compose -f <compose-file> logs -f <service-name>
   ```
 
   Example:
 
   ```bash
-  docker-compose -f docker-compose/pyris-dev.yml logs -f pyris-app
+  docker compose -f compose/pyris-dev.yml logs -f pyris-app
   ```
 
 - **Rebuild Containers**
@@ -426,7 +493,7 @@ Deploying Pyris using Docker ensures a consistent environment and simplifies the
   If you've made changes to the code or configurations:
 
   ```bash
-  docker-compose -f <compose-file> up --build
+  docker compose -f <compose-file> up --build
   ```
 
 #### Customizing Configuration
@@ -485,8 +552,8 @@ Deploying Pyris using Docker ensures a consistent environment and simplifies the
       PY
       ```
 
-  - **Weaviate Configuration**: Adjust settings in `weaviate.yml`.
-  - **Nginx Configuration**: Modify Nginx settings in `nginx.yml` and related config files.
+  - **Weaviate Configuration**: Adjust settings in `compose/weaviate.yml`.
+  - **Nginx Configuration**: Modify Nginx settings in `compose/nginx.yml` and related config files.
 
 ## Troubleshooting
 

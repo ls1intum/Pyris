@@ -1,12 +1,12 @@
 ---
-title: EduTelligence Ecosystem
+title: Artemis ecosystem
 ---
 
-# EduTelligence Ecosystem
+# Artemis ecosystem
 
 ## What is EduTelligence?
 
-EduTelligence is the suite of AI-enabled services that extend [Artemis](https://artemis.cit.tum.de). Artemis Intelligence blends in-process modules (running inside the Artemis server) with external EduTelligence services (running as standalone applications). Together, they provide AI-powered features across the entire learning workflow — from exercise feedback to lecture comprehension to competency tracking.
+[EduTelligence](https://github.com/ls1intum/edutelligence) was the shared repository for several services that extend [Artemis](https://artemis.cit.tum.de). Pyris and Athena now have their own repositories. Artemis also runs in-process modules for features such as competency tracking.
 
 ## Service Overview
 
@@ -25,11 +25,11 @@ Iris communicates with Artemis via REST API. Artemis sends chat requests, exerci
 
 ### Logos
 
-Logos is an AI gateway that will eventually handle unified model routing, usage metering, and privacy controls for all EduTelligence services. It is implemented but not yet integrated into the production workflow.
+Logos is an AI gateway for routing model requests, tracking usage, and applying privacy controls.
 
 ## Related Documentation
 
-- [Athena Documentation](https://ls1intum.github.io/edutelligence/athena/) — automated feedback service
+- [Athena documentation](https://ls1intum.github.io/Athena/) for the automated feedback service
 - [AtlasML archive](https://github.com/ls1intum/atlas-ml-archive) — retired machine learning service
-- [EduTelligence GitHub](https://github.com/ls1intum/edutelligence) — monorepo for all services
+- [Historical EduTelligence documentation](https://github.com/ls1intum/edutelligence/tree/7fe1df7c3/iris/docs/docs)
 - [Artemis GitHub](https://github.com/ls1intum/Artemis) — the core learning platform

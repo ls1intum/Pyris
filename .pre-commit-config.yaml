@@ -13,6 +13,8 @@ repos:
       - id: check-yaml
       - id: check-vcs-permalinks
       - id: end-of-file-fixer
+        # Format checks leave the original Pyris Compose files byte-for-byte intact.
+        exclude: "^docker/"
       - id: trailing-whitespace
 
   - repo: https://github.com/psf/black
@@ -46,6 +48,7 @@ repos:
     rev: v3.6.2
     hooks:
       - id: prettier
+        exclude: "^docker/"
 
   - repo: local
     hooks:

@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # Copy the dependencies file to the working directory
-COPY iris/pyproject.toml iris/poetry.lock ./
+COPY pyproject.toml poetry.lock ./
 
 # Install poetry
 RUN pip install "poetry>=2.1,<3"
@@ -22,13 +22,13 @@ RUN pip install "poetry>=2.1,<3"
 RUN poetry install --only main --no-root
 
 # Copy the content of the local src directory to the working directory
-COPY iris/src/iris ./iris
+COPY src/iris ./iris
 
 # Copy logging configuration
-COPY iris/log_conf.yml ./log_conf.yml
+COPY log_conf.yml ./log_conf.yml
 
 # Copy intent-classifier model config files
-COPY iris/models ./models
+COPY models ./models
 
 # Download the quantized ONNX model from Hugging Face (pinned to a specific commit)
 RUN curl -fsSL \

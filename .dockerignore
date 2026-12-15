@@ -1,0 +1,11 @@
+# Keep the root build context limited to the inputs copied by Dockerfile.
+*
+!pyproject.toml
+!poetry.lock
+!src/iris
+!log_conf.yml
+!models
+**/__pycache__
+**/.venv
+**/.pytest_cache
+**/.mypy_cache

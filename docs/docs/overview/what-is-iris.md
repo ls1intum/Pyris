@@ -41,5 +41,5 @@ In short: ChatGPT solves the problem for you; Iris helps you solve it yourself.
 ## Next Steps
 
 - [Architecture](./architecture) — how Iris works under the hood
-- [EduTelligence Ecosystem](./ecosystem) — where Iris fits in the broader platform
+- [Artemis ecosystem](./ecosystem) — where Iris fits in the broader platform
 - [Student Guide](/docs/student/getting-started) — start using Iris as a student

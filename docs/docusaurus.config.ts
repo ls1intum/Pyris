@@ -18,10 +18,10 @@ const config: Config = {
   },
 
   url: "https://ls1intum.github.io",
-  baseUrl: "/edutelligence/iris/",
+  baseUrl: "/Pyris/",
 
   organizationName: "ls1intum",
-  projectName: "edutelligence",
+  projectName: "Pyris",
 
   onBrokenLinks: "throw",
 
@@ -42,8 +42,7 @@ const config: Config = {
       {
         docs: {
           sidebarPath: "./sidebars.ts",
-          editUrl:
-            "https://github.com/ls1intum/edutelligence/tree/main/iris/docs/",
+          editUrl: "https://github.com/ls1intum/Pyris/tree/main/docs/",
         },
         blog: false,
         theme: {
@@ -136,7 +135,7 @@ const config: Config = {
         },
         { type: "search", position: "right" },
         {
-          href: "https://github.com/ls1intum/edutelligence",
+          href: "https://github.com/ls1intum/Pyris",
           label: "GitHub",
           position: "right",
         },
@@ -158,7 +157,7 @@ const config: Config = {
           items: [
             {
               label: "GitHub",
-              href: "https://github.com/ls1intum/edutelligence",
+              href: "https://github.com/ls1intum/Pyris",
             },
             { label: "Artemis", href: "https://github.com/ls1intum/Artemis" },
           ],

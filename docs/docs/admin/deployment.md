@@ -14,26 +14,27 @@ This guide covers deploying Iris using Docker in both development and production
 
 ## Docker Image
 
-Iris publishes container images to the GitHub Container Registry:
+The production profiles under `compose/` still pull the published Pyris image from EduTelligence:
 
 ```
-ghcr.io/ls1intum/edutelligence/iris:latest
+ghcr.io/ls1intum/edutelligence/iris:3.9
 ```
 
-The image is based on `python:3.13.3-slim` and runs a uvicorn server on port **8000**.
+Choose the tag from the [Pyris compatibility matrix](https://github.com/ls1intum/Pyris#artemis-compatibility). The image is based on `python:3.13.3-slim` and runs a uvicorn server on port **8000**.
 
 ## Docker Compose Files
 
-Iris ships several compose files under `iris/docker/`:
+Use the Compose files under `compose/` for new installations. Existing Pyris installations that already use `docker/` keep that path.
 
-| File                            | Purpose                                                   |
-| ------------------------------- | --------------------------------------------------------- |
-| `pyris.yml`                     | Base service definition (extended by all others)          |
-| `pyris-dev.yml`                 | Development: builds locally, mounts `*.local.yml` configs |
-| `pyris-production.yml`          | Production with Nginx (SSL termination)                   |
-| `pyris-production-internal.yml` | Production without Nginx (for reverse-proxy setups)       |
-| `weaviate.yml`                  | Weaviate vector database service                          |
-| `nginx.yml`                     | Nginx reverse proxy with SSL                              |
+| File                                     | Purpose                                                   |
+| ---------------------------------------- | --------------------------------------------------------- |
+| `pyris.yml`                              | Base service definition (extended by all others)          |
+| `pyris-dev.yml`                          | Development: builds locally, mounts `*.local.yml` configs |
+| `pyris-production.yml`                   | Production with Nginx (SSL termination)                   |
+| `pyris-production-internal.yml`          | Production without Nginx (for reverse-proxy setups)       |
+| `pyris-production-external-weaviate.yml` | Production with Nginx and an external Weaviate            |
+| `weaviate.yml`                           | Weaviate vector database service                          |
+| `nginx.yml`                              | Nginx reverse proxy with SSL                              |
 
 ## Configuration Files
 
@@ -45,7 +46,6 @@ Before starting any deployment, create two YAML configuration files:
 For local development, copy the example files:
 
 ```bash
-cd iris
 cp application.example.yml application.local.yml
 cp llm_config.example.yml llm_config.local.yml
 ```
@@ -54,13 +54,13 @@ Edit both files with your actual values. See [LLM Configuration](./llm-configura
 
 ## Development Deployment
 
-Start the development stack (builds the image locally):
+Set `weaviate.host` to `weaviate` in `application.local.yml`. Start the stack from the repository root and keep the Weaviate ports on loopback.
 
 ```bash
-docker compose -f iris/docker/pyris-dev.yml up --build
+WEAVIATE_BIND_ADDRESS=127.0.0.1 docker compose -f compose/pyris-dev.yml up --build
 ```
 
-This mounts `application.local.yml` and `llm_config.local.yml` from the `iris/` directory and exposes:
+This mounts `application.local.yml` and `llm_config.local.yml` from the repository root and exposes:
 
 - **Iris API**: `http://localhost:8000`
 - **API Docs (Swagger)**: `http://localhost:8000/docs` (served when `api_docs_enabled: true` is set in `application.local.yml`)
@@ -74,45 +74,45 @@ This mounts `application.local.yml` and `llm_config.local.yml` from the `iris/` 
 Before launching any production compose file, clone the repository and create your configuration files:
 
 ```bash
-git clone https://github.com/ls1intum/edutelligence.git
-cd edutelligence
-cp iris/application.example.yml iris/application.yml
-cp iris/llm_config.example.yml iris/llm_config.yml
+git clone https://github.com/ls1intum/Pyris.git
+cd Pyris
+cp application.example.yml application.yml
+cp llm_config.example.yml llm_config.yml
 ```
 
-Edit `application.yml` with your API keys (one per Artemis installation, each with its `allowed_base_urls`) and Weaviate connection details. Run a separate Iris for every environment that holds real data and keep it in a private network, see [Network Layout](./network-layout.md). Edit `llm_config.yml` with your LLM model definitions. See [LLM Configuration](./llm-configuration.md) for model setup details and [Weaviate Setup](./weaviate-setup.md) for database options.
+Edit `application.yml` with your API keys (one per Artemis installation, each with its `allowed_base_urls`) and Weaviate connection details. For the bundled database, set `weaviate.host` to `weaviate`. Run a separate Iris for every environment that holds real data and keep it in a private network, see [Network Layout](./network-layout.md). Edit `llm_config.yml` with your LLM model definitions. See [LLM Configuration](./llm-configuration.md) for model setup details and [Weaviate Setup](./weaviate-setup.md) for database options.
 
 Create a protected `docker.env` file with the variables shared by every production profile. Use absolute host paths:
 
 ```dotenv
-PYRIS_DOCKER_TAG=latest
-PYRIS_APPLICATION_YML_FILE=/opt/edutelligence/iris/application.yml
-PYRIS_LLM_CONFIG_YML_FILE=/opt/edutelligence/iris/llm_config.yml
+PYRIS_DOCKER_TAG=3.9
+PYRIS_APPLICATION_YML_FILE=/opt/Pyris/application.yml
+PYRIS_LLM_CONFIG_YML_FILE=/opt/Pyris/llm_config.yml
 ```
 
 ```bash
-chmod 600 docker.env
+chmod 600 application.yml llm_config.yml docker.env
 ```
 
-The commands below load this file with `--env-file docker.env`. Add the profile-specific variables shown for the option you choose.
+Use the tag for your Artemis version and the actual paths on your host. The commands below load this file with `--env-file docker.env`. Add the variables for your chosen profile.
 
 ### Option 1: With Nginx (SSL Termination)
 
-Use this when Iris has to be reached over TLS, for example by Artemis servers in another network. Allow only the Artemis servers to connect to it (firewall or allow-list), and keep Weaviate off public addresses: the bundled Weaviate publishes its ports on every address of the host unless you set `WEAVIATE_BIND_ADDRESS` in `docker.env` to the private address of the host (or `127.0.0.1` if only containers and processes on the host use it). See [Network Layout](./network-layout.md).
+Use this when Artemis connects to Pyris over TLS. Restrict access to Pyris to the Artemis servers. Set `WEAVIATE_BIND_ADDRESS=127.0.0.1` in `docker.env` when only the stack and local host processes need the database. The bundled database allows anonymous access and publishes both ports on every host address by default. See [Network Layout](./network-layout.md).
 
-1. **Prepare SSL certificates** -- place `fullchain.pem` and `priv_key.pem` at known paths on the host.
+1. Place the certificate and key for your domain at known paths on the host. The certificate and key included in the repository are for local testing.
 
-2. **Add the Nginx variables to `docker.env`**:
+2. Add the Nginx variables to `docker.env`.
 
 ```dotenv
 NGINX_PROXY_SSL_CERTIFICATE_PATH=/path/to/fullchain.pem
 NGINX_PROXY_SSL_CERTIFICATE_KEY_PATH=/path/to/priv_key.pem
 ```
 
-3. **Start the stack**:
+3. Start the stack.
 
 ```bash
-docker compose --env-file docker.env -f iris/docker/pyris-production.yml up -d
+docker compose --env-file docker.env -f compose/pyris-production.yml up -d
 ```
 
 Nginx listens on ports **80** and **443** and proxies to the Iris application container.
@@ -121,26 +121,28 @@ Nginx listens on ports **80** and **443** and proxies to the Iris application co
 
 Use this when Iris sits behind an existing reverse proxy (e.g., Traefik, Caddy, or a load balancer).
 
-Add the optional published port to `docker.env` if the default is unsuitable:
+Use these settings in `docker.env` for a reverse proxy on the same host.
 
 ```dotenv
 PYRIS_PORT=8000
+PYRIS_BIND_ADDRESS=127.0.0.1
+WEAVIATE_BIND_ADDRESS=127.0.0.1
 ```
 
 ```bash
-docker compose --env-file docker.env -f iris/docker/pyris-production-internal.yml up -d
+docker compose --env-file docker.env -f compose/pyris-production-internal.yml up -d
 ```
 
-Iris is exposed directly on `PYRIS_PORT` (default `8000`), on every address of the host. Set `PYRIS_BIND_ADDRESS` (and `WEAVIATE_BIND_ADDRESS` for the bundled Weaviate) in `docker.env` to the private address of the host, or to `127.0.0.1` when the reverse proxy runs on the same host, so that the ports are published there only.
+This profile publishes Iris directly on `PYRIS_PORT`. Keep the loopback settings above for a proxy on the same host. For a proxy on another host, set `PYRIS_BIND_ADDRESS` to the private address it can reach.
 
 ### Option 3: External Weaviate (No Bundled Weaviate)
 
-Use this when you connect to an externally-managed Weaviate instance (e.g., a separate VM or a shared Weaviate that also serves Artemis global search). The compose file is identical to Option 1 but intentionally omits the bundled `weaviate` service.
+Use this when you connect to an externally-managed Weaviate instance (e.g., a separate VM or a shared Weaviate that also serves Artemis global search). This profile starts Pyris and Nginx with your external database endpoint.
 
 Configure your `application.yml` with the external Weaviate connection details (host, ports, TLS flags, API key). Add the Nginx certificate paths shown in Option 1 to `docker.env`, then start the stack:
 
 ```bash
-docker compose --env-file docker.env -f iris/docker/pyris-production-external-weaviate.yml up -d
+docker compose --env-file docker.env -f compose/pyris-production-external-weaviate.yml up -d
 ```
 
 See [Weaviate Setup](./weaviate-setup.md) for all three Weaviate deployment modes.
@@ -168,46 +170,50 @@ For a bundled Weaviate profile, probe the locally published REST port:
 curl http://localhost:${WEAVIATE_PORT:-8001}/v1/.well-known/ready
 ```
 
-For an external or shared Weaviate profile, probe the host, REST port, and TLS scheme configured in `application.yml`. If the server requires an API key, put its `Authorization` header in a protected curl config as above and pass that file with `--config`:
+For an external or shared Weaviate profile, probe the host, REST port, and TLS scheme configured in `application.yml`. If the server requires an API key, set `header = "Authorization: Bearer <your-weaviate-api-key>"` in a protected curl config and pass that file with `--config`:
 
 ```bash
 WEAVIATE_SCHEME=https
 WEAVIATE_HOST=weaviate.example.com
 WEAVIATE_REST_PORT=443
-curl "${WEAVIATE_SCHEME}://${WEAVIATE_HOST}:${WEAVIATE_REST_PORT}/v1/.well-known/ready"
+curl --config .curl-weaviate.conf "${WEAVIATE_SCHEME}://${WEAVIATE_HOST}:${WEAVIATE_REST_PORT}/v1/.well-known/ready"
 ```
 
-The applicable endpoints should return HTTP 200. The Iris health response should show `"isHealthy": true` with both `Weaviate Vector Database` and `Pipelines` modules reporting `UP`. Remove `.curl-pyris.conf` when it is no longer needed.
+For a private server with anonymous access, run the Weaviate curl command with the URL only.
+
+The applicable endpoints should return HTTP 200. The Iris health response should show `"isHealthy": true` with both `Weaviate Vector Database` and `Pipelines` modules reporting `UP`. Remove the protected curl config files after use.
 
 **Managing a running stack:**
 
 ```bash
 # View logs
-docker compose --env-file docker.env -f iris/docker/pyris-production.yml logs -f pyris-app
+docker compose --env-file docker.env -f compose/pyris-production.yml logs -f pyris-app
 
-# Pull new image and restart
-PYRIS_DOCKER_TAG=latest docker compose --env-file docker.env -f iris/docker/pyris-production.yml up -d --pull always
+# Pull the image specified in docker.env and restart
+docker compose --env-file docker.env -f compose/pyris-production.yml up -d
 
 # Stop all services
-docker compose --env-file docker.env -f iris/docker/pyris-production.yml down
+docker compose --env-file docker.env -f compose/pyris-production.yml down
 ```
 
 ## Environment Variables
 
-| Variable                               | Default                   | Description                                                        |
-| -------------------------------------- | ------------------------- | ------------------------------------------------------------------ |
-| `PYRIS_DOCKER_TAG`                     | `latest`                  | Docker image tag to pull (e.g., `latest`, `pr-123`, a branch name) |
-| `PYRIS_APPLICATION_YML_FILE`           | --                        | **Required.** Absolute path to `application.yml` on the host       |
-| `PYRIS_LLM_CONFIG_YML_FILE`            | --                        | **Required.** Absolute path to `llm_config.yml` on the host        |
-| `PYRIS_PORT`                           | `8000`                    | Host port for Iris (production-internal compose only)              |
-| `PYRIS_BIND_ADDRESS`                   | unset (every address)     | Host address the Iris port is published on (production-internal)   |
-| `WEAVIATE_PORT`                        | `8001`                    | Host port for Weaviate REST API (bundled Weaviate only)            |
-| `WEAVIATE_GRPC_PORT`                   | `50051`                   | Host port for Weaviate gRPC (bundled Weaviate only)                |
-| `WEAVIATE_BIND_ADDRESS`                | unset (every address)     | Host address the Weaviate ports are published on (bundled)         |
-| `NGINX_PROXY_SSL_CERTIFICATE_PATH`     | --                        | **Required (Nginx).** Path to SSL certificate (`fullchain.pem`)    |
-| `NGINX_PROXY_SSL_CERTIFICATE_KEY_PATH` | --                        | **Required (Nginx).** Path to SSL private key (`priv_key.pem`)     |
-| `APPLICATION_YML_PATH`                 | `/config/application.yml` | Container-internal config path (set automatically by compose)      |
-| `LLM_CONFIG_PATH`                      | `/config/llm_config.yml`  | Container-internal config path (set automatically by compose)      |
+| Variable                               | Default                        | Description                                                        |
+| -------------------------------------- | ------------------------------ | ------------------------------------------------------------------ |
+| `PYRIS_DOCKER_TAG`                     | `latest`                       | Docker image tag to pull (e.g., `latest`, `pr-123`, a branch name) |
+| `PYRIS_APPLICATION_YML_FILE`           | --                             | **Required.** Absolute path to `application.yml` on the host       |
+| `PYRIS_LLM_CONFIG_YML_FILE`            | --                             | **Required.** Absolute path to `llm_config.yml` on the host        |
+| `PYRIS_PORT`                           | `8000`                         | Host port for Iris (production-internal compose only)              |
+| `PYRIS_BIND_ADDRESS`                   | unset (every address)          | Host address the Iris port is published on (production-internal)   |
+| `WEAVIATE_PORT`                        | `8001`                         | Host port for Weaviate REST API (bundled Weaviate only)            |
+| `WEAVIATE_GRPC_PORT`                   | `50051`                        | Host port for Weaviate gRPC (bundled Weaviate only)                |
+| `WEAVIATE_BIND_ADDRESS`                | unset (every address)          | Host address the Weaviate ports are published on (bundled)         |
+| `WEAVIATE_VOLUME_MOUNT`                | `./.docker-data/weaviate-data` | Host directory mounted at `/var/lib/weaviate` (bundled)            |
+| `PYRIS_TRANSCRIPTION_DATA_DIR`         | `./transcription-data`         | Host directory mounted at `/data/transcription` (Nginx profiles)   |
+| `NGINX_PROXY_SSL_CERTIFICATE_PATH`     | --                             | **Required (Nginx).** Path to SSL certificate (`fullchain.pem`)    |
+| `NGINX_PROXY_SSL_CERTIFICATE_KEY_PATH` | --                             | **Required (Nginx).** Path to SSL private key (`priv_key.pem`)     |
+| `APPLICATION_YML_PATH`                 | `/config/application.yml`      | Container-internal config path (set automatically by compose)      |
+| `LLM_CONFIG_PATH`                      | `/config/llm_config.yml`       | Container-internal config path (set automatically by compose)      |
 
 The following environment variables are used for monitoring (see [Monitoring](./monitoring.md)). Set them in the `env_vars` section of `application.yml`, not in `docker.env`:
 
@@ -289,7 +295,20 @@ export PYRIS_DOCKER_TAG=<new-tag>
 2. Recreate the containers:
 
 ```bash
-docker compose -f iris/docker/pyris-production.yml up -d
+docker compose --env-file docker.env -f compose/pyris-production.yml up -d
 ```
 
-The production compose files use `pull_policy: always`, so Docker will fetch the latest image matching the tag.
+Use the same project name, file, and environment file as your current deployment. The production profiles pull the image for the selected tag when you run `up`.
+
+## Migration from EduTelligence
+
+When moving an EduTelligence installation from `iris/docker/` to `compose/`, record the old Git ref, Compose invocation, project name, mounted host paths, database endpoint, and resolved image digest before switching.
+
+1. Choose the matching profile. Keep the external Weaviate profile if you already use a separate or shared database.
+2. Use absolute paths in `docker.env` for the two configuration files, Nginx certificates and, where applicable, the existing `WEAVIATE_VOLUME_MOUNT` and `PYRIS_TRANSCRIPTION_DATA_DIR`. The relative defaults resolve under the Compose file's directory. Keep the same database endpoint.
+3. Pass the original project name with `--project-name`. Run `docker compose` with that flag, the environment file, and the new profile followed by `config`. Compare the services, resolved mounts, and images with the old configuration before starting anything.
+4. Back up the data directories. Stop the old stack before starting the new one against the same data. Run the health checks and confirm that you can retrieve existing content.
+
+For rollback, stop the new stack without deleting volumes. Restore the original checkout, Compose command, environment and mount paths. Verify that the original image resolves to the recorded digest before restarting it. Repeat the health checks with the restored stack.
+
+The [historical EduTelligence deployment guide](https://github.com/ls1intum/edutelligence/blob/7fe1df7c3/iris/docs/docs/admin/deployment.md) has the original paths and commands.

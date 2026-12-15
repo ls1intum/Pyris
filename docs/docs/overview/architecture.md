@@ -81,5 +81,5 @@ This ensures that when a student asks about a concept covered in lectures, Iris 
 
 ## What's Next?
 
-- [EduTelligence Ecosystem](./ecosystem) — how Iris connects to other services
+- [Artemis ecosystem](./ecosystem) — how Iris connects to other services
 - [Developer Guide](/docs/developer/local-setup) — deep dive into implementation details

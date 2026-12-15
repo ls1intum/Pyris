@@ -9,11 +9,12 @@ This page documents the directory layout of the Iris codebase and explains the p
 ## Top-level Layout
 
 ```
-iris/
+Pyris/
 ├── src/iris/                  # Main application source code
 ├── tests/                     # Test suite
 ├── docs/                      # Documentation site (Docusaurus)
-├── docker/                    # Docker Compose files (Weaviate, dev, production, Nginx)
+├── compose/                   # Compose profiles for development and new deployments
+├── docker/                    # Original Pyris Compose files for existing deployments
 ├── application.example.yml    # Example application configuration
 ├── llm_config.example.yml     # Example LLM configuration
 ├── pyproject.toml             # Poetry project definition and dependencies

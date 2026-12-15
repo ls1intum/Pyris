@@ -180,3 +180,23 @@ cython_debug/
 
 CLAUDE.MD
 .claude
+
+# Local tooling and deployment files
+.vscode/
+*.iml
+node_modules/
+.prettier-cache
+.prettiercache
+.conda/
+CLAUDE.local.md
+*.swp
+*.bak
+.playwright-cli/
+.superpowers/
+/application.yml
+/llm_config.yml
+docker.env
+.docker-data/
+transcription-data/
+laura_embeddings.pkl
+/compose/nginx/certs/*.pem

@@ -1,18 +1,21 @@
+"github":
+  - changed-files:
+      - any-glob-to-any-file: [".github/**"]
+"documentation":
+  - changed-files:
+      - any-glob-to-any-file: ["docs/**", "README.md"]
+"docker":
+  - changed-files:
+      - any-glob-to-any-file: ["Dockerfile", "docker/**", "compose/**"]
 "component:LLM":
   - changed-files:
-      - any-glob-to-any-file: app/llm/**
+      - any-glob-to-any-file: ["src/iris/llm/**"]
 "component:Pipeline":
   - changed-files:
-      - any-glob-to-any-file: app/pipeline/**
-"component:FastAPI":
-  - changed-files:
-      - any-glob-to-any-file: app/web/**
+      - any-glob-to-any-file: ["src/iris/pipeline/**"]
 "component:Domain":
   - changed-files:
-      - any-glob-to-any-file: app/domain/**
-"component:Docker":
+      - any-glob-to-any-file: ["src/iris/domain/**"]
+"component:FastAPI":
   - changed-files:
-      - any-glob-to-any-file: docker/**
-"component:CI/CD":
-  - changed-files:
-      - any-glob-to-any-file: .github/**
+      - any-glob-to-any-file: ["src/iris/web/**"]

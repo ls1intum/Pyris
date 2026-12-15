@@ -31,7 +31,7 @@ Black and isort are configured to be compatible with each other (`profile = "bla
 
 pre-commit is not part of the Poetry environment. Install it once as a tool, for example with `pipx install pre-commit` or `brew install pre-commit`.
 
-Then install the hooks from the **monorepo root** (one level above `iris/`):
+Install the hooks from the repository root.
 
 ```bash
 pre-commit install
@@ -188,7 +188,7 @@ See [Tools](./tools.md#creating-a-new-tool) for the pattern and instructions.
 
 ## Reporting Issues
 
-Report bugs and feature requests on the [GitHub Issues](https://github.com/ls1intum/edutelligence/issues) page. When reporting a bug, include:
+Report bugs and feature requests on the [GitHub Issues](https://github.com/ls1intum/Pyris/issues) page. When reporting a bug, include:
 
 - Steps to reproduce.
 - Expected vs. actual behavior.

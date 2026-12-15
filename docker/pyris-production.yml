@@ -9,13 +9,12 @@ services:
     extends:
       file: ./pyris.yml
       service: pyris-app
-    image: ghcr.io/ls1intum/edutelligence/iris:${PYRIS_DOCKER_TAG:-latest}
+    image: ghcr.io/ls1intum/pyris:${PYRIS_DOCKER_TAG:-latest}
     pull_policy: always
     restart: unless-stopped
     volumes:
       - ${PYRIS_APPLICATION_YML_FILE}:/config/application.yml:ro
       - ${PYRIS_LLM_CONFIG_YML_FILE}:/config/llm_config.yml:ro
-      - ${PYRIS_TRANSCRIPTION_DATA_DIR:-./transcription-data}:/data/transcription
     networks:
       - pyris
 
