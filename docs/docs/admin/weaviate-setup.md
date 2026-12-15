@@ -37,8 +37,8 @@ services:
       - --scheme
       - http
     ports:
-      - "${WEAVIATE_BIND_ADDRESS:+${WEAVIATE_BIND_ADDRESS}:}${WEAVIATE_PORT:-8001}:8001"
-      - "${WEAVIATE_BIND_ADDRESS:+${WEAVIATE_BIND_ADDRESS}:}${WEAVIATE_GRPC_PORT:-50051}:50051"
+      - "${WEAVIATE_BIND_ADDRESS:-127.0.0.1}:${WEAVIATE_PORT:-8001}:8001"
+      - "${WEAVIATE_BIND_ADDRESS:-127.0.0.1}:${WEAVIATE_GRPC_PORT:-50051}:50051"
     volumes:
       - ${WEAVIATE_VOLUME_MOUNT:-./.docker-data/weaviate-data}:/var/lib/weaviate
     restart: on-failure:3
@@ -71,8 +71,8 @@ WEAVIATE_BIND_ADDRESS=127.0.0.1 docker compose -f compose/weaviate.yml up -d
 ```
 
 For production, follow the [deployment guide](./deployment.md#production-deployment) for
-the profile with or without Nginx. Set the bind address in `docker.env` before starting
-the database. The default publishes both ports on every host address.
+the profile with or without Nginx. The profiles in `compose/` publish the database ports on loopback by default.
+Only change the bind address if you have restricted access to the selected interface.
 
 ### Mode 2: External Weaviate
 

@@ -387,7 +387,9 @@ Deploying Pyris using Docker ensures a consistent environment and simplifies the
 - **Production without Nginx**: `compose/pyris-production-internal.yml`
 - **Production with external Weaviate**: `compose/pyris-production-external-weaviate.yml`
 
-Existing Pyris deployments using `docker/` keep their current Compose path. See
+Keep existing Pyris installations on their current `docker/` production profile. The legacy database
+uses Weaviate 1.25.3. [Prepare a staged database upgrade](docs/docs/admin/deployment.md#legacy-pyris-installations)
+before moving any existing data to the new profiles. For local builds use `compose/pyris-dev.yml`. See
 the [deployment guide](docs/docs/admin/deployment.md#migration-from-edutelligence)
 for moving an EduTelligence deployment to `compose/`.
 
@@ -507,7 +509,8 @@ See [external Weaviate setup](docs/docs/admin/weaviate-setup.md#mode-2-external-
   - `PYRIS_PORT`: Host port for Pyris application (default is `8000`).
   - `WEAVIATE_PORT`: Host port for Weaviate REST API (default is `8001`).
   - `WEAVIATE_GRPC_PORT`: Host port for Weaviate gRPC interface (default is `50051`).
-  - `PYRIS_BIND_ADDRESS` and `WEAVIATE_BIND_ADDRESS`: Host address on which the Pyris port (production-internal compose) and the Weaviate ports are published (unset by default, which publishes on every address of the host, IPv4 and IPv6).
+  - `WEAVIATE_BIND_ADDRESS`: The bundled database binds to `127.0.0.1` by default. Keep it private.
+  - `PYRIS_BIND_ADDRESS`: The internal profile publishes Pyris on every address unless you set this to a private or loopback address.
 
 - **Configuration Files**
 

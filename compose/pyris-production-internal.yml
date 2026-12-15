@@ -24,9 +24,6 @@ services:
     extends:
       file: ./weaviate.yml
       service: weaviate
-    ports:
-      - "${WEAVIATE_BIND_ADDRESS:+${WEAVIATE_BIND_ADDRESS}:}${WEAVIATE_PORT:-8001}:8001"
-      - "${WEAVIATE_BIND_ADDRESS:+${WEAVIATE_BIND_ADDRESS}:}${WEAVIATE_GRPC_PORT:-50051}:50051"
     networks:
       - pyris
 

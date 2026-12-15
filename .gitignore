@@ -199,4 +199,3 @@ docker.env
 .docker-data/
 transcription-data/
 laura_embeddings.pkl
-/compose/nginx/certs/*.pem

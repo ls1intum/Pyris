@@ -98,7 +98,7 @@ Use the tag for your Artemis version and the actual paths on your host. The comm
 
 ### Option 1: With Nginx (SSL Termination)
 
-Use this when Artemis connects to Pyris over TLS. Restrict access to Pyris to the Artemis servers. Set `WEAVIATE_BIND_ADDRESS=127.0.0.1` in `docker.env` when only the stack and local host processes need the database. The bundled database allows anonymous access and publishes both ports on every host address by default. See [Network Layout](./network-layout.md).
+Use this when Artemis connects to Pyris over TLS. Restrict access to Pyris to the Artemis servers. Set `WEAVIATE_BIND_ADDRESS=127.0.0.1` in `docker.env` when only the stack and local host processes need the database. The bundled database allows anonymous access. The new profiles publish its ports on loopback by default. See [Network Layout](./network-layout.md).
 
 1. Place the certificate and key for your domain at known paths on the host. The certificate and key included in the repository are for local testing.
 
@@ -198,22 +198,22 @@ docker compose --env-file docker.env -f compose/pyris-production.yml down
 
 ## Environment Variables
 
-| Variable                               | Default                        | Description                                                        |
-| -------------------------------------- | ------------------------------ | ------------------------------------------------------------------ |
-| `PYRIS_DOCKER_TAG`                     | `latest`                       | Docker image tag to pull (e.g., `latest`, `pr-123`, a branch name) |
-| `PYRIS_APPLICATION_YML_FILE`           | --                             | **Required.** Absolute path to `application.yml` on the host       |
-| `PYRIS_LLM_CONFIG_YML_FILE`            | --                             | **Required.** Absolute path to `llm_config.yml` on the host        |
-| `PYRIS_PORT`                           | `8000`                         | Host port for Iris (production-internal compose only)              |
-| `PYRIS_BIND_ADDRESS`                   | unset (every address)          | Host address the Iris port is published on (production-internal)   |
-| `WEAVIATE_PORT`                        | `8001`                         | Host port for Weaviate REST API (bundled Weaviate only)            |
-| `WEAVIATE_GRPC_PORT`                   | `50051`                        | Host port for Weaviate gRPC (bundled Weaviate only)                |
-| `WEAVIATE_BIND_ADDRESS`                | unset (every address)          | Host address the Weaviate ports are published on (bundled)         |
-| `WEAVIATE_VOLUME_MOUNT`                | `./.docker-data/weaviate-data` | Host directory mounted at `/var/lib/weaviate` (bundled)            |
-| `PYRIS_TRANSCRIPTION_DATA_DIR`         | `./transcription-data`         | Host directory mounted at `/data/transcription` (Nginx profiles)   |
-| `NGINX_PROXY_SSL_CERTIFICATE_PATH`     | --                             | **Required (Nginx).** Path to SSL certificate (`fullchain.pem`)    |
-| `NGINX_PROXY_SSL_CERTIFICATE_KEY_PATH` | --                             | **Required (Nginx).** Path to SSL private key (`priv_key.pem`)     |
-| `APPLICATION_YML_PATH`                 | `/config/application.yml`      | Container-internal config path (set automatically by compose)      |
-| `LLM_CONFIG_PATH`                      | `/config/llm_config.yml`       | Container-internal config path (set automatically by compose)      |
+| Variable                               | Default                        | Description                                                      |
+| -------------------------------------- | ------------------------------ | ---------------------------------------------------------------- |
+| `PYRIS_DOCKER_TAG`                     | `latest`                       | Pin a published EduTelligence tag such as `3.9`                  |
+| `PYRIS_APPLICATION_YML_FILE`           | --                             | **Required.** Absolute path to `application.yml` on the host     |
+| `PYRIS_LLM_CONFIG_YML_FILE`            | --                             | **Required.** Absolute path to `llm_config.yml` on the host      |
+| `PYRIS_PORT`                           | `8000`                         | Host port for Iris (production-internal compose only)            |
+| `PYRIS_BIND_ADDRESS`                   | unset (every address)          | Host address the Iris port is published on (production-internal) |
+| `WEAVIATE_PORT`                        | `8001`                         | Host port for Weaviate REST API (bundled Weaviate only)          |
+| `WEAVIATE_GRPC_PORT`                   | `50051`                        | Host port for Weaviate gRPC (bundled Weaviate only)              |
+| `WEAVIATE_BIND_ADDRESS`                | `127.0.0.1`                    | Host address the Weaviate ports are published on (bundled)       |
+| `WEAVIATE_VOLUME_MOUNT`                | `./.docker-data/weaviate-data` | Host directory mounted at `/var/lib/weaviate` (bundled)          |
+| `PYRIS_TRANSCRIPTION_DATA_DIR`         | `./transcription-data`         | Host directory mounted at `/data/transcription` (Nginx profiles) |
+| `NGINX_PROXY_SSL_CERTIFICATE_PATH`     | --                             | **Required (Nginx).** Path to SSL certificate (`fullchain.pem`)  |
+| `NGINX_PROXY_SSL_CERTIFICATE_KEY_PATH` | --                             | **Required (Nginx).** Path to SSL private key (`priv_key.pem`)   |
+| `APPLICATION_YML_PATH`                 | `/config/application.yml`      | Container-internal config path (set automatically by compose)    |
+| `LLM_CONFIG_PATH`                      | `/config/llm_config.yml`       | Container-internal config path (set automatically by compose)    |
 
 The following environment variables are used for monitoring (see [Monitoring](./monitoring.md)). Set them in the `env_vars` section of `application.yml`, not in `docker.env`:
 
@@ -299,6 +299,16 @@ docker compose --env-file docker.env -f compose/pyris-production.yml up -d
 ```
 
 Use the same project name, file, and environment file as your current deployment. The production profiles pull the image for the selected tag when you run `up`.
+
+## Legacy Pyris installations
+
+The original `docker/` production profiles still use the old Pyris application layout and Weaviate 1.25.3. Keep your existing Git revision, image digest and data directories together. Do not select a new `pyris-*` image tag with these profiles.
+
+:::danger
+Never mount a Weaviate 1.25.3 data directory directly into the 1.37.9 service in `compose/`. Back up the database, restore it into an isolated copy and test the [Weaviate upgrade](https://docs.weaviate.io/deploy/migration) one minor version at a time. Verify the data before switching. To roll back, restore the original snapshot with its matching version.
+:::
+
+If the database runs on a separate server, leave it in place and use the external profile. For a bundled database, check the actual installed version and use only a compatible, upgraded copy. Follow the project and mount checks below.
 
 ## Migration from EduTelligence
 

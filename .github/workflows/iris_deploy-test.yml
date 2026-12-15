@@ -12,7 +12,6 @@ permissions:
   contents: read
   pull-requests: read
   packages: read
-  issues: write
 
 concurrency: pyris-test
 
@@ -51,17 +50,12 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Check that the selected image is available
         run: docker manifest inspect "ghcr.io/ls1intum/pyris:${{ steps.select.outputs.tag }}" >/dev/null
-      - uses: actions/github-script@v9
-        with:
-          script: |
-            await github.rest.issues.addLabels({
-              ...context.repo, issue_number: Number(context.payload.inputs.pull_request), labels: ['lock:pyris-test']
-            });
 
   deploy:
     needs: select
     permissions:
       contents: read
+      issues: write
     environment:
       name: Iris Test
       url: https://iris-test.artemis.cit.tum.de
@@ -108,3 +102,9 @@ jobs:
           SSH_AUTH_SOCK: /tmp/ssh_agent.sock
         run: |
           bash ./pyris-server-cli docker-deploy "$DEPLOYMENT_USER@$DEPLOYMENT_HOST" -g "$GATEWAY_USER@$GATEWAY_HOST" -t "$DOCKER_TAG" -b "$BRANCH_NAME" -d "$DEPLOYMENT_FOLDER" -y
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            await github.rest.issues.addLabels({
+              ...context.repo, issue_number: Number(context.payload.inputs.pull_request), labels: ['lock:pyris-test']
+            });

@@ -77,17 +77,16 @@ jobs:
       - name: Confirm the release is on main
         if: inputs.release != ''
         run: git merge-base --is-ancestor HEAD "$GITHUB_SHA"
-      - name: Build the selected revision
-        env:
-          SHA: ${{ steps.image.outputs.sha }}
-          TAG: ${{ steps.image.outputs.tag }}
-        run: docker build --label "org.opencontainers.image.revision=$SHA" -t "ghcr.io/ls1intum/pyris:$TAG" .
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish without replacing an existing tag
+      - name: Refuse to replace an existing tag
         env:
           TAG: ${{ steps.image.outputs.tag }}
         run: |
@@ -97,4 +96,11 @@ jobs:
             exit 1
           fi
           grep -Eiq 'manifest unknown|no such manifest' <<< "$result" || { echo "$result" >&2; exit 1; }
-          docker push "$image"
+      - name: Publish both supported architectures
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/ls1intum/pyris:${{ steps.image.outputs.tag }}
+          labels: org.opencontainers.image.revision=${{ steps.image.outputs.sha }}
