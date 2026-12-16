@@ -17,33 +17,7 @@ Both paths are specified via environment variables. The `.local.yml` variants ar
 
 ## Application Configuration
 
-**Loaded by:** `src/iris/config.py`
-
-The `Settings` class is a Pydantic model that validates the YAML file at startup:
-
-```python
-class Settings(BaseModel):
-    api_keys: list[APIKeyConfig]
-    env_vars: dict[str, str]
-    weaviate: WeaviateSettings
-    langfuse: LangfuseSettings = Field(default_factory=LangfuseSettings)
-
-    @classmethod
-    def get_settings(cls):
-        file_path_env = os.environ.get("APPLICATION_YML_PATH")
-        if not file_path_env:
-            raise EnvironmentError("APPLICATION_YML_PATH environment variable is not set.")
-        file_path = Path(file_path_env)
-        with open(file_path, "r", encoding="utf-8") as file:
-            settings_file = yaml.safe_load(file)
-        return cls.model_validate(settings_file)
-```
-
-The settings singleton is created at module load time:
-
-```python
-settings = Settings.get_settings()
-```
+`internal/config` reads `APPLICATION_YML_PATH`, applies its `env_vars` entries and loads the models from `LLM_CONFIG_PATH`. Run `go run ./cmd/pyris -check-config` from the repository root to verify the files, model assignments and feature availability. This check makes no network requests.
 
 ### Full Example
 
@@ -79,14 +53,14 @@ api_keys:
       - "https://artemis.example.org"
 ```
 
-The token is validated by the `TokenValidator` FastAPI dependency on every request. The comparison takes the same time for every value.
+For every API request Pyris compares the SHA-256 digest of the supplied key with each configured digest in constant time. Send the key as the entire `Authorization` header.
 
 | Field               | Type   | Default | Description                                                                                                                                                                                                              |
 | ------------------- | ------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `token`             | string |         | The value that Artemis sends in the `Authorization` header (`iris.secret-token` in Artemis)                                                                                                                              |
 | `allowed_base_urls` | list   | `[]`    | Base URLs of the Artemis installations that may use the key. Empty accepts every base URL. A request that names another base URL is answered with `403`. An entry that is not an http(s) base URL stops Iris at start-up |
 
-Routes that receive the base URL of an Artemis installation (`artemisBaseUrl`, `baseUrl`, the `base_url` query parameter or the `X-Artemis-Base-Url` header) call `require_base_url` or `require_settings_base_url` from `iris.dependencies` with the key that `AuthorizedKey` provides. A new route has to do the same and be listed in `tests/test_api_key_base_urls.py`, which fails otherwise. Spellings are compared in the form that `iris.common.base_url.normalize_base_url` gives.
+Requests can carry the installation URL in `artemisBaseUrl`, `baseUrl`, `base_url` or the `X-Artemis-Base-Url` health header. Apply the installation check in `internal/server` before using it. `config.NormalizeBaseURL` normalizes scheme, host, default ports and trailing slashes for authorization. Preserve the exact supplied URL when querying the index. Cover denied access in the HTTP tests when adding an operation.
 
 #### `api_docs_enabled`
 
@@ -114,7 +88,7 @@ Optional [LangFuse](https://langfuse.com/) observability integration:
 | `host`       | string | `https://cloud.langfuse.com` | LangFuse server URL                         |
 
 :::warning
-When `enabled: true`, both `public_key` and `secret_key` must be provided. The Pydantic validator will reject the configuration otherwise.
+When `enabled: true`, both `public_key` and `secret_key` must be provided. Pyris rejects incomplete settings at startup.
 :::
 
 #### `env_vars`
@@ -129,9 +103,7 @@ env_vars:
 
 ## LLM Configuration
 
-**Loaded by:** `src/iris/llm/llm_manager.py`
-
-The `LlmManager` singleton reads the YAML file and creates typed model objects. The file is a YAML list where each entry defines one LLM:
+Each list entry describes one provider model. Its unique `id` is the name used by `llm_configuration` in the application file. See [variant selection](./variant-system.md#model-selection) for a role mapping.
 
 ### Full Example
 
@@ -143,7 +115,6 @@ The `LlmManager` singleton reads the YAML file and creates typed model objects. 
   type: openai_chat
   model: gpt-5-mini
   api_key: "<your-key>"
-  tools: []
   cost_per_million_input_token: 0.4
   cost_per_million_output_token: 1.6
 
@@ -193,10 +164,8 @@ The `LlmManager` singleton reads the YAML file and creates typed model objects. 
 | Parameter                       | Required     | Description                                                                            |
 | ------------------------------- | ------------ | -------------------------------------------------------------------------------------- |
 | `id`                            | Yes          | Unique identifier across all models                                                    |
-| `name`                          | Yes          | Human-readable display name                                                            |
-| `description`                   | Yes          | Additional description                                                                 |
 | `type`                          | Yes          | Model type (see below)                                                                 |
-| `model`                         | Yes          | Vendor model name — used for version matching (e.g., `gpt-5-mini`)                     |
+| `model`                         | Yes          | Vendor model name (e.g., `gpt-5-mini`)                                                 |
 | `api_key`                       | Provider     | API key for external providers; omit for passthrough                                   |
 | `endpoint`                      | Azure/Cohere | Provider endpoint URL                                                                  |
 | `host`                          | Ollama       | Ollama server host URL                                                                 |
@@ -228,37 +197,16 @@ On vLLM-served models (Logos), the prompt and `max_tokens` together must fit int
 
 If a call still reaches the limit: the session title is not updated, the global search shows the sources without an answer and logs a warning, and other pipelines raise an error (handling depends on the caller). This applies to models on the Responses API (`use_responses_api: true`); on Chat Completions a cut call returns empty or truncated text instead. The limit and `reasoning_token_allowance` apply to OpenAI-type entries (`openai_chat`, `azure_chat`); Ollama entries send no token limit.
 
-### Model Types
+### Model types
 
-| Type                   | Provider       | Class                                                     |
-| ---------------------- | -------------- | --------------------------------------------------------- |
-| `openai_chat`          | OpenAI         | `DirectOpenAIChatModel` — Chat completions                |
-| `azure_chat`           | Azure OpenAI   | `AzureOpenAIChatModel` — Chat completions via Azure       |
-| `openai_embedding`     | OpenAI         | `DirectOpenAIEmbeddingModel` — Text embeddings            |
-| `azure_embedding`      | Azure OpenAI   | `AzureOpenAIEmbeddingModel` — Text embeddings via Azure   |
-| `openai_completion`    | OpenAI         | `DirectOpenAICompletionModel` — Text completions          |
-| `azure_completion`     | Azure OpenAI   | `AzureOpenAICompletionModel` — Text completions via Azure |
-| `ollama`               | Ollama         | `OllamaModel` — Local model inference                     |
-| `cohere_azure`         | Cohere (Azure) | `CohereAzureClient` — Reranking                           |
-| `passthrough_reranker` | Local          | `PassthroughReranker` — Preserve vector-search order      |
+| Role                | Provider types                                        |
+| ------------------- | ----------------------------------------------------- |
+| Chat                | `openai_chat`, `azure_chat`, `ollama`                 |
+| Embeddings          | `openai_embedding`, `azure_embedding`, `ollama`       |
+| Audio transcription | `openai_whisper`, `azure_whisper`                     |
+| Reranking           | `cohere_azure`, `vllm_rerank`, `passthrough_reranker` |
 
-### How Models Are Selected
-
-The `ModelVersionRequestHandler` selects models by matching the `model` field:
-
-```python
-class ModelVersionRequestHandler(RequestHandler):
-    def _select_model(self, type_filter: type) -> LanguageModel:
-        matching_llms = [
-            llm for llm in self.llm_manager.entries
-            if isinstance(llm, type_filter) and llm.model == self.version
-        ]
-        if not matching_llms:
-            raise ValueError(f"No {type_filter.__name__} found with model name {self.version}")
-        return matching_llms[0]
-```
-
-When a variant specifies `cloud_agent_model: "gpt-5-mini"`, the handler searches for the first entry in `llm_config.yml` where `model == "gpt-5-mini"` and the type is a `ChatModel`.
+A custom OpenAI endpoint accepts raw embedding text. The standard OpenAI and Azure embedding paths tokenize and split long inputs before sending them. Keep the embedding model consistent between ingestion and retrieval. For transcription, set `transcription.whisper_model` to the model entry's `id`.
 
 ## Environment Variables
 

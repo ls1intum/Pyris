@@ -1,0 +1,102 @@
+# The test network has no route to real model providers or Artemis installations.
+x-pyris: &pyris
+  volumes:
+    - ./application.yml:/config/application.yml:ro
+    - ./models.yml:/config/models.yml:ro
+  environment: &configuration
+    APPLICATION_YML_PATH: /config/application.yml
+    LLM_CONFIG_PATH: /config/models.yml
+  depends_on:
+    weaviate:
+      condition: service_healthy
+
+services:
+  weaviate: &db
+    image: cr.weaviate.io/semitechnologies/weaviate:1.37.9
+    env_file: ../compose/weaviate/default.env
+    environment:
+      DISABLE_TELEMETRY: "true"
+    healthcheck:
+      test:
+        ["CMD", "wget", "-qO-", "http://127.0.0.1:8001/v1/.well-known/ready"]
+      interval: 1s
+      timeout: 2s
+      retries: 90
+    command: ["--host", "0.0.0.0", "--port", "8001", "--scheme", "http"]
+
+  reference:
+    <<: *pyris
+    build: &reference-build
+      context: .
+      dockerfile: reference.Dockerfile
+
+  candidate:
+    <<: *pyris
+    build: ..
+
+  parity:
+    image: golang:1.27.5-trixie
+    depends_on: [reference, candidate]
+    working_dir: /src/integration
+    volumes:
+      - .:/src/integration:ro
+      - ../go.mod:/src/go.mod:ro
+    environment:
+      GOPROXY: "off"
+      PYRIS_PARITY: "true"
+    command: ["go", "test", "-v", "-count=1", "-timeout=4m", "."]
+
+  # Migration tests delete collections. Never share this database with the
+  # running services, and keep it inaccessible from the host.
+  test-db:
+    <<: *db
+    profiles: [checks]
+
+  intent-reference:
+    profiles: [checks]
+    build: *reference-build
+    environment: *configuration
+    volumes:
+      - ./application.yml:/config/application.yml:ro
+      - ./models.yml:/config/models.yml:ro
+      - ./intent_reference.py:/app/intent_reference.py:ro
+      - ../models/global_search_intent/training_data.csv:/training_data.csv:ro
+      - predictions:/predictions
+    command: ["poetry", "run", "python", "/app/intent_reference.py"]
+
+  checks:
+    profiles: [checks]
+    build:
+      context: ..
+      target: test
+    network_mode: service:test-db
+    depends_on:
+      test-db:
+        condition: service_healthy
+      intent-reference:
+        condition: service_completed_successfully
+    environment:
+      PYRIS_TEST_VECTOR_WEAVIATE_PORT: "8001"
+      PYRIS_TEST_VECTOR_WEAVIATE_GRPC_PORT: "50051"
+      PYRIS_TEST_SEARCH_WEAVIATE_PORT: "8001"
+      PYRIS_TEST_SEARCH_WEAVIATE_GRPC_PORT: "50051"
+      PYRIS_TEST_INGEST_WEAVIATE_HOST: 127.0.0.1
+      PYRIS_TEST_INGEST_WEAVIATE_PORT: "8001"
+      PYRIS_TEST_INGEST_WEAVIATE_GRPC_PORT: "50051"
+      INTENT_PARITY_FIXTURE: /predictions/intent.json
+    volumes:
+      - predictions:/predictions:ro
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        for test in intent vector ingest search; do
+          /tests/$$test.test -test.v -test.timeout=5m
+        done
+
+volumes:
+  predictions:
+
+networks:
+  default:
+    internal: true

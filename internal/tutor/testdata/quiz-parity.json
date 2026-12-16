@@ -1,0 +1,343 @@
+[
+  {
+    "raw": "{\"type\": \"mcq\", \"question\": \"When does recursion finish?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}",
+    "expected": {
+      "type": "mcq",
+      "question": "When does recursion finish?",
+      "options": [
+        {
+          "text": "At its base case",
+          "correct": true
+        },
+        {
+          "text": "After one call",
+          "correct": false
+        },
+        {
+          "text": "When a stack grows",
+          "correct": false
+        },
+        {
+          "text": "Never",
+          "correct": false
+        }
+      ],
+      "explanation": "The base case returns directly.",
+      "source": "Recursion"
+    }
+  },
+  {
+    "raw": "```json\n{\"type\": \"mcq\", \"question\": \"When does recursion finish?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}\n```",
+    "expected": {
+      "type": "mcq",
+      "question": "When does recursion finish?",
+      "options": [
+        {
+          "text": "At its base case",
+          "correct": true
+        },
+        {
+          "text": "After one call",
+          "correct": false
+        },
+        {
+          "text": "When a stack grows",
+          "correct": false
+        },
+        {
+          "text": "Never",
+          "correct": false
+        }
+      ],
+      "explanation": "The base case returns directly.",
+      "source": "Recursion"
+    }
+  },
+  {
+    "raw": "First question: {\"type\": \"mcq\", \"question\": \"When does recursion finish?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"} Here is a note.",
+    "expected": {
+      "type": "mcq",
+      "question": "When does recursion finish?",
+      "options": [
+        {
+          "text": "At its base case",
+          "correct": true
+        },
+        {
+          "text": "After one call",
+          "correct": false
+        },
+        {
+          "text": "When a stack grows",
+          "correct": false
+        },
+        {
+          "text": "Never",
+          "correct": false
+        }
+      ],
+      "explanation": "The base case returns directly.",
+      "source": "Recursion"
+    }
+  },
+  {
+    "raw": "First question [1]: {\"type\": \"mcq\", \"question\": \"When does recursion finish?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"} 2 more questions.",
+    "expected": {
+      "type": "mcq",
+      "question": "When does recursion finish?",
+      "options": [
+        {
+          "text": "At its base case",
+          "correct": true
+        },
+        {
+          "text": "After one call",
+          "correct": false
+        },
+        {
+          "text": "When a stack grows",
+          "correct": false
+        },
+        {
+          "text": "Never",
+          "correct": false
+        }
+      ],
+      "explanation": "The base case returns directly.",
+      "source": "Recursion"
+    }
+  },
+  {
+    "raw": "{\"type\": \"mcq\", \"question\": \"When does recursion finish?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"},\n{\"type\": \"mcq\", \"question\": \"Which step uses a smaller input?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}",
+    "expected": {
+      "type": "mcq",
+      "question": "When does recursion finish?",
+      "options": [
+        {
+          "text": "At its base case",
+          "correct": true
+        },
+        {
+          "text": "After one call",
+          "correct": false
+        },
+        {
+          "text": "When a stack grows",
+          "correct": false
+        },
+        {
+          "text": "Never",
+          "correct": false
+        }
+      ],
+      "explanation": "The base case returns directly.",
+      "source": "Recursion"
+    }
+  },
+  {
+    "raw": "Start {} here: {\"type\": \"mcq\", \"question\": \"When does recursion finish?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}",
+    "expected": {
+      "type": "mcq",
+      "question": "When does recursion finish?",
+      "options": [
+        {
+          "text": "At its base case",
+          "correct": true
+        },
+        {
+          "text": "After one call",
+          "correct": false
+        },
+        {
+          "text": "When a stack grows",
+          "correct": false
+        },
+        {
+          "text": "Never",
+          "correct": false
+        }
+      ],
+      "explanation": "The base case returns directly.",
+      "source": "Recursion"
+    }
+  },
+  {
+    "raw": "Metadata: {\"questions\":5}. Result: {\"type\": \"mcq\", \"question\": \"When does recursion finish?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}",
+    "expected": {
+      "type": "mcq",
+      "question": "When does recursion finish?",
+      "options": [
+        {
+          "text": "At its base case",
+          "correct": true
+        },
+        {
+          "text": "After one call",
+          "correct": false
+        },
+        {
+          "text": "When a stack grows",
+          "correct": false
+        },
+        {
+          "text": "Never",
+          "correct": false
+        }
+      ],
+      "explanation": "The base case returns directly.",
+      "source": "Recursion"
+    }
+  },
+  {
+    "raw": "[{\"type\": \"mcq\", \"question\": \"When does recursion finish?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}, {\"type\": \"mcq\", \"question\": \"Which step uses a smaller input?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}]",
+    "expected": {
+      "type": "mcq",
+      "question": "When does recursion finish?",
+      "options": [
+        {
+          "text": "At its base case",
+          "correct": true
+        },
+        {
+          "text": "After one call",
+          "correct": false
+        },
+        {
+          "text": "When a stack grows",
+          "correct": false
+        },
+        {
+          "text": "Never",
+          "correct": false
+        }
+      ],
+      "explanation": "The base case returns directly.",
+      "source": "Recursion"
+    }
+  },
+  {
+    "raw": "[{\"type\": \"mcq\", \"question\": \"When does recursion finish?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"} {\"type\": \"mcq\", \"question\": \"Which step uses a smaller input?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}]",
+    "expected": {
+      "type": "mcq",
+      "question": "When does recursion finish?",
+      "options": [
+        {
+          "text": "At its base case",
+          "correct": true
+        },
+        {
+          "text": "After one call",
+          "correct": false
+        },
+        {
+          "text": "When a stack grows",
+          "correct": false
+        },
+        {
+          "text": "Never",
+          "correct": false
+        }
+      ],
+      "explanation": "The base case returns directly.",
+      "source": "Recursion"
+    }
+  },
+  {
+    "raw": "{\"type\": \"mcq-set\", \"questions\": [{\"type\": \"mcq\", \"question\": \"When does recursion finish?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}, {\"type\": \"mcq\", \"question\": \"Which step uses a smaller input?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}]}",
+    "expected": {
+      "type": "mcq",
+      "question": "When does recursion finish?",
+      "options": [
+        {
+          "text": "At its base case",
+          "correct": true
+        },
+        {
+          "text": "After one call",
+          "correct": false
+        },
+        {
+          "text": "When a stack grows",
+          "correct": false
+        },
+        {
+          "text": "Never",
+          "correct": false
+        }
+      ],
+      "explanation": "The base case returns directly.",
+      "source": "Recursion"
+    }
+  },
+  {
+    "raw": "[{\"type\": \"other\", \"question\": \"When does recursion finish?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}]",
+    "expected": null
+  },
+  {
+    "raw": "[{\"question\": \"When does recursion finish?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}]",
+    "expected": {
+      "question": "When does recursion finish?",
+      "options": [
+        {
+          "text": "At its base case",
+          "correct": true
+        },
+        {
+          "text": "After one call",
+          "correct": false
+        },
+        {
+          "text": "When a stack grows",
+          "correct": false
+        },
+        {
+          "text": "Never",
+          "correct": false
+        }
+      ],
+      "explanation": "The base case returns directly.",
+      "source": "Recursion",
+      "type": "mcq"
+    }
+  },
+  {
+    "raw": "{\"type\": \"mcq-set\", \"questions\": []}",
+    "expected": null
+  },
+  {
+    "raw": "{\"type\": \"mcq-set\", \"questions\": null}",
+    "expected": null
+  },
+  {
+    "raw": "{\"type\": \"mcq-set\", \"questions\": false}",
+    "expected": null
+  },
+  {
+    "raw": "{\"type\": \"mcq-set\", \"questions\": \"bad\"}",
+    "expected": null
+  },
+  {
+    "raw": "{\"type\": \"mcq\", \"question\": \"When does recursion finish?\", \"options\": {\"A\": \"B\"}, \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}",
+    "expected": null
+  },
+  {
+    "raw": "{\"type\": \"mcq\", \"question\": \"When does recursion finish?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}",
+    "expected": null
+  },
+  {
+    "raw": "{\"type\": \"mcq\", \"question\": \"When does recursion finish?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": true}, {\"text\": \"When a stack grows\", \"correct\": true}, {\"text\": \"Never\", \"correct\": true}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}",
+    "expected": null
+  },
+  {
+    "raw": "No quiz response.",
+    "expected": null
+  },
+  {
+    "raw": "{\"type\": \"mcq\", \"question\": \"\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"The base case returns directly.\", \"source\": \"Recursion\"}",
+    "expected": null
+  },
+  {
+    "raw": "{\"type\": \"mcq\", \"question\": \"When does recursion finish?\", \"options\": [{\"text\": \"At its base case\", \"correct\": true}, {\"text\": \"After one call\", \"correct\": false}, {\"text\": \"When a stack grows\"}, {\"text\": \"Never\", \"correct\": false}], \"explanation\": \"\", \"source\": \"Recursion\"}",
+    "expected": null
+  }
+]

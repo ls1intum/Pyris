@@ -1,0 +1,511 @@
+{
+  "detect": [
+    {
+      "text": "OK",
+      "language": ""
+    },
+    {
+      "text": "Danke",
+      "language": ""
+    },
+    {
+      "text": "Ja!",
+      "language": ""
+    },
+    {
+      "text": "Please explain.",
+      "language": ""
+    },
+    {
+      "text": "Kannst du das erklären?",
+      "language": "German"
+    },
+    {
+      "text": "Can you give me a quiz question about recursion?",
+      "language": "English"
+    },
+    {
+      "text": "Gib mir eine Quizfrage zur Rekursion.",
+      "language": "German"
+    },
+    {
+      "text": "Where do I find the exam registration deadline?",
+      "language": "English"
+    },
+    {
+      "text": "Wo finde ich die Frist für die Prüfungsanmeldung?",
+      "language": "German"
+    },
+    {
+      "text": "Could you explain that in German?",
+      "language": "English"
+    },
+    {
+      "text": "Kannst du das bitte auf Englisch erklären?",
+      "language": "German"
+    },
+    {
+      "text": "Danke, ich habe den Fehler jetzt gefunden.",
+      "language": "German"
+    },
+    {
+      "text": "Thank you, I found the bug now.",
+      "language": "English"
+    },
+    {
+      "text": "Was ist der Unterschied zwischen einer Liste und einem Feld?",
+      "language": "German"
+    },
+    {
+      "text": "A loop checks its condition before it executes the body.",
+      "language": "English"
+    },
+    {
+      "text": "Berechne die Anzahl der Elemente im linken Teilbaum.",
+      "language": "German"
+    },
+    {
+      "text": "Which algorithm handles duplicates and retains the original order?",
+      "language": "English"
+    },
+    {
+      "text": "Welche Methode liefert dasselbe Ergebnis bei doppelten Einträgen?",
+      "language": "German"
+    },
+    {
+      "text": "Ja, genau. Die Funktion darf für eine leere Eingabe keine Elemente bearbeiten.",
+      "language": "German"
+    },
+    {
+      "text": "Yes, that is right. The function should handle the empty input first.",
+      "language": "English"
+    },
+    {
+      "text": "Eine Liste kann ihre Größe ändern. Ein Feld hat dagegen eine feste Länge.",
+      "language": "German"
+    },
+    {
+      "text": "An array's length is fixed, while a list can grow or shrink during execution.",
+      "language": "English"
+    },
+    {
+      "text": "Was bedeutet O(n)?",
+      "language": ""
+    },
+    {
+      "text": "What does O(n) mean?",
+      "language": ""
+    },
+    {
+      "text": "Sort the values",
+      "language": ""
+    },
+    {
+      "text": "Sortiere die Werte",
+      "language": "German"
+    },
+    {
+      "text": "Quiz zu Java",
+      "language": ""
+    },
+    {
+      "text": "Need a hint",
+      "language": ""
+    },
+    {
+      "text": "Bitte gib einen Hinweis.",
+      "language": "German"
+    },
+    {
+      "text": "Fühlst du dich mit dem Ergebnis schon sicher? Prüfe den leeren Fall zuerst.",
+      "language": "German"
+    },
+    {
+      "text": "Try a trace of both loops on a list with two equal values.",
+      "language": "English"
+    },
+    {
+      "text": "Could you help a little more?",
+      "language": "English"
+    },
+    {
+      "text": "Gibt es noch einen Hinweis?",
+      "language": "German"
+    },
+    {
+      "text": "Test, Code, API, REST, JVM, IDE, HTML",
+      "language": "English"
+    },
+    {
+      "text": "Iteration recursion Stack heap",
+      "language": "English"
+    },
+    {
+      "text": "  111001 + 32",
+      "language": ""
+    },
+    {
+      "text": "@#$% … .·–",
+      "language": ""
+    },
+    {
+      "text": "if (i < j) { values[i] = 4; }",
+      "language": ""
+    },
+    {
+      "text": "Use the [course notes](https://beispiel.example/mit/deutschen/woertern) to compare the cases.",
+      "language": "English"
+    },
+    {
+      "text": "Lies die Folien [cite:lecture:123:4:irgendwo] und dann den Absatz mit dem Beispiel. [src:2]",
+      "language": "German"
+    },
+    {
+      "text": "Bonjour.",
+      "language": ""
+    },
+    {
+      "text": "Peux-tu expliquer la récursivité ?",
+      "language": "English"
+    },
+    {
+      "text": "¿Puedes explicar la recursión?",
+      "language": "English"
+    },
+    {
+      "text": "La recursión resuelve un problema en partes más pequeñas. Cuando se encuentra un caso base, la función termina y devuelve su resultado.",
+      "language": "Spanish"
+    },
+    {
+      "text": "Pour comprendre la récursivité, commence par identifier un cas simple. Ensuite, vérifie que chaque appel rapproche le problème de ce cas.",
+      "language": "French"
+    },
+    {
+      "text": "Una funzione ricorsiva chiama sé stessa con un problema più piccolo fino al caso base. Controlla prima quando la chiamata deve terminare.",
+      "language": "Italian"
+    },
+    {
+      "text": "この講義では再帰の基本を勉強します。関数が自分自身を呼び出すとき、小さい問題に分けて、最も簡単な場合に結果を返します。入力が空の場合を先に確認すると、実装の動作を理解しやすくなります。",
+      "language": "Japanese"
+    },
+    {
+      "text": "В этой лекции объясняется рекурсия. Каждый вызов уменьшает задачу, пока не будет достигнут простой случай. Затем результаты объединяются в правильном порядке.",
+      "language": "Russian"
+    },
+    {
+      "text": "Bài giảng này giới thiệu đệ quy và cách chia bài toán thành các phần nhỏ hơn. Hãy xem điều kiện dừng trước khi theo dõi các ví dụ trong tài liệu.",
+      "language": "Vietnamese"
+    },
+    {
+      "text": "在这个算法中，每次递归调用都会缩小问题的范围，直到遇到基本情况。理解这个过程以后，可以通过追踪一个简单的例子来检查代码是否满足所有要求。请先判断什么时候应该返回，再尝试编写其他部分。",
+      "language": "Chinese"
+    },
+    {
+      "text": "```\nThe loop never terminates while the condition stays true.\n```\nDanke",
+      "language": ""
+    },
+    {
+      "text": "Die rekursive Funktion ruft sich selbst auf. `return recursiveFunction(value);`",
+      "language": "German"
+    }
+  ],
+  "reply": [
+    {
+      "answer": "Okay",
+      "latestUser": "Danke",
+      "history": [],
+      "setting": "de",
+      "language": "German",
+      "previous": "German"
+    },
+    {
+      "answer": "Okay",
+      "latestUser": "Danke",
+      "history": [],
+      "setting": "en",
+      "language": "English",
+      "previous": "English"
+    },
+    {
+      "answer": "",
+      "latestUser": "Kannst du mir Rekursion erklären?",
+      "history": [],
+      "setting": "en",
+      "language": "English",
+      "previous": "English"
+    },
+    {
+      "answer": "Ja",
+      "latestUser": "Kannst du mir Rekursion erklären?",
+      "history": [],
+      "setting": "en",
+      "language": "German",
+      "previous": "English"
+    },
+    {
+      "answer": "Yes",
+      "latestUser": "Can you give me a quiz question about recursion?",
+      "history": [],
+      "setting": "de",
+      "language": "English",
+      "previous": "German"
+    },
+    {
+      "answer": "Ja",
+      "latestUser": "Bitte auf Deutsch: Warum braucht Rekursion einen Basisfall?",
+      "history": [
+        {
+          "role": "USER",
+          "text": "Can you explain the recursive base case?"
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "The base case returns a value when the input is empty."
+        }
+      ],
+      "setting": "en",
+      "language": "German",
+      "previous": "English"
+    },
+    {
+      "answer": "Yes",
+      "latestUser": "Can you explain this in English?",
+      "history": [
+        {
+          "role": "USER",
+          "text": "Warum braucht die Funktion einen Basisfall?"
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "Der Basisfall verhindert endlose Aufrufe."
+        }
+      ],
+      "setting": "de",
+      "language": "English",
+      "previous": "German"
+    },
+    {
+      "answer": "Die Funktion endet im Basisfall.",
+      "latestUser": "Can it terminate?",
+      "history": [
+        {
+          "role": "USER",
+          "text": "Can you explain the recursive base case?"
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "The base case returns a value when the input is empty."
+        }
+      ],
+      "setting": "en",
+      "language": "German",
+      "previous": "English"
+    },
+    {
+      "answer": "The function stops in the base case.",
+      "latestUser": "Wie endet sie?",
+      "history": [
+        {
+          "role": "USER",
+          "text": "Warum braucht die Funktion einen Basisfall?"
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "Der Basisfall verhindert endlose Aufrufe."
+        }
+      ],
+      "setting": "de",
+      "language": "English",
+      "previous": "German"
+    },
+    {
+      "answer": "OK",
+      "latestUser": "Danke",
+      "history": [
+        {
+          "role": "USER",
+          "text": "Warum braucht die Funktion einen Basisfall?"
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "Der Basisfall verhindert endlose Aufrufe."
+        }
+      ],
+      "setting": "en",
+      "language": "German",
+      "previous": "German"
+    },
+    {
+      "answer": "OK",
+      "latestUser": "Danke",
+      "history": [
+        {
+          "role": "USER",
+          "text": "Can you explain the recursive base case?"
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "The base case returns a value when the input is empty."
+        }
+      ],
+      "setting": "de",
+      "language": "English",
+      "previous": "English"
+    },
+    {
+      "answer": "",
+      "latestUser": "",
+      "history": [
+        {
+          "role": "USER",
+          "text": "Warum braucht die Funktion einen Basisfall?"
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "Der Basisfall verhindert endlose Aufrufe."
+        },
+        {
+          "role": "USER",
+          "text": "Ok"
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "Ja"
+        },
+        {
+          "role": "USER",
+          "text": "Danke"
+        }
+      ],
+      "setting": "en",
+      "language": "German",
+      "previous": "German"
+    },
+    {
+      "answer": "",
+      "latestUser": "",
+      "history": [
+        {
+          "role": "USER",
+          "text": "Can you explain the recursive base case?"
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "The base case returns a value when the input is empty."
+        },
+        {
+          "role": "USER",
+          "text": "Warum braucht die Funktion einen Basisfall?"
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "Ja"
+        }
+      ],
+      "setting": "en",
+      "language": "German",
+      "previous": "German"
+    },
+    {
+      "answer": "",
+      "latestUser": "",
+      "history": [
+        {
+          "role": "USER",
+          "text": "Warum braucht die Funktion einen Basisfall?"
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "Der Basisfall verhindert endlose Aufrufe."
+        },
+        {
+          "role": "USER",
+          "text": "Please explain the base case for the function."
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "Yes"
+        }
+      ],
+      "setting": "de",
+      "language": "English",
+      "previous": "English"
+    },
+    {
+      "answer": "",
+      "latestUser": "Please explain the next part.",
+      "history": [
+        {
+          "role": "USER",
+          "text": "Warum braucht die Funktion einen Basisfall?"
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "Der Basisfall verhindert endlose Aufrufe."
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "Ja"
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "OK"
+        }
+      ],
+      "setting": "en",
+      "language": "German",
+      "previous": "German"
+    },
+    {
+      "answer": "",
+      "latestUser": "",
+      "history": [
+        {
+          "role": "USER",
+          "text": "Das ist die erste Frage."
+        }
+      ],
+      "setting": "en",
+      "language": "English",
+      "previous": "English"
+    },
+    {
+      "answer": "",
+      "latestUser": "",
+      "history": [
+        {
+          "role": "ARTIFACT",
+          "text": "Die Funktion braucht einen Basisfall."
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "Ja"
+        }
+      ],
+      "setting": "en",
+      "language": "English",
+      "previous": "English"
+    },
+    {
+      "answer": "",
+      "latestUser": "",
+      "history": [
+        {
+          "role": "USER",
+          "text": "Das ist die erste Frage."
+        },
+        {
+          "role": "ASSISTANT",
+          "text": "Ja"
+        },
+        {
+          "role": "USER",
+          "text": "OK"
+        }
+      ],
+      "setting": "en",
+      "language": "German",
+      "previous": "German"
+    }
+  ]
+}

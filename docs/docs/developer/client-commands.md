@@ -10,43 +10,25 @@ Today there is exactly one command, the combined-view **point-out**: Iris moves 
 
 ## The envelope
 
-```python
-class CommandDTO(BaseModel):
-    type: str
-    parameters: dict[str, Any] = Field(default_factory=dict)
+`type` selects the operation and `parameters` carries its arguments. The callback returns `{"applied":true}` only if Artemis confirms that the client applied the action.
 
-
-class CommandResultDTO(BaseModel):
-    applied: bool
+```json
+{
+  "type": "pointOut",
+  "parameters": {
+    "lectureUnitId": 31,
+    "page": 6,
+    "displayPage": 5,
+    "timestamp": 56
+  }
+}
 ```
-
-`type` selects the command variant on the Artemis side and `parameters` carries its payload. A concrete command subclasses `CommandDTO` and narrows `parameters` to a typed model, so an invalid payload fails in Iris rather than silently on the Artemis side.
-
-`applied` is the whole result. It is `false` both when Artemis refused the command and when the client never carried it out.
 
 ## Transport
 
-`StatusCallback.execute_command()` is the only way to send one. It derives the command URL from the callback URL it already holds — `…/runs/{runId}/status` becomes `…/runs/{runId}/command` — and authenticates with the run token as a bearer token, the same credential the status updates use. A callback URL without a `/status` suffix is treated as "not applied" rather than guessed at.
-
-```python
-result = callback.execute_command(PointOutCommandDTO(parameters=...))
-if not result.applied:
-    ...
-```
-
-The call is synchronous with a `COMMAND_TIMEOUT_SECONDS` budget of 10 seconds, and **every** failure mode — refused connection, read timeout, error status, unparseable body — is converted into `applied: false`. The pipeline never breaks or hangs over a command; the agent is told the view did not move and writes its answer accordingly.
-
-:::note Two timeouts, deliberately ordered
-Artemis waits for the browser's acknowledgement on a window that sits **below** this one. A command the client ignored therefore comes back as a valid `applied: false` response, not as a timeout here. Anything that does reach the exception handler means the call itself went wrong, which is why all of those are reported to Sentry.
-:::
+`callback.Sender.Command` posts to `/api/iris/internal/pipelines/chat/runs/{runId}/command` with the same bearer token as a status update. The synchronous request has a ten-second timeout. If the browser declines the command, the server rejects it, the request times out or the reply cannot be decoded, the tool tells the model that it could not move the view.
 
 ## The point-out command
-
-```python
-class PointOutCommandDTO(CommandDTO):
-    type: str = "pointOut"
-    parameters: PointOutParametersDTO
-```
 
 | Parameter         | Direction | Meaning                                                                                                                                                                 |
 | ----------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -56,7 +38,7 @@ class PointOutCommandDTO(CommandDTO):
 | `displayPage`     | both      | The number printed on that slide. Sent only so Artemis can label the chat-history chip with the same number Iris names in its answer; navigation runs off `page` alone. |
 | `lectureUnitName` | inbound   | Added by Artemis when it stores the marker. Only Artemis can resolve it.                                                                                                |
 
-A `model_validator` rejects a command that names neither a page nor a timestamp. The same model is used in both directions, which is what keeps a stored marker parsing exactly like the command that produced it.
+`lectureView.pointOut` requires a page, a timestamp or both. It checks the requested position against the material retrieved for that unit in this run.
 
 ### The tool does not decide anything
 
@@ -105,7 +87,7 @@ The deck index is the only number the tool accepts and the only number the agent
 
 An applied command is persisted by Artemis as a chat message with sender `COMMAND`, holding the executed command in the same `{type, parameters}` shape it was sent in. Every later request carries it in the chat history, so the agent knows where it took the student earlier in the conversation.
 
-`convert_iris_message_to_langchain_message()` renders the marker as a `SystemMessage`, and `describe_command_marker()` builds the wording — next to the prompts, rather than in Artemis:
+`historyMessage` in `internal/tutor/history.go` renders a marker as a system message. `describeCommand` formats it as a past event.
 
 ```text
 Earlier in this conversation, Iris pointed the student to the slide on page 5
@@ -115,13 +97,13 @@ and the video at 56s of lecture unit 'Concurrency' (id 31) in the combined view.
 Two rules govern that wording:
 
 - **It is a record, never an instruction.** A marker says where the student was taken; it says nothing about whether they are still there. Phrasings like "already" imply the spot is dealt with and push the agent into skipping a point-out that is still the right move. Repeating one is free — the tool leaves the view untouched when the student has not moved — while skipping a needed one is not.
-- **It names the printed page, never the deck index.** `describe_position()` omits the index deliberately: re-stating it in the history every turn from here on is the surest way to get it quoted eventually. Nothing is lost, since a fresh point-out takes its values from the retrieval results rather than from these notes.
+- **It names the printed page, never the deck index.** `describeCommand` omits the index deliberately: re-stating it in the history every turn from here on is the surest way to get it quoted eventually. Nothing is lost, since a fresh point-out takes its values from the retrieval results rather than from these notes.
 
 A marker whose type has no case, or whose parameters do not validate, still yields a usable sentence. A marker must never be able to break a pipeline run over its wording.
 
 ## Adding a command type
 
-1. Define the parameters model and a `CommandDTO` subclass under `domain/status/`, pinning `type` and narrowing `parameters`. Validate the payload there.
-2. Send it from a tool through `callback.execute_command()`, and treat `applied: false` as a normal outcome the agent is told about.
+1. Define the parameters model and a the command envelope subclass under `domain/status/`, pinning `type` and narrowing `parameters`. Validate the payload there.
+2. Send it from a tool through `callback.Reporter.Command`, and treat `applied: false` as a normal outcome the agent is told about.
 3. Add a case to `describe_command_marker()` if Artemis persists a marker for it.
 4. Implement the type in Artemis. An unimplemented type is dropped there immediately rather than forwarded, because no client could carry it out and waiting would stall the answer for nobody.

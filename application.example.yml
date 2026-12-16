@@ -31,7 +31,7 @@ transcription:
   enabled: false # Set to true to enable video transcription
   temp_dir: "tmp/transcription" # Temporary directory for video/audio files
   chunk_duration_seconds: 900 # Audio chunk size in seconds for Whisper
-  whisper_model: "whisper-1" # Model ID in llm_config.yml (e.g. whisper-1-openai or whisper-1-azure)
+  whisper_model: "whisper-1-openai" # Model ID in llm_config.yml (e.g. whisper-1-openai or whisper-1-azure)
   whisper_max_workers: 2 # Parallel Whisper API requests per job
   whisper_request_timeout_seconds: 300 # Timeout per Whisper request
   whisper_max_retries: 6 # Max retries per chunk on failure
@@ -42,7 +42,7 @@ transcription:
 lecture_ingestion:
   vision_max_attempts: 3 # Max attempts to interpret a slide via the vision LLM before failing the run
   skip_check_fetch_limit: 10000 # Max rows read for the skip-check and generation-count reads before treating the sample as truncated
-  convergence_max_escalations: 0 # Max full delete-and-rewrite escalations if a stale generation survives the id-scoped purge (0 fails the run and keeps the verified generation)
+  convergence_max_escalations: 0 # Extra cleanup attempts if stale rows survive the first purge. The verified generation is preserved.
   census_confirm_concurrency: 16 # Parallel object-store confirmations while the ingestion census checks a course for ghost rows
   language_detection_min_chars: 200 # Below this much aggregated deck text, fall back to default_language instead of detecting
   language_detection_max_chars: 10000 # Max characters of deck text fed to the language detector per run
@@ -222,12 +222,6 @@ llm_configuration:
       chat:
         local: qwen3.8-27b-low
         cloud: oai-gpt-5-nano-minimal
-
-  code_feedback_pipeline:
-    default:
-      chat:
-        local: qwen3.8-27b
-        cloud: oai-gpt-5-mini
 
   global_search_pipeline:
     default:

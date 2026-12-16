@@ -1,0 +1,67 @@
+api_keys:
+  - token: fixture
+  - token: limited
+    allowed_base_urls: ["http://parity:19091"]
+env_vars: {}
+api_docs_enabled: true
+weaviate:
+  host: weaviate
+  port: 8001
+  grpc_port: 50051
+ingestion_worker:
+  capacity: 2
+  poll_interval_seconds: 0.3
+  heartbeat_interval_seconds: 0.5
+  allowed_upstream_hosts: [parity]
+llm_configuration:
+  chat_pipeline:
+    default: &chat { chat: chat, guide: chat }
+    advanced: *chat
+  tutor_suggestion_pipeline:
+    default: &tutor { chat: tutor }
+    advanced: *tutor
+  autonomous_tutor_pipeline:
+    default: { chat: autonomous }
+  struggle_intervention_pipeline:
+    default: { chat: struggle }
+  competency_extraction_pipeline:
+    default: { chat: competencies }
+  rewriting_pipeline:
+    faq: &rewrite { rewriting: rewrite, consistency: rewrite }
+    problem_statement: *rewrite
+  inconsistency_check_pipeline:
+    default: { solver: check, prettify: check }
+  lecture_unit_page_ingestion_pipeline:
+    default: &pages { chat: slides, embedding: embed }
+    advanced: *pages
+  lecture_unit_segment_summary_pipeline:
+    default: *pages
+  lecture_unit_summary_pipeline:
+    default: { chat: slides }
+  lecture_unit_pipeline:
+    default: { embedding: embed }
+  transcription_ingestion_pipeline:
+    default: { chat: slides, embedding: embed, vision_chat: slides }
+  faq_ingestion_pipeline:
+    default: *pages
+  lecture_retrieval_pipeline:
+    default: &retrieve { embedding: embed, reranker: rank }
+  lecture_unit_segment_retrieval_pipeline:
+    default: *retrieve
+  lecture_transcriptions_retrieval_pipeline:
+    default: *retrieve
+  faq_retrieval_pipeline:
+    default: { embedding: embed }
+  citation_pipeline:
+    default: { keyword_summary: chat }
+  interaction_suggestion_pipeline:
+    course: &question { chat: questions }
+    exercise: *question
+  session_title_generation_pipeline:
+    default: { chat: title }
+  code_feedback_pipeline:
+    default: { chat: chat }
+  global_search_pipeline:
+    default: { answer: search, embedding: embed }
+  mcq_generation_pipeline:
+    default: { chat: chat }

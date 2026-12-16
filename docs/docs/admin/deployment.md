@@ -20,6 +20,16 @@ The production profiles under `compose/` pull from `ghcr.io/ls1intum/pyris` by d
 Before updating these profiles, check your current image. If it comes from EduTelligence, set `PYRIS_IMAGE_REPOSITORY=ghcr.io/ls1intum/edutelligence/iris` in `docker.env` and pin the corresponding release tag. Do not reuse `latest` across repositories. Keep the old image and its configuration together until you have tested the replacement.
 :::
 
+## Go service upgrades
+
+Use the image entry point with the same two configuration mounts. Remove any override that starts Uvicorn. Before switching traffic, check the new image against the mounted files with `docker compose -f compose/pyris-dev.yml run --rm --no-deps pyris-app -check-config` for the development profile. For production, select the matching production profile and supply its environment file. This check validates assignments without running a job or contacting model providers.
+
+Keep the installation URL, embedding model and vector dimensions unchanged when reusing an existing index. Ingestion version 2 reflects changes to media processing and transcript timing. Artemis decides which low-quality units need another run. Back up the index before a rollout and verify an owned lecture and FAQ after switching. Keep the previous image and configuration together for rollback.
+
+Check local model assignments before switching. A `LOCAL_AI` request, including a global search answer, fails with HTTP 400 if `local_llm_enabled` is false. Use the same embedding model for FAQ ingestion and local retrieval to preserve hybrid ranking. If their model names differ, local FAQ queries use keyword search without calling a different embedding provider. The configuration check logs a warning for that case.
+
+Pyris rejects malformed installation URLs and omits prompts, model output and error bodies from telemetry. See [monitoring](./monitoring.md) for the diagnostic information it exports.
+
 ## Docker Compose Files
 
 Use the Compose files under `compose/` for new installations. Existing Pyris installations that already use `docker/` keep that path.
@@ -254,7 +264,7 @@ Use this endpoint for Docker health checks or load balancer probes.
 
 ## Resource Considerations
 
-- **Iris application**: Lightweight Python process. 1-2 CPU cores and 2 GB RAM is sufficient for moderate load.
+- **Iris application**: Size CPU and memory for the configured ingestion concurrency and your largest decks and videos. Measure the container under load before changing `PYRIS_MEMORY_LIMIT`.
 - **Weaviate**: Resource usage depends on the volume of indexed lecture content. Weaviate persists data to a volume mount at `/var/lib/weaviate`. Allocate at least 4 GB RAM for production workloads.
 - **Weaviate disk warnings**: Weaviate is configured to warn at 80% disk usage (`DISK_USE_WARNING_PERCENTAGE=80`).
 

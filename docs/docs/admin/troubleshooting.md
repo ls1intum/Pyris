@@ -8,17 +8,17 @@ This page covers common issues encountered when deploying and operating Iris.
 
 ## Startup Failures
 
-### `APPLICATION_YML_PATH environment variable is not set`
+### `APPLICATION_YML_PATH is not set`
 
 Iris requires the `APPLICATION_YML_PATH` environment variable to locate its configuration file. In Docker deployments, this is set automatically by the compose files. If running manually:
 
 ```bash
 export APPLICATION_YML_PATH=/path/to/application.yml
 export LLM_CONFIG_PATH=/path/to/llm_config.yml
-poetry run uvicorn iris.main:app --host 0.0.0.0 --port 8000
+go run ./cmd/pyris -host 127.0.0.1 -port 8000
 ```
 
-### `Configuration file not found`
+### `cannot read APPLICATION_YML_PATH`
 
 The path specified in `APPLICATION_YML_PATH` does not exist or is not readable. Verify:
 
@@ -33,7 +33,7 @@ volumes:
   - /host/path/to/application.yml:/config/application.yml:ro
 ```
 
-### `Error parsing YAML file`
+### `cannot parse YAML`
 
 The `application.yml` or `llm_config.yml` contains invalid YAML syntax. Common causes:
 
@@ -44,10 +44,10 @@ The `application.yml` or `llm_config.yml` contains invalid YAML syntax. Common c
 Validate your file:
 
 ```bash
-python -c "import yaml; yaml.safe_load(open('application.yml'))"
+go run ./cmd/pyris -check-config
 ```
 
-### `LangFuse public_key and secret_key are required when enabled=True`
+### `langfuse requires host, public_key and secret_key`
 
 You set `langfuse.enabled: true` in `application.yml` but did not provide both `public_key` and `secret_key`. Either provide the keys or set `enabled: false`:
 
@@ -130,7 +130,7 @@ See also: [Weaviate Setup](./weaviate-setup.md)
 1. **Verify outbound connectivity** from the Iris container:
 
    ```bash
-   docker exec pyris-app python -c "import urllib.request; urllib.request.urlopen('https://api.openai.com')"
+   docker run --rm --network container:pyris-app curlimages/curl -I https://api.openai.com
    ```
 
 2. **Check API keys** in `llm_config.yml`: Ensure the `api_key` values are valid and have not expired.
@@ -249,24 +249,6 @@ If services fail to start or crash immediately:
 | Sentry dashboard      | Check your Sentry project (see [Monitoring](./monitoring.md))   |
 | LangFuse dashboard    | Check your LangFuse project (see [Monitoring](./monitoring.md)) |
 
-## Debugging Tips
+## Diagnostics
 
-1. **Enable verbose logging**: Set `SENTRY_ATTACH_STACKTRACE=true` to get full stack traces in Sentry.
-
-2. **Check the Swagger UI**: Navigate to `http://iris-host:8000/docs` to interactively test API endpoints.
-
-3. **Validate configuration files** before deploying:
-
-   ```bash
-   python -c "
-   import yaml
-   with open('application.yml') as f:
-       print('application.yml:', 'OK' if yaml.safe_load(f) else 'EMPTY')
-   with open('llm_config.yml') as f:
-       print('llm_config.yml:', 'OK' if yaml.safe_load(f) else 'EMPTY')
-   "
-   ```
-
-4. **Test connectivity step by step**: Verify each connection independently (Iris to Weaviate, Iris to LLM, Artemis to Iris) before debugging pipeline failures.
-
-5. **Use LangFuse** for pipeline debugging: Enable LangFuse tracing to see exactly which LLM calls are made, what prompts are sent, and where failures occur. See [Monitoring](./monitoring.md) for setup.
+Verify the configuration and test the connections between Artemis, Pyris, Weaviate and the model provider separately. For local API tests enable `api_docs_enabled` and open `/docs`. Keep interactive API documentation off on shared installations. [Monitoring](./monitoring.md) describes the available timings and status information. Prompts and model replies stay out of the traces.

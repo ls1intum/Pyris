@@ -18,7 +18,7 @@ Iris answer:    Artemis -> POST /api/v1/pipelines/global-search/run -> intent cl
                 -> Artemis -> websocket /topic/iris/global-search-answer -> search palette
 ```
 
-Both paths share one retriever, `LectureGlobalSearchRetrieval`, so a content hit and an answer source are found, scoped and filtered the same way. The answer path additionally receives entity candidates (exercises, exams, FAQs, channels, lectures, lecture units and courses) that Artemis has already authorized, and lets them compete with the lecture content in one reranked pool.
+Both paths share one retriever, the global search service, so a content hit and an answer source are found, scoped and filtered the same way. The answer path additionally receives entity candidates (exercises, exams, FAQs, channels, lectures, lecture units and courses) that Artemis has already authorized, and lets them compete with the lecture content in one reranked pool.
 
 ## Routes
 
@@ -27,11 +27,11 @@ Both paths share one retriever, `LectureGlobalSearchRetrieval`, so a content hit
 | `POST /api/v1/search/lectures`             | `PyrisConnectorService.searchLectures()`                | Synchronous, on the request thread                                                       | The response body: a list of `LectureSearchResultDTO`.                                                                                                             |
 | `POST /api/v1/pipelines/global-search/run` | `PyrisConnectorService.executeGlobalSearchIrisAnswer()` | `run_global_search_pipeline_worker` on a shared `TracedThreadPoolExecutor` (100 workers) | `202 Accepted`; `GlobalSearchCallback` posts `GlobalSearchStatusUpdateDTO` to `{artemis_base_url}/api/iris/internal/pipelines/global-search/runs/{run_id}/status`. |
 
-Both routes require the shared Artemis token (`TokenValidator`). The execution settings carry the run id as `runId` and a signed callback token as `authenticationToken`, which Iris sends back as the bearer token of every status update. An older Artemis that sends no `runId` uses the token as the run id, so `callback_run_id` falls back to it. Artemis uses the run id to route the status updates back to the user who asked, and discards updates for a run it no longer tracks.
+Both routes require the shared Artemis token. The execution settings carry the run id as `runId` and a signed callback token as `authenticationToken`, which Iris sends back as the bearer token of every status update. An older Artemis that sends no `runId` uses the token as the run id, so `callback.RunID` falls back to it. Artemis uses the run id to route the status updates back to the user who asked, and discards updates for a run it no longer tracks.
 
 ## Request contract
 
-`GlobalSearchRequestDTO` (`domain/search/global_search_dto.py`) is the answer request. `LectureSearchRequestDTO` carries the same scope fields for the content search, with `limit` between 1 and 20 (default 10) and the Artemis base URL as a top-level `artemisBaseUrl`.
+`GlobalSearchRequestDTO` (`api/openapi.json`) is the answer request. `LectureSearchRequestDTO` carries the same scope fields for the content search, with `limit` between 1 and 20 (default 10) and the Artemis base URL as a top-level `artemisBaseUrl`.
 
 | Field                | Wire name          | Meaning                                                                                                                                                                                                                                |
 | -------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -70,20 +70,20 @@ The entity candidates need no second check. Artemis selected them with the same 
 
 ## Intent classification
 
-Not every search deserves an answer. `classify()` in `pipeline/shared/global_search_intent_classifier.py`, which the route imports as `classify_intent`, decides per query between `TRIGGER_AI` and `SKIP_AI` before any retrieval runs. It is a SetFit classifier, a sentence-transformer body exported to INT8-quantized ONNX with a logistic-regression head, and runs on the CPU in about 2 ms.
+`internal/intent` classifies each search before retrieval. The local SetFit model combines an INT8 ONNX encoder with a logistic regression head. The tokenizer truncates each input to 128 tokens.
 
 | Outcome      | What happens                                                                                                                                                            |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TRIGGER_AI` | The worker sends a first status update with no answer, which shows the thinking state, and runs `GlobalSearchPipeline`.                                                 |
+| `TRIGGER_AI` | The worker sends a first status update with no answer, which shows the thinking state, and runs the answer pipeline.                                                    |
 | `SKIP_AI`    | The worker retrieves lecture sources and sends one terminal update with `answer = null`. Because no thinking update preceded it, the palette shows no Iris card at all. |
 
-The Docker image downloads the model file from the `NayerKotry/iris-intent-classifier` repository on Hugging Face at a pinned revision, verifies its SHA-256, and sets `INTENT_MODEL_DIR=/app/models/global_search_intent/onnx`. The tokenizer is fetched at runtime, also at a pinned revision. `main.py` loads the classifier in a background thread at startup, so the first request does not wait for it.
+The image build downloads the model and tokenizer at pinned revisions and verifies both SHA-256 digests. The Go service reads the numeric coefficients from `model_head.json`. It initializes ONNX Runtime and runs a warm-up prediction in the background. A query arriving during initialization waits for the model. The log entry `Intent classifier ready` marks the end of warm-up.
 
-If the model directory is missing, the classifier is disabled for the lifetime of the process and logs one warning. If loading fails for another reason, it is retried on the next query. In both cases `classify()` returns `TRIGGER_AI`: a missing classifier costs an LLM call, but never drops a real question.
+If loading fails, the classifier logs one warning, allows answer generation and retries loading on the next query. A host build without `-tags=intent_onnx` always follows this fallback.
 
 ## Retrieval
 
-`LectureGlobalSearchRetrieval.search()` (`retrieval/lecture/lecture_global_search_retrieval.py`) runs in two stages: recall lanes collect candidates cheaply, and a shared cross-encoder decides their order and whether they are good enough.
+Retrieval in `internal/search/global_retrieval.go` runs in two stages: recall lanes collect candidates cheaply, and a shared cross-encoder decides their order and whether they are good enough.
 
 ### Recall
 
@@ -114,7 +114,7 @@ The result list of the content search is neither expanded nor, by default, reran
 
 ## Answer generation
 
-`GlobalSearchPipeline` (`pipeline/global_search_pipeline.py`) is a `SubPipeline` with the model roles `answer` and `embedding`, plus the optional `reranker` described above. A role can name a local and a cloud model, and the student's AI choice selects between them. It runs the following sequence:
+`internal/search/answer.go` uses the model roles `answer` and `embedding`, plus the optional `reranker` described above. A role can name a local and a cloud model, and the student's AI choice selects between them. It runs the following sequence:
 
 1. send the `searching` stage, render the entity candidates into cards, and retrieve sources as described above, sending `ranking` before the reranker call;
 2. drop sources without text and send `found` with the names of the courses the sources come from;
@@ -125,7 +125,7 @@ The result list of the content search is neither expanded nor, by default, reran
 
 ### Prompts
 
-Both prompts are plain text in `pipeline/prompts/global_search_prompts.py`. The answer prompt restricts the model to the numbered sources, asks for a marker after every factual claim, limits the answer to 300 words, and forbids code that is not in the sources. The navigation prompt does not answer the question; it names the course and the lecture, unit or exercise that covers it in one or two sentences.
+Both prompts are plain text in `internal/search/prompts`. The answer prompt restricts the model to the numbered sources, asks for a marker after every factual claim, limits the answer to 300 words, and forbids code that is not in the sources. The navigation prompt does not answer the question; it names the course and the lecture, unit or exercise that covers it in one or two sentences.
 
 The model writes markdown directly rather than JSON, because a JSON envelope cannot be shown while it streams. A model that cannot answer writes exactly `!none!`, which is the only no-answer signal; the pipeline holds back the streamed draft until it can no longer turn out to be that sentinel. The instruction to answer in the language of the question stands at the end of the user message rather than only in the system prompt, because light models otherwise follow the language of the sources. The user message of the grounded prompt also states the request date, so the model can prefer the current semester when sources of several semesters conflict.
 
@@ -139,15 +139,15 @@ The response still carries lecture sources (`sources`) and entity sources (`enti
 
 ## Status updates
 
-`GlobalSearchStatusUpdateDTO` (`domain/status/global_search_status_update_dto.py`) carries every update of a run:
+`internal/callback/sender.go` serializes these updates for each run.
 
-| Update   | Fields set                                                                           | Sent when                                                       |
-| -------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
-| Thinking | none                                                                                 | Right after a `TRIGGER_AI` classification.                      |
-| Stage    | `stage` (`searching`, `ranking`, `found`, `generating`), `stageSources` with `found` | At the start of each phase of the pipeline.                     |
-| Partial  | `partialResult`, `partialSeq`                                                        | While the answer streams; `PartialResultSender` batches deltas. |
-| Terminal | `answer` (or `null`), `sources`, `entitySources`, `citationSourceTypes`, token usage | Once, at the end of a run.                                      |
-| Failure  | the failed run state                                                                 | When the worker raises; the palette offers **Try again**.       |
+| Update   | Fields set                                                                           | Sent when                                                 |
+| -------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------- |
+| Thinking | none                                                                                 | Right after a `TRIGGER_AI` classification.                |
+| Stage    | `stage` (`searching`, `ranking`, `found`, `generating`), `stageSources` with `found` | At the start of each phase of the pipeline.               |
+| Partial  | `partialResult`, `partialSeq`                                                        | While the answer streams; the sender batches deltas.      |
+| Terminal | `answer` (or `null`), `sources`, `entitySources`, `citationSourceTypes`, token usage | Once, at the end of a run.                                |
+| Failure  | the failed run state                                                                 | When the worker raises; the palette offers **Try again**. |
 
 Partial updates are numbered, so Artemis can discard one that arrives after a newer one. A partial update carries no sources, so its markers are only checked against an upper bound; the terminal update replaces the draft with the sanitized answer. When the navigation retry starts, the pipeline clears the streamed draft so the student does not keep reading an answer that was discarded.
 
