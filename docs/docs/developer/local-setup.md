@@ -1,202 +1,57 @@
 ---
-title: Local Setup
+title: Local setup
 ---
 
-# Local Setup
+# Local setup
 
-This guide walks you through setting up Iris for local development. By the end, you will have the server running on your machine with a Weaviate vector database and at least one LLM configured.
+Use Docker Compose for a complete Pyris installation. It includes the native intent classifier, its tokenizer, the media tools and a separate Weaviate container. For a test with synthetic data and no model credentials, use the [compatibility tests](./testing.md#compatibility-tests).
 
-## Prerequisites
+## Configuration
 
-| Requirement                 | Version       | Notes                                                              |
-| --------------------------- | ------------- | ------------------------------------------------------------------ |
-| **Python**                  | 3.13+         | `python --version` to verify                                       |
-| **Poetry**                  | 2.x           | [Installation guide](https://python-poetry.org/docs/#installation) |
-| **Docker & Docker Compose** | Latest stable | Required for Weaviate                                              |
-| **Git**                     | Any recent    | For cloning and pre-commit hooks                                   |
-
-## 1. Clone the Repository
-
-Clone the Pyris repository.
-
-```bash
-git clone https://github.com/ls1intum/Pyris.git
-cd Pyris
-```
-
-All subsequent commands assume you are from the repository root.
-
-## 2. Install Dependencies
-
-Iris uses [Poetry](https://python-poetry.org/) for dependency management and virtual environments:
-
-```bash
-poetry install
-```
-
-This creates a virtual environment and installs all production and development dependencies defined in `pyproject.toml`.
-
-## 3. Set Up Pre-commit Hooks
-
-Install [pre-commit](https://pre-commit.com/) separately, for example with `pipx install pre-commit`. Then install the hooks from the repository root.
-
-```bash
-pre-commit install
-```
-
-This ensures linters (`black`, `isort`, `pylint`, etc.) run automatically before each commit.
-
-## 4. IDE Setup (PyCharm)
-
-If you use PyCharm:
-
-1. Open the repository root as a PyCharm project.
-2. Go to **File > Settings > Project > Python Interpreter**.
-3. Click the gear icon and select **Add...**.
-4. Select **Poetry Environment** and choose the `poetry` executable.
-5. Click **OK** and **Apply**.
-
-You should also configure source roots:
-
-1. Right-click the `src` folder > **Mark Directory as > Sources Root**.
-2. Right-click the `tests` folder > **Mark Directory as > Test Sources Root**.
-3. **File > Invalidate Caches...** and click **Invalidate and Restart**.
-
-:::tip VS Code
-If you use VS Code, set `"python.defaultInterpreterPath"` to the Poetry virtual environment path (find it with `poetry env info -p`).
-:::
-
-## 5. Create Configuration Files
-
-Iris requires two YAML configuration files:
-
-### Application Configuration
+From the repository root, copy the examples once. Keep any existing local configuration.
 
 ```bash
 cp application.example.yml application.local.yml
-```
-
-The application config defines API keys, Weaviate connection settings, and optional LangFuse tracing:
-
-```yaml title="application.local.yml"
-api_keys:
-  - token: "your-secret-token"
-
-weaviate:
-  host: "localhost"
-  port: "8001"
-  grpc_port: "50051"
-
-langfuse:
-  enabled: false
-
-env_vars:
-```
-
-### LLM Configuration
-
-```bash
 cp llm_config.example.yml llm_config.local.yml
 ```
 
-This file defines which LLM models are available. Here is a minimal example using OpenAI directly:
+Set an installation key in `api_keys`. Use the same key as `artemis.iris.secret-token` in Artemis. Restrict its `allowed_base_urls` to the `server.url` that Artemis announces. The URL must be reachable **from Pyris** for callbacks and ingestion jobs. A container can reach a host application via `host.docker.internal` on Docker Desktop.
 
-```yaml title="llm_config.local.yml"
-- id: "oai-gpt-5-mini"
-  name: "GPT 5 Mini"
-  description: "GPT 5 Mini on OpenAI"
-  type: "openai_chat"
-  model: "gpt-5-mini"
-  api_key: "<your_openai_api_key>"
-  tools: []
-  cost_per_million_input_token: 0.4
-  cost_per_million_output_token: 1.6
-```
+In `llm_config.local.yml`, keep the providers you use and supply their credentials. In `application.local.yml`, match every configured role to an entry's `id`. See [model configuration](../admin/llm-configuration.md) for provider settings. Set `api_docs_enabled: true` to inspect the contract at `/openapi.json` or try requests at `/docs`.
 
-For Azure OpenAI, the format looks like:
+## Docker Compose
 
-```yaml title="llm_config.local.yml (Azure)"
-- id: "azure-gpt-5-mini"
-  name: "GPT 5 Mini (Azure)"
-  description: "GPT 5 Mini on Azure"
-  type: "azure_chat"
-  endpoint: "<your-azure-endpoint>"
-  api_version: "2025-04-01-preview"
-  azure_deployment: "gpt-5-mini"
-  model: "gpt-5-mini"
-  api_key: "<your_azure_api_key>"
-  tools: []
-  cost_per_million_input_token: 0.4
-  cost_per_million_output_token: 1.6
-```
-
-:::warning
-Most Iris pipelines require specific model versions (e.g., the full GPT model family plus embeddings and a reranker). Watch the server logs for warnings about missing models.
-:::
-
-See [Configuration](./configuration.md) for full details on all configuration parameters.
-
-## 6. Start Weaviate
-
-Iris uses [Weaviate](https://weaviate.io/) as its vector database. Start it with Docker Compose:
+Set `weaviate.host` to `weaviate` and run the development profile from the repository root.
 
 ```bash
-WEAVIATE_BIND_ADDRESS=127.0.0.1 docker compose -f compose/weaviate.yml up -d
+docker compose -f compose/pyris-dev.yml up --build
 ```
 
-This starts Weaviate on port `8001` (REST) and `50051` (gRPC) by default.
-
-## 7. Run the Server
-
-Start the Iris server with the local configuration files:
+In a second terminal, check the service with your configured key.
 
 ```bash
-APPLICATION_YML_PATH=./application.local.yml \
-LLM_CONFIG_PATH=./llm_config.local.yml \
-uvicorn iris.main:app --reload
+curl -fsS -H "Authorization: $PYRIS_KEY" http://localhost:8000/api/v1/health/
 ```
 
-Or using Poetry directly:
+Check both `isHealthy` and the status of the Weaviate module. Chat can still work when retrieval is degraded. For the first global search, look for `Intent classifier ready` in the Pyris log. Model initialization runs concurrently with HTTP startup.
+
+Stop the stack with `docker compose -f compose/pyris-dev.yml down`. The development profile keeps database files in `compose/.docker-data`. Never point the test stack at a database containing course data.
+
+## Running Go on the host
+
+Install the Go version in `go.mod` and set `weaviate.host` to `127.0.0.1`. Run the database in Docker and start the service in the repository root.
 
 ```bash
-APPLICATION_YML_PATH=./application.local.yml \
-LLM_CONFIG_PATH=./llm_config.local.yml \
-poetry run uvicorn iris.main:app --reload
+docker compose -f compose/weaviate.yml up -d
+export APPLICATION_YML_PATH="$PWD/application.local.yml"
+export LLM_CONFIG_PATH="$PWD/llm_config.local.yml"
+go run ./cmd/pyris -host 127.0.0.1 -port 8000
 ```
 
-The server starts at [http://localhost:8000](http://localhost:8000). The interactive API documentation is available at [http://localhost:8000/docs](http://localhost:8000/docs) when `api_docs_enabled: true` is set in `application.local.yml`.
+The default Go build works without native inference libraries. It logs a warning and allows answer generation for every search query. For production behavior, use the Docker build. It compiles with `CGO_ENABLED=1` and `-tags=intent_onnx`, links the Rust tokenizer, and sets `INTENT_MODEL_DIR` and `INTENT_ONNX_LIBRARY` to the verified files in the image.
 
-## 8. Docker Development Setup (Alternative)
+Local PDF processing uses `mutool`. Video ingestion needs `ffmpeg` and `ffprobe`, plus `yt-dlp` and Deno for YouTube. These executables are already present in the image.
 
-To run the application in Docker too, set `weaviate.host` to `weaviate` in `application.local.yml` and start the development profile.
+## Port conflicts
 
-```bash
-WEAVIATE_BIND_ADDRESS=127.0.0.1 docker compose -f compose/pyris-dev.yml up --build
-```
-
-This builds the Iris application and starts it alongside Weaviate. Local configuration files are mounted into the container for easy modification.
-
-## Troubleshooting
-
-### Port Conflicts
-
-If the Weaviate host ports are in use, publish it on different ports.
-
-```bash
-export WEAVIATE_PORT=8002
-export WEAVIATE_GRPC_PORT=50052
-```
-
-If your app runs directly in Poetry, set its Weaviate ports in `application.local.yml` to match. For the app alone, choose its port with the Uvicorn `--port` option. Containers in the same Compose stack still use the internal Weaviate ports.
-
-### Missing Models
-
-If you see warnings like `No ChatModel found with model name gpt-5-mini`, ensure your `llm_config.local.yml` has an entry whose `model` field matches the requested model name.
-
-### Weaviate Connection Errors
-
-Ensure Weaviate is running (`docker ps`) and the host/port in `application.local.yml` match the Docker Compose configuration.
-
-### Import Errors
-
-If imports fail, run commands through `poetry run` so they use the Poetry environment.
+The default ports are 8000 for Pyris, 8001 for Weaviate HTTP and 50051 for gRPC. For a host build, change the HTTP port with `-port`. If you override `WEAVIATE_PORT` or `WEAVIATE_GRPC_PORT`, match the corresponding host port in your local settings.

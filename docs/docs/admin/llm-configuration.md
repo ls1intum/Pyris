@@ -16,7 +16,7 @@ export LLM_CONFIG_PATH=/path/to/llm_config.yml
 
 In Docker deployments, this is mounted to `/config/llm_config.yml` inside the container automatically.
 
-For local development, create a `llm_config.local.yml` in the `iris/` directory:
+For local development, copy the example in the repository root.
 
 ```bash
 cp llm_config.example.yml llm_config.local.yml
@@ -314,6 +314,14 @@ Some features additionally require a **reranker model**. Watch the Iris logs at 
 
 Iris uses embedding models for Retrieval-Augmented Generation (RAG): ingested lecture content, FAQs, and transcriptions are all stored as vectors in Weaviate and retrieved using the same embedding model at query time. **The embedding model used during ingestion must be the same model used during retrieval.** Changing embedding models requires a full re-index of all content.
 
+### Local queries
+
+Artemis sends the user's choice on lecture searches and in the settings of interactive pipelines. A single model ID serves both modes. Before offering local AI, check the endpoints of every shared model, local model and reranker. The service uses the assigned endpoint even if it is outside your network.
+
+To use two endpoints for the same embedding model, set `embedding: { local: campus-embedding, cloud: hosted-embedding }` in the retrieval roles. Both model entries must serve the same model with matching vector dimensions. Pyris compares their `model` names with the ingestion configuration. It cannot infer vector dimensions or the version of a model behind a gateway.
+
+A mismatch switches that local query to keyword search in Weaviate. FAQ search checks its FAQ index. Course chat checks page, segment and transcript embeddings, including the configured page variants. Global search checks segment and transcript embeddings. The reranker still uses the local selection. Matching model names on compatible endpoints preserve hybrid search.
+
 ### Supported Embedding Types
 
 | `type`             | Provider                                                    | Notes                                                                                        |
@@ -327,7 +335,7 @@ Iris uses embedding models for Retrieval-Augmented Generation (RAG): ingested le
 Iris uses client-side embedding: the application calls the embedding model, computes the vector, and supplies it directly to Weaviate during both ingestion and retrieval. Weaviate is configured with `DEFAULT_VECTORIZER_MODULE=none` — it never generates its own embeddings. This means:
 
 - Any embedding model type supported by Iris (`openai_embedding`, `azure_embedding`, `ollama`) can be used without changes to the Weaviate setup.
-- Weaviate collections are created with `Configure.Vectors.self_provided()`, so no Weaviate vectorizer module needs to be installed.
+- Pyris creates collections with a named vector and its vectorizer set to `none`. No Weaviate vectorizer module is required.
 
 ### Retrieval Instruction
 

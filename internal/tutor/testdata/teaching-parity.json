@@ -1,0 +1,1018 @@
+{
+  "gate": [
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": [
+          "src/Example.java",
+          3
+        ],
+        "inline_hint": "Check the empty case first.",
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"ambient\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "ambient",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": [
+          "src/Example.java",
+          3
+        ],
+        "inline_hint": "Check the empty case first.",
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"silent\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "silent",
+        "message": null,
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": null,
+        "inline_hint": null,
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"unknown\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "silent",
+        "message": null,
+        "confidence": 0.0,
+        "rationale": "invalid action",
+        "anchor": null,
+        "inline_hint": null,
+        "parse_failed": true
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"   \", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "silent",
+        "message": null,
+        "confidence": 0.0,
+        "rationale": "non-silent action without message",
+        "anchor": null,
+        "inline_hint": null,
+        "parse_failed": true
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": \"0.85\", \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.85,
+        "rationale": "tests stopped improving",
+        "anchor": [
+          "src/Example.java",
+          3
+        ],
+        "inline_hint": "Check the empty case first.",
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": \"NaN\", \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.0,
+        "rationale": "tests stopped improving",
+        "anchor": [
+          "src/Example.java",
+          3
+        ],
+        "inline_hint": "Check the empty case first.",
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": \"Infinity\", \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.0,
+        "rationale": "tests stopped improving",
+        "anchor": [
+          "src/Example.java",
+          3
+        ],
+        "inline_hint": "Check the empty case first.",
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": \"1.5\", \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 1.0,
+        "rationale": "tests stopped improving",
+        "anchor": [
+          "src/Example.java",
+          3
+        ],
+        "inline_hint": "Check the empty case first.",
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": -0.2, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.0,
+        "rationale": "tests stopped improving",
+        "anchor": [
+          "src/Example.java",
+          3
+        ],
+        "inline_hint": "Check the empty case first.",
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": true, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.0,
+        "rationale": "tests stopped improving",
+        "anchor": [
+          "src/Example.java",
+          3
+        ],
+        "inline_hint": "Check the empty case first.",
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": [1, 2], \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": null,
+        "anchor": [
+          "src/Example.java",
+          3
+        ],
+        "inline_hint": "Check the empty case first.",
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": true}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": null,
+        "inline_hint": null,
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 7}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": null,
+        "inline_hint": null,
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \" src/Example.java \", \"line\": 5}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": [
+          "src/Example.java",
+          5
+        ],
+        "inline_hint": "Check the empty case first.",
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/../Example.java\", \"line\": 1}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": null,
+        "inline_hint": null,
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"/src/Example.java\", \"line\": 1}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": null,
+        "inline_hint": null,
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"empty.txt\", \"line\": 1}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": null,
+        "inline_hint": null,
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": null, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": null,
+        "inline_hint": null,
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": null}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": null,
+        "inline_hint": null,
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx important word\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": [
+          "src/Example.java",
+          3
+        ],
+        "inline_hint": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": null,
+        "inline_hint": null,
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "invalid",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "silent",
+        "message": null,
+        "confidence": 0.0,
+        "rationale": "unparseable model output",
+        "anchor": null,
+        "inline_hint": null,
+        "parse_failed": true
+      }
+    },
+    {
+      "output": "",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "silent",
+        "message": null,
+        "confidence": 0.0,
+        "rationale": null,
+        "anchor": null,
+        "inline_hint": null,
+        "parse_failed": true
+      }
+    },
+    {
+      "output": "\n```json\n{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"Check the `empty case`\\n first.\"}\n```",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": [
+          "src/Example.java",
+          3
+        ],
+        "inline_hint": "Check the empty case first.",
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": null,
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": null,
+        "inline_hint": null,
+        "parse_failed": false
+      }
+    },
+    {
+      "output": "{\"action\": \"active\", \"message\": \"Read the first test.\", \"confidence\": 0.91, \"rationale\": \"tests stopped improving\", \"anchor\": {\"file\": \"src/Example.java\", \"line\": 3}, \"inlineHint\": \"Check the `empty case`\\n first.\"}",
+      "repo": null,
+      "expected": {
+        "action": "active",
+        "message": "Read the first test.",
+        "confidence": 0.91,
+        "rationale": "tests stopped improving",
+        "anchor": null,
+        "inline_hint": null,
+        "parse_failed": false
+      }
+    }
+  ],
+  "close": [
+    {
+      "output": "{\"resolved\": true, \"closingSentence\": \"Nice!\", \"episodeLabel\": \"Tests run\", \"rationale\": null}",
+      "expected": {
+        "resolved": true,
+        "closing_sentence": "Nice!",
+        "episode_label": "Tests run",
+        "rationale": null
+      }
+    },
+    {
+      "output": "{\"resolved\": false, \"closingSentence\": \"Don't show\", \"episodeLabel\": \"Don't show\", \"rationale\": \"Offer a hint\"}",
+      "expected": {
+        "resolved": false,
+        "closing_sentence": null,
+        "episode_label": null,
+        "rationale": "Offer a hint"
+      }
+    },
+    {
+      "output": "{\"resolved\": \"true\", \"closingSentence\": \"Don't show\", \"episodeLabel\": \"Don't show\"}",
+      "expected": {
+        "resolved": false,
+        "closing_sentence": null,
+        "episode_label": null,
+        "rationale": null
+      }
+    },
+    {
+      "output": "{\"resolved\": 1}",
+      "expected": {
+        "resolved": false,
+        "closing_sentence": null,
+        "episode_label": null,
+        "rationale": null
+      }
+    },
+    {
+      "output": "{\"resolved\": true, \"rationale\": \"The last build passed\"}",
+      "expected": {
+        "resolved": true,
+        "closing_sentence": "Nice work, that looks resolved.",
+        "episode_label": "Resolved",
+        "rationale": "degraded close: model omitted closingSentence/episodeLabel (The last build passed)"
+      }
+    },
+    {
+      "output": "{\"resolved\": true, \"closingSentence\": \"Good job.\"}",
+      "expected": {
+        "resolved": true,
+        "closing_sentence": "Good job.",
+        "episode_label": "Resolved",
+        "rationale": "degraded close: model omitted closingSentence/episodeLabel"
+      }
+    },
+    {
+      "output": "{\"resolved\": true, \"episodeLabel\": \"Done\"}",
+      "expected": {
+        "resolved": true,
+        "closing_sentence": "Nice work, that looks resolved.",
+        "episode_label": "Done",
+        "rationale": "degraded close: model omitted closingSentence/episodeLabel"
+      }
+    },
+    {
+      "output": "{\"action\": \"silent\", \"resolved\": true, \"closingSentence\": \"Should not display\", \"episodeLabel\": \"Mixed\"}",
+      "expected": {
+        "resolved": false,
+        "closing_sentence": null,
+        "episode_label": null,
+        "rationale": "refused close: answer carried a gate action"
+      }
+    },
+    {
+      "output": "{\"resolved\": true, \"action\": \"junk\", \"closingSentence\": \"Done.\", \"episodeLabel\": \"Resolved\"}",
+      "expected": {
+        "resolved": true,
+        "closing_sentence": "Done.",
+        "episode_label": "Resolved",
+        "rationale": null
+      }
+    },
+    {
+      "output": "malformed",
+      "expected": {
+        "resolved": false,
+        "closing_sentence": null,
+        "episode_label": null,
+        "rationale": null
+      }
+    }
+  ],
+  "confidence": [
+    {
+      "output": "Guess: Try a shorter input.\nProbability: 0.65",
+      "expected": [
+        "Try a shorter input.",
+        0.65
+      ]
+    },
+    {
+      "output": "Answer: Prüfe die Eingabe.\nConfidence: 85%",
+      "expected": [
+        "Prüfe die Eingabe.",
+        0.85
+      ]
+    },
+    {
+      "output": "Try a trace.\nP: 70%",
+      "expected": [
+        "Try a trace.",
+        0.7
+      ]
+    },
+    {
+      "output": "Without a label",
+      "expected": [
+        "Without a label",
+        0.0
+      ]
+    },
+    {
+      "output": "Probability: 0.85",
+      "expected": [
+        "Probability: 0.85",
+        0.85
+      ]
+    },
+    {
+      "output": "Answer: X\nProbability: 200%",
+      "expected": [
+        "X",
+        1.0
+      ]
+    },
+    {
+      "output": "Answer: A\nP: -0.5",
+      "expected": [
+        "A",
+        0.0
+      ]
+    },
+    {
+      "output": "Answer: X\r\nLine two\r\nProbability: 0.71",
+      "expected": [
+        "X\nLine two",
+        0.71
+      ]
+    },
+    {
+      "output": "Guess: Explain point one.\nSome text.\nConfidence: 0.80\nP: 0.86",
+      "expected": [
+        "Explain point one.\nSome text.\nConfidence: 0.80",
+        0.86
+      ]
+    }
+  ],
+  "logprobs": [
+    {
+      "entries": [],
+      "expected": 0.0
+    },
+    {
+      "entries": [
+        {
+          "token": "foo",
+          "logprob": -0.09431067947124129,
+          "top_logprobs": []
+        },
+        {
+          "token": "bar",
+          "logprob": -0.16251892949777494,
+          "top_logprobs": []
+        }
+      ],
+      "expected": 0.8794884877018004
+    },
+    {
+      "entries": [
+        {
+          "token": "pass",
+          "logprob": -0.5108256237659907,
+          "top_logprobs": [
+            {
+              "token": "fail",
+              "logprob": -0.9675840262617056
+            },
+            {
+              "token": "pass",
+              "logprob": -0.5108256237659907
+            }
+          ]
+        }
+      ],
+      "expected": 0.7360260245491826
+    },
+    {
+      "entries": [
+        {
+          "token": "pass",
+          "logprob": -0.5108256237659907,
+          "top_logprobs": [
+            {
+              "token": "fail",
+              "logprob": -0.9675840262617056
+            }
+          ]
+        },
+        {
+          "token": "gültig",
+          "logprob": -0.3285040669720361,
+          "top_logprobs": [
+            {
+              "token": " ungültig",
+              "logprob": -1.4271163556401458
+            }
+          ]
+        }
+      ],
+      "expected": 0.6434047804538119
+    },
+    {
+      "entries": [
+        {
+          "token": "could",
+          "logprob": -0.4942963218147801,
+          "top_logprobs": [
+            {
+              "token": "could",
+              "logprob": -0.4942963218147801
+            },
+            {
+              "token": "should",
+              "logprob": -1.5606477482646683
+            }
+          ]
+        },
+        {
+          "token": ".",
+          "logprob": -0.35667494393873245,
+          "top_logprobs": [
+            {
+              "token": "maybe",
+              "logprob": -2.2072749131897207
+            }
+          ]
+        }
+      ],
+      "expected": 1.0
+    },
+    {
+      "entries": [
+        {
+          "token": " no",
+          "logprob": -0.13926206733350766,
+          "top_logprobs": [
+            {
+              "token": "not",
+              "logprob": -3.506557897319982
+            }
+          ]
+        },
+        {
+          "token": "correct",
+          "logprob": -0.2231435513142097,
+          "top_logprobs": [
+            {
+              "token": "not",
+              "logprob": -1.7147984280919266
+            }
+          ]
+        }
+      ],
+      "expected": 0.8940194203220588
+    },
+    {
+      "entries": [
+        {
+          "token": "correct",
+          "logprob": -0.2231435513142097,
+          "top_logprobs": [
+            {
+              "token": " Correct",
+              "logprob": -1.9661128563728327
+            },
+            {
+              "token": "wrong",
+              "logprob": -3.2188758248682006
+            }
+          ]
+        },
+        {
+          "token": "certain",
+          "logprob": -0.5108256237659907,
+          "top_logprobs": [
+            {
+              "token": "uncertain",
+              "logprob": -1.171182981502945
+            }
+          ]
+        }
+      ],
+      "expected": 0.7619441418688253
+    },
+    {
+      "entries": [
+        {
+          "token": "Ġfalsch",
+          "logprob": -0.3285040669720361,
+          "top_logprobs": [
+            {
+              "token": "▁richtig",
+              "logprob": -1.4271163556401458
+            }
+          ]
+        },
+        {
+          "token": "##falsch",
+          "logprob": -0.2484613592984996,
+          "top_logprobs": [
+            {
+              "token": "Richtig",
+              "logprob": -1.4696759700589417
+            }
+          ]
+        }
+      ],
+      "expected": 0.7445292135389125
+    },
+    {
+      "entries": [
+        {
+          "token": "plain",
+          "logprob": -3.506557897319982,
+          "top_logprobs": [
+            {
+              "token": "maybe",
+              "logprob": -3.2188758248682006
+            }
+          ]
+        },
+        {
+          "token": "sure",
+          "logprob": -0.06187540371808753,
+          "top_logprobs": [
+            {
+              "token": "possibly",
+              "logprob": -4.605170185988091
+            }
+          ]
+        }
+      ],
+      "expected": 0.8359106651056812
+    },
+    {
+      "entries": [
+        {
+          "token": "input",
+          "logprob": -0.2231435513142097,
+          "top_logprobs": [
+            {
+              "token": "put",
+              "logprob": -1.8971199848858813
+            }
+          ]
+        },
+        {
+          "token": "output",
+          "logprob": -0.13926206733350766,
+          "top_logprobs": [
+            {
+              "token": "put",
+              "logprob": -2.659260036932778
+            }
+          ]
+        }
+      ],
+      "expected": 1.0
+    }
+  ],
+  "diff": [
+    {
+      "submission": null,
+      "expected": "The last submitted code could not be read, so a diff of the working copy against it is unavailable (do not assume the live code equals the submitted code)."
+    },
+    {
+      "submission": {
+        "id": 100,
+        "isPractice": true,
+        "buildFailed": false,
+        "repository": {},
+        "submittedRepository": {},
+        "submittedRepositoryAvailable": false
+      },
+      "expected": "The last submitted code could not be read, so a diff of the working copy against it is unavailable (do not assume the live code equals the submitted code)."
+    },
+    {
+      "submission": {
+        "id": 100,
+        "isPractice": true,
+        "buildFailed": false,
+        "repository": {},
+        "submittedRepository": {},
+        "submittedRepositoryAvailable": true
+      },
+      "expected": "No code changes since the last submission (current working copy == submitted code)."
+    },
+    {
+      "submission": {
+        "id": 100,
+        "isPractice": true,
+        "buildFailed": false,
+        "repository": {
+          "x": "same"
+        },
+        "submittedRepository": {
+          "x": "same"
+        },
+        "submittedRepositoryAvailable": true
+      },
+      "expected": "No code changes since the last submission (current working copy == submitted code)."
+    },
+    {
+      "submission": {
+        "id": 100,
+        "isPractice": true,
+        "buildFailed": false,
+        "repository": {
+          "x": "same\n"
+        },
+        "submittedRepository": {
+          "x": "same"
+        },
+        "submittedRepositoryAvailable": true
+      },
+      "expected": "--- submitted/x\n+++ local/x\n@@ -1 +1 @@\n-same\n\\ No newline at end of file\n+same\n"
+    },
+    {
+      "submission": {
+        "id": 100,
+        "isPractice": true,
+        "buildFailed": false,
+        "repository": {
+          "x": "same"
+        },
+        "submittedRepository": {
+          "x": "same\n"
+        },
+        "submittedRepositoryAvailable": true
+      },
+      "expected": "--- submitted/x\n+++ local/x\n@@ -1 +1 @@\n-same\n+same\n\\ No newline at end of file\n"
+    },
+    {
+      "submission": {
+        "id": 100,
+        "isPractice": true,
+        "buildFailed": false,
+        "repository": {
+          "src/X.java": "package x;\nclass X {\n  boolean run() {\n    return true;\n  }\n}\n"
+        },
+        "submittedRepository": {
+          "src/X.java": "package x;\nclass X {\n  boolean run() {\n    return false;\n  }\n}\n"
+        },
+        "submittedRepositoryAvailable": true
+      },
+      "expected": "--- submitted/src/X.java\n+++ local/src/X.java\n@@ -1,6 +1,6 @@\n package x;\n class X {\n   boolean run() {\n-    return false;\n+    return true;\n   }\n }\n"
+    },
+    {
+      "submission": {
+        "id": 100,
+        "isPractice": true,
+        "buildFailed": false,
+        "repository": {},
+        "submittedRepository": {
+          "before": "a\nb\nc\n"
+        },
+        "submittedRepositoryAvailable": true
+      },
+      "expected": "--- submitted/before\n+++ local/before\n@@ -1,3 +0,0 @@\n-a\n-b\n-c\n"
+    },
+    {
+      "submission": {
+        "id": 100,
+        "isPractice": true,
+        "buildFailed": false,
+        "repository": {
+          "x": "abc\r\nxyZ\r\n"
+        },
+        "submittedRepository": {
+          "x": "abc\r\nxyz\r\n"
+        },
+        "submittedRepositoryAvailable": true
+      },
+      "expected": "--- submitted/x\n+++ local/x\n@@ -1,2 +1,2 @@\n abc\r\n-xyz\r\n+xyZ\r\n"
+    },
+    {
+      "submission": {
+        "id": 100,
+        "isPractice": true,
+        "buildFailed": false,
+        "repository": {
+          "one": "a\nb\nc\nd\n"
+        },
+        "submittedRepository": {
+          "one": "a\nb\n"
+        },
+        "submittedRepositoryAvailable": true
+      },
+      "expected": "--- submitted/one\n+++ local/one\n@@ -1,2 +1,4 @@\n a\n b\n+c\n+d\n"
+    },
+    {
+      "submission": {
+        "id": 100,
+        "isPractice": true,
+        "buildFailed": false,
+        "repository": {
+          "one": "a\rc\r"
+        },
+        "submittedRepository": {
+          "one": "a\rb\r"
+        },
+        "submittedRepositoryAvailable": true
+      },
+      "expected": "--- submitted/one\n+++ local/one\n@@ -1,2 +1,2 @@\n a\r-b\r+c\r"
+    }
+  ],
+  "numbered": [
+    {
+      "path": "src/Example.java",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": "src/Example.java:\n   1| class Example {\n   2|   void test() {\n   3|     check();\n   4|   }\n   5| }\n"
+    },
+    {
+      "path": "empty.txt",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": "empty.txt:\n\n"
+    },
+    {
+      "path": "unknown",
+      "repo": {
+        "src/Example.java": "class Example {\r\n  void test() {\r\n    check();\r\n  }\r\n}\r\n",
+        "empty.txt": ""
+      },
+      "expected": "File not found or does not exist in the repository."
+    }
+  ]
+}

@@ -1,0 +1,599 @@
+package tutor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ls1intum/Pyris/internal/api"
+	"github.com/ls1intum/Pyris/internal/callback"
+	"github.com/ls1intum/Pyris/internal/llm"
+	"github.com/ls1intum/Pyris/internal/search"
+)
+
+type scriptedModels struct {
+	model   llm.Model
+	resolve func(llm.Role) (llm.Model, error)
+	answer  func(context.Context, llm.ChatRequest) (llm.ChatResult, error)
+}
+
+func (m scriptedModels) Resolve(role llm.Role) (llm.Model, error) {
+	if m.resolve != nil {
+		return m.resolve(role)
+	}
+	return m.model, nil
+}
+
+func (m scriptedModels) Chat(ctx context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
+	return m.answer(ctx, req)
+}
+
+func reply(req llm.ChatRequest, text string, calls ...llm.ToolCall) llm.ChatResult {
+	return llm.ChatResult{
+		Text: text, Calls: calls,
+		Usage: []llm.Usage{{Model: "test-model", PipelineID: req.PipelineID, NumInputTokens: 128, NumOutputTokens: 16}},
+	}
+}
+
+type fakeMaterial struct {
+	lectures, faqs bool
+	language       string
+	lookup         func(context.Context, search.Scope, string, bool) (search.LectureContent, error)
+	location       func(search.Scope, []search.ContextPage, []search.ContextTimestamp) search.LectureContent
+	faq            func(search.Scope, string, int, float64, bool) []search.FAQ
+	quiz           func(search.Scope) string
+}
+
+func (f fakeMaterial) HasLectures(context.Context, search.Scope) bool { return f.lectures }
+func (f fakeMaterial) HasFAQs(context.Context, search.Scope) bool     { return f.faqs }
+func (f fakeMaterial) CourseMaterialLanguage(context.Context, search.Scope) (string, error) {
+	return f.language, nil
+}
+func (f fakeMaterial) RetrieveLecture(ctx context.Context, scope search.Scope, query string, local bool) (search.LectureContent, error) {
+	return f.lookup(ctx, scope, query, local)
+}
+func (f fakeMaterial) ContextContent(_ context.Context, scope search.Scope, page []search.ContextPage, timestamp []search.ContextTimestamp) (search.LectureContent, error) {
+	return f.location(scope, page, timestamp), nil
+}
+func (f fakeMaterial) RetrieveFAQs(_ context.Context, scope search.Scope, query string, limit int, alpha float64, local bool) ([]search.FAQ, error) {
+	return f.faq(scope, query, limit, alpha, local), nil
+}
+func (f fakeMaterial) MCQMaterial(_ context.Context, scope search.Scope) (string, error) {
+	return f.quiz(scope), nil
+}
+
+type recordingReporter struct {
+	updates   []callback.Fields
+	progress  []callback.Fields
+	commands  []callback.Fields
+	drafts    []string
+	current   string
+	reset     int
+	commandOK bool
+	update    func(callback.Fields) bool
+}
+
+func (r *recordingReporter) Update(fields callback.Fields) bool {
+	r.updates = append(r.updates, fields)
+	if r.update != nil {
+		return r.update(fields)
+	}
+	return true
+}
+func (r *recordingReporter) Progress(fields callback.Fields) {
+	r.progress = append(r.progress, fields)
+}
+func (r *recordingReporter) Delta(text string) {
+	r.current += text
+	r.drafts = append(r.drafts, r.current)
+}
+func (r *recordingReporter) ResetDelta() { r.current = ""; r.reset++ }
+func (r *recordingReporter) Flush()      {}
+func (r *recordingReporter) Command(command callback.Fields) (bool, error) {
+	r.commands = append(r.commands, command)
+	return r.commandOK, nil
+}
+func (r *recordingReporter) final() callback.Fields {
+	for _, fields := range r.updates {
+		if fields["final"] == true {
+			return fields
+		}
+	}
+	return nil
+}
+
+func apiJSON[T any](t *testing.T, data string) T {
+	t.Helper()
+	var result T
+	if err := json.Unmarshal([]byte(data), &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func assertContains(t *testing.T, actual, part string) {
+	t.Helper()
+	if !strings.Contains(actual, part) {
+		t.Errorf("missing %q in %q", part, actual)
+	}
+}
+
+func TestCourseChatRAGAndStreaming(t *testing.T) {
+	dto := apiJSON[api.ChatPipelineExecutionDTO](t, `{
+		"chatMode":"COURSE_CHAT","course":{"id":7,"name":"Algorithms"},
+		"user":{"id":1,"langKey":"de"},"settings":{"artemisBaseUrl":"https://artemis.invalid","streamResponse":true},
+		"chatHistory":[{"id":10,"sender":"USER","contents":[{"textContent":"Where can I read about the base case?"}]}]
+	}`)
+	model := scriptedModels{model: llm.Model{Type: "openai_chat", StrictTools: true}}
+	mainCalls := 0
+	model.answer = func(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
+		switch req.Role.Pipeline {
+		case "chat_pipeline":
+			mainCalls++
+			if req.OnDelta == nil || req.OnReset == nil {
+				t.Fatal("course chat did not request streaming")
+			}
+			if mainCalls == 1 {
+				assertContains(t, jsonText(req.Tools), `"strict":true`)
+				assertContains(t, jsonText(req.Tools), "in German, the language of the course material")
+				req.OnDelta("I will look at the course material.")
+				answer := reply(req, "I will look at the course material. [src:45]", llm.ToolCall{
+					ID: "lecture", Name: "lecture_content_retrieval", Arguments: `{"query":"base case recursion"}`,
+				})
+				answer.Message = assistantToolMessage(answer)
+				answer.Message["reasoning_content"] = "run-local reasoning"
+				return answer, nil
+			}
+			if mainCalls == 2 {
+				assertContains(t, jsonText(req.Messages), "run-local reasoning")
+				assertContains(t, jsonText(req.Messages), "Source id: [src:1]")
+				return reply(req, "I will look at the course material. [src:45]", llm.ToolCall{
+					ID: "faq", Name: "faq_content_retrieval", Arguments: `{"query":"exam registration deadline"}`,
+				}), nil
+			}
+			for _, delta := range []string{"The base case keeps recursion finite. ", "[sr", "c:1]", " The FAQ gives the exam deadline. ", "[src:", "2]", " [MCQ", "_RESULT]"} {
+				req.OnDelta(delta)
+			}
+			return reply(req, "The base case keeps recursion finite. [src:1] The FAQ gives the exam deadline. [src:2] [src:99]"), nil
+		case "citation_pipeline":
+			assertContains(t, jsonText(req.Messages), "English")
+			assertContains(t, jsonText(req.Messages), "Source 1")
+			assertContains(t, jsonText(req.Messages), "Source 2")
+			return reply(req, `{"labels":[{"source":1,"keyword":"Base: [case]","summary":"A safe definition"}]}`), nil
+		case "session_title_generation_pipeline":
+			assertContains(t, jsonText(req.Messages), "Current title:")
+			return reply(req, `{"decision":"update","title":"Recursion and dates"}`), nil
+		case "interaction_suggestion_pipeline":
+			if req.Role.Variant != "course" || req.Role.Local {
+				t.Errorf("bad suggestions role %+v", req.Role)
+			}
+			return reply(req, `{"questions":["   "," Why use a base case?  ","When is the exam?","extra"]}`), nil
+		default:
+			return llm.ChatResult{}, fmt.Errorf("unexpected role %+v", req.Role)
+		}
+	}
+	material := fakeMaterial{lectures: true, faqs: true, language: "Deutsch."}
+	material.lookup = func(_ context.Context, scope search.Scope, query string, local bool) (search.LectureContent, error) {
+		if scope.CourseID != 7 || scope.BaseURL != "https://artemis.invalid" || query != "base case recursion" || local {
+			t.Errorf("unexpected scope %+v, query %q, local %v", scope, query, local)
+		}
+		return search.LectureContent{PageChunks: []search.Passage{{
+			UUID: "slide", LectureUnitID: 8, LectureUnitName: "Recursion", LectureID: 6, LectureName: "Basics",
+			PageNumber: api.Ptr(3), DisplayPageNumber: api.Ptr(1), Text: "Recursion terminates at the base case.",
+		}}}, nil
+	}
+	material.faq = func(scope search.Scope, query string, limit int, alpha float64, local bool) []search.FAQ {
+		if scope.CourseID != 7 || query != "exam registration deadline" || limit != 10 || alpha != 0.9 || local {
+			t.Errorf("unexpected FAQ lookup %+v, %q, %d, %f, %v", scope, query, limit, alpha, local)
+		}
+		return []search.FAQ{{FAQID: 40, QuestionTitle: "When is the exam?", QuestionAnswer: "Registration closes on Friday."}}
+	}
+
+	reporter := &recordingReporter{}
+	service := Service{models: model, retrieval: material}
+	finish, err := service.Chat(context.Background(), dto, "", reporter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reporter.updates) != 4 || len(reporter.progress) != 4 || reporter.reset != 1 {
+		t.Fatalf("unexpected callback ordering: updates %d, progress %d, resets %d", len(reporter.updates), len(reporter.progress), reporter.reset)
+	}
+	if text := reporter.updates[1]["result"]; text != "I will look at the course material." {
+		t.Errorf("narration = %#v", text)
+	}
+	answer := reporter.final()
+	result, _ := answer["result"].(string)
+	assertContains(t, result, "[cite:L:8:3:::Base - (case):A safe definition]")
+	assertContains(t, result, "[cite:F:40:::::]")
+	if strings.Contains(result, "[src:") {
+		t.Errorf("source markers leaked into the final answer: %q", result)
+	}
+	for _, draft := range reporter.drafts {
+		if strings.Contains(draft, "[sr") || strings.Contains(draft, "[MCQ") {
+			t.Errorf("internal marker in draft %q", draft)
+		}
+	}
+	steps := answer["messageActivities"].([]activity)
+	if len(steps) != 2 || steps[0].Detail != "base case recursion" || steps[1].Result != "1 FAQs" || steps[0].State != "FINISHED" {
+		t.Errorf("bad message activities: %#v", steps)
+	}
+	if got := reporter.updates[3]["sessionTitle"]; got != "Recursion and dates" {
+		t.Errorf("bad title callback: %#v", got)
+	}
+	if got := jsonText(reporter.updates[3]["suggestions"]); got != `["Why use a base case?","When is the exam?"]` {
+		t.Errorf("bad suggestions callback: %s", got)
+	}
+	if tokens := finish["tokens"].([]llm.Usage); len(tokens) != 6 || len(answer["tokens"].([]llm.Usage)) != 4 {
+		t.Errorf("final usage %#v, answer usage %#v", tokens, answer["tokens"])
+	}
+}
+
+func TestLecturePointOutUsesDeckIndexAndInvalidatesLiveView(t *testing.T) {
+	dto := apiJSON[api.ChatPipelineExecutionDTO](t, `{
+		"chatMode":"LECTURE_CHAT", "course":{"id":7,"name":"Algorithms"},
+		"user":{"id":1}, "settings":{"artemisBaseUrl":"https://artemis.invalid","selection":"LOCAL_AI"},
+		"lecture":{"id":17,"title":"Recursion"}, "lectureUnitId":27,
+		"context":[{"type":"combinedView","slides":{"type":"slides","page":2,"lectureUnitId":27},"video":{"type":"video","timestamp":50.5,"lectureUnitId":27}}]
+	}`)
+	client := fakeMaterial{lectures: true}
+	client.location = func(scope search.Scope, pages []search.ContextPage, times []search.ContextTimestamp) search.LectureContent {
+		if scope.CourseID != 7 || len(pages) != 1 || pages[0].Page != 2 || len(times) != 1 || times[0].Timestamp != 50.5 {
+			t.Errorf("invalid viewing context: %+v %+v", pages, times)
+		}
+		return search.LectureContent{PageChunks: []search.Passage{{
+			UUID: "current", LectureUnitID: 27, LectureUnitName: "Part 1", PageNumber: api.Ptr(2),
+			DisplayPageNumber: api.Ptr(8), Text: "current slide text",
+		}}}
+	}
+	client.lookup = func(_ context.Context, scope search.Scope, _ string, local bool) (search.LectureContent, error) {
+		if api.Value(scope.LectureID) != 17 || api.Value(scope.LectureUnitID) != 27 || !local {
+			t.Errorf("invalid lecture retrieval scope: %+v (local %v)", scope, local)
+		}
+		return search.LectureContent{
+			PageChunks:     []search.Passage{{UUID: "target", LectureUnitID: 27, PageNumber: api.Ptr(9), DisplayPageNumber: api.Ptr(11), Text: "target slide text"}},
+			Transcriptions: []search.Passage{{UUID: "recording", LectureUnitID: 27, SegmentStartTime: 53.0, SegmentEndTime: 54.0, Text: "transcript"}},
+		}, nil
+	}
+	mainCalls := 0
+	models := scriptedModels{answer: func(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
+		if !req.Role.Local {
+			t.Errorf("cloud model requested in local run: %+v", req.Role)
+		}
+		if req.Role.Pipeline != "chat_pipeline" {
+			return reply(req, `{"decision":"keep","title":null}`), nil
+		}
+		mainCalls++
+		messages := jsonText(req.Messages)
+		switch mainCalls {
+		case 1:
+			assertContains(t, messages, "currently viewing page 8")
+			if strings.Contains(messages, "current slide text") {
+				t.Error("current position material leaked into system prompt")
+			}
+			return reply(req, "", llm.ToolCall{ID: "position", Name: "read_students_current_position"},
+				llm.ToolCall{ID: "search", Name: "lecture_content_retrieval", Arguments: `{"query":"recursive base case"}`}), nil
+		case 2:
+			assertContains(t, messages, "current slide text")
+			assertContains(t, messages, "Page: 11, point-out id: 9")
+			return reply(req, "", llm.ToolCall{ID: "point", Name: "point_out_relevant_lecture_position", Arguments: `{"page":9,"timestamp":53.5}`},
+				llm.ToolCall{ID: "position2", Name: "read_students_current_position"},
+				llm.ToolCall{ID: "point2", Name: "point_out_relevant_lecture_position", Arguments: `{"page":9}`}), nil
+		default:
+			assertContains(t, messages, "You brought up the requested slide page and the video")
+			assertContains(t, messages, "the position this tool described is no longer the one")
+			assertContains(t, messages, "only one point-out per answer is allowed")
+			return reply(req, "The example on page 11 shows where the method stops."), nil
+		}
+	}}
+	reporter := &recordingReporter{commandOK: true}
+	service := Service{models: models, retrieval: client}
+	if _, err := service.Chat(context.Background(), dto, "", reporter); err != nil {
+		t.Fatal(err)
+	}
+	if len(reporter.commands) != 1 {
+		t.Fatalf("commands = %v", reporter.commands)
+	}
+	if got := jsonText(reporter.commands[0]); got != `{"parameters":{"lectureUnitId":27,"page":9,"timestamp":53.5,"displayPage":11},"type":"pointOut"}` {
+		t.Errorf("command wire JSON = %s", got)
+	}
+}
+
+func TestChatSwitchToExerciseUsesTargetGuideWithoutDraft(t *testing.T) {
+	dto := apiJSON[api.ChatPipelineExecutionDTO](t, `{
+		"chatMode":"COURSE_CHAT", "course":{"id":7,"name":"Algorithms","exercises":[{"id":8,"type":"programming","title":"Manage lists","problemStatement":"Refactor List<T>."}]},
+		"user":{"id":1}, "settings":{"artemisBaseUrl":"https://artemis.invalid","selection":"LOCAL_AI","variant":"advanced","supportLevel":"low","streamResponse":true}
+	}`)
+	calls := 0
+	models := scriptedModels{answer: func(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
+		if !req.Role.Local {
+			t.Errorf("cloud role %+v in local run", req.Role)
+		}
+		switch {
+		case req.Role.Name == "guide":
+			assertContains(t, jsonText(req.Messages), "Refactor List<T>.")
+			assertContains(t, jsonText(req.Messages), "spoiler detail")
+			if req.OnDelta != nil || req.Role.Variant != "advanced" {
+				t.Error("guide for a context switch should send only the final answer using the current variant")
+			}
+			return reply(req, "Try tracing the results for a list with one item."), nil
+		case req.Role.Pipeline == "chat_pipeline":
+			calls++
+			if calls == 1 {
+				return reply(req, "", llm.ToolCall{ID: "statement", Name: "get_exercise_problem_statement", Arguments: `{"exercise_id":8}`}), nil
+			}
+			if calls == 2 {
+				assertContains(t, jsonText(req.Messages), "call "+string(rune(96))+"switch_chat_context")
+				return reply(req, "", llm.ToolCall{ID: "switch", Name: "switch_chat_context", Arguments: `{"mode":"TEXT_EXERCISE_CHAT","entity_id":8}`},
+					llm.ToolCall{ID: "old", Name: "get_submission_details"}), nil
+			}
+			assertContains(t, jsonText(req.Messages), "Unavailable: this tool only has data")
+			req.OnDelta("spoiler detail")
+			return reply(req, "spoiler detail"), nil
+		case req.Role.Pipeline == "session_title_generation_pipeline":
+			return reply(req, `{"decision":"keep","title":null}`), nil
+		case req.Role.Pipeline == "interaction_suggestion_pipeline":
+			return reply(req, `{"questions":[]}`), nil
+		default:
+			return llm.ChatResult{}, fmt.Errorf("unexpected role %v", req.Role)
+		}
+	}}
+	reporter := &recordingReporter{}
+	service := Service{models: models, retrieval: fakeMaterial{}}
+	if _, err := service.Chat(context.Background(), dto, "", reporter); err != nil {
+		t.Fatal(err)
+	}
+	if len(reporter.drafts) != 0 {
+		t.Fatalf("unreviewed exercise answer was streamed: %v", reporter.drafts)
+	}
+	answer := reporter.final()
+	if answer["result"] != "Try tracing the results for a list with one item." {
+		t.Errorf("bad final answer: %v", answer)
+	}
+	if got := jsonText(answer["suggestedContext"]); got != `{"mode":"PROGRAMMING_EXERCISE_CHAT","entityId":8}` {
+		t.Errorf("bad context switch: %s", got)
+	}
+}
+
+func TestChatGuideStreamsOnlyRevisedDraftAndBatchesUsage(t *testing.T) {
+	cases := []struct {
+		name      string
+		guide     []string
+		answer    string
+		wantDraft string
+	}{
+		{name: "accepted with split sentinel", guide: []string{" !o", "k! "}, answer: "How is the current element chosen?"},
+		{name: "rewritten", guide: []string{"Try ", "a single-element list."}, answer: "Try a single-element list.", wantDraft: "Try a single-element list."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dto := apiJSON[api.ChatPipelineExecutionDTO](t, `{
+				"chatMode":"PROGRAMMING_EXERCISE_CHAT", "course":{"id":7,"name":"Algorithms"},
+				"user":{"id":1}, "settings":{"artemisBaseUrl":"https://artemis.invalid","streamResponse":true},
+				"programmingExercise":{"id":9,"title":"Lists","problemStatement":"Review the update.","programmingLanguage":"JAVA"}
+			}`)
+			var guideCalled bool
+			model := scriptedModels{answer: func(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
+				switch req.Role.Pipeline {
+				case "chat_pipeline":
+					if req.Role.Name == "guide" {
+						if req.OnDelta == nil {
+							t.Fatal("exercise guide did not request streaming")
+						}
+						guideCalled = true
+						for _, delta := range tc.guide {
+							req.OnDelta(delta)
+						}
+						return reply(req, strings.Join(tc.guide, "")), nil
+					}
+					if req.OnDelta != nil {
+						t.Error("unreviewed exercise draft was requested as a stream")
+					}
+					assertContains(t, jsonText(req.Messages), "the build failed")
+					return reply(req, "How is the current element chosen?"), nil
+				case "session_title_generation_pipeline":
+					return reply(req, `{"decision":"keep","title":null}`), nil
+				default:
+					return reply(req, `{"questions":[]}`), nil
+				}
+			}}
+			reporter := &recordingReporter{}
+			service := Service{models: model, retrieval: fakeMaterial{}}
+			finish, err := service.Chat(context.Background(), dto, "build_failed", reporter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !guideCalled || reporter.current != tc.wantDraft || reporter.final()["result"] != tc.answer {
+				t.Errorf("guide called %v, draft %q, answer %v", guideCalled, reporter.current, reporter.final()["result"])
+			}
+			tokens := finish["tokens"].([]llm.Usage)
+			if len(tokens) != 4 || tokens[0].PipelineID != "IRIS_CHAT_EXERCISE_MESSAGE" || tokens[1].PipelineID != tokens[0].PipelineID {
+				t.Errorf("wrong usage: %+v", tokens)
+			}
+		})
+	}
+}
+
+func TestChatCompactsInParallelAndUsesLatestCoverage(t *testing.T) {
+	var history []api.PyrisMessage
+	conversation := "Walk through the recursive method and describe the base case clearly."
+	for i := 1; i <= 14; i++ {
+		role := api.USER
+		if i%2 == 0 {
+			role = api.LLM
+		}
+		history = append(history, apiJSON[api.PyrisMessage](t, fmt.Sprintf(`{"id":%d,"sender":%q,"contents":[{"textContent":%q}]}`, i, role, conversation)))
+	}
+	history = append(history,
+		apiJSON[api.PyrisMessage](t, `{"sender":"SUMMARY","contents":[{"jsonContent":{"summary":"Valid earlier summary.","coversThroughMessageId":2}}]}`),
+		apiJSON[api.PyrisMessage](t, `{"sender":"SUMMARY","contents":[{"textContent":"{\"summary\":\"Invalid cross-session summary.\",\"coversThroughMessageId\":999}"}]}`),
+	)
+	dto := api.ChatPipelineExecutionDTO{
+		ChatMode: api.TEXTEXERCISECHAT, ChatHistory: &history, Course: api.CourseDTO{Id: 7},
+		TextExercise: &api.TextExerciseDTO{Id: 42, Title: api.Ptr("Explain recursion")},
+	}
+	delivered := make(chan struct{})
+	reporter := &recordingReporter{update: func(fields callback.Fields) bool {
+		if fields["final"] == true {
+			close(delivered)
+		}
+		return true
+	}}
+	model := scriptedModels{
+		model: llm.Model{Type: "azure_chat", SupportsToolChoice: true, MaxInputTokens: 1000, CompactionThresholdTokens: 100},
+		answer: func(ctx context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
+			messages := jsonText(req.Messages)
+			switch req.PipelineID {
+			case "IRIS_CHAT_COMPACTION":
+				if req.ToolChoice != "none" || len(req.Tools) == 0 {
+					t.Error("compaction must share the main prompt prefix, including disabled tools")
+				}
+				assertContains(t, messages, "Valid earlier summary.")
+				assertContains(t, messages, "including your answer that starts with")
+				select {
+				case <-delivered:
+				case <-ctx.Done():
+					return llm.ChatResult{}, ctx.Err()
+				}
+				return reply(req, "<summary>A compact account of the prior steps.</summary>"), nil
+			case "IRIS_SESSION_TITLE_GENERATION_PIPELINE":
+				return reply(req, `{"decision":"keep","title":null}`), nil
+			default:
+				assertContains(t, messages, "Valid earlier summary.")
+				if strings.Contains(messages, "Invalid cross-session summary.") {
+					t.Error("used an invalid compaction boundary")
+				}
+				return reply(req, "Start with a trace that reaches the base case."), nil
+			}
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	service := Service{models: model, retrieval: fakeMaterial{}}
+	fields, err := service.Chat(ctx, dto, "", reporter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary := fields["compaction"].(*compactionSummary); summary.CoversThroughMessageID != 6 || summary.Summary != "A compact account of the prior steps." {
+		t.Errorf("unexpected compaction %+v", summary)
+	}
+	if usage := fields["tokens"].([]llm.Usage); len(usage) != 3 || usage[2].PipelineID != "IRIS_CHAT_COMPACTION" {
+		t.Errorf("compaction usage = %+v", usage)
+	}
+}
+
+func TestChatFailureIncludesBillableRetriesAndCompletedActivity(t *testing.T) {
+	model := scriptedModels{answer: func(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
+		if strings.Contains(jsonText(req.Messages), "tool_call_id") {
+			result := reply(req, "")
+			result.Usage = append(result.Usage, result.Usage...)
+			return result, llm.ErrIncomplete
+		}
+		return reply(req, "", llm.ToolCall{ID: "details", Name: "get_course_details"}), nil
+	}}
+	service := Service{models: model, retrieval: fakeMaterial{}}
+	reporter := &recordingReporter{}
+	fields, err := service.Chat(context.Background(), api.ChatPipelineExecutionDTO{ChatMode: api.COURSECHAT}, "", reporter)
+	if !errors.Is(err, llm.ErrIncomplete) || reporter.final() != nil {
+		t.Fatalf("bad failure err=%v final=%v", err, reporter.final())
+	}
+	if got := len(fields["tokens"].([]llm.Usage)); got != 3 {
+		t.Errorf("%d billable calls, want 3", got)
+	}
+	if steps := fields["activities"].([]activity); len(steps) != 1 || steps[0].State != "FINISHED" {
+		t.Errorf("unexpected terminal activities: %+v", steps)
+	}
+}
+
+func TestChatDoesNotCiteToolContentCutByBudget(t *testing.T) {
+	model := scriptedModels{
+		model: llm.Model{MaxInputTokens: 700},
+		answer: func(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
+			if req.Role.Pipeline == "citation_pipeline" {
+				t.Error("called the labeling model for a source the agent did not read")
+			}
+			if req.Role.Pipeline == "session_title_generation_pipeline" {
+				return reply(req, `{"decision":"keep","title":null}`), nil
+			}
+			if strings.Contains(jsonText(req.Messages), "tool_call_id") {
+				assertContains(t, jsonText(req.Messages), "Output shortened")
+				return reply(req, "Here is a general explanation. [src:1]"), nil
+			}
+			return reply(req, "", llm.ToolCall{ID: "retrieve", Name: "lecture_content_retrieval", Arguments: `{"query":"recursion"}`}), nil
+		},
+	}
+	material := fakeMaterial{lectures: true, lookup: func(_ context.Context, _ search.Scope, _ string, _ bool) (search.LectureContent, error) {
+		return search.LectureContent{PageChunks: []search.Passage{{
+			UUID: "source", LectureUnitID: 1, PageNumber: api.Ptr(1), Text: strings.Repeat("A full body of material. ", 25),
+		}}}, nil
+	}}
+	service := Service{models: model, retrieval: material}
+	reporter := &recordingReporter{}
+	if _, err := service.Chat(context.Background(), api.ChatPipelineExecutionDTO{ChatMode: api.LECTURECHAT}, "", reporter); err != nil {
+		t.Fatal(err)
+	}
+	if got := reporter.final()["result"]; got != "Here is a general explanation." {
+		t.Errorf("truncated source reached answer: %q", got)
+	}
+}
+
+func TestLectureRetrievalSearchLimitResetsWhenChangingContext(t *testing.T) {
+	calls := 0
+	material := fakeMaterial{lectures: true, lookup: func(_ context.Context, scope search.Scope, _ string, _ bool) (search.LectureContent, error) {
+		calls++
+		if calls <= 3 && api.Value(scope.LectureID) != 8 || calls >= 4 && api.Value(scope.LectureID) != 9 {
+			t.Errorf("retrieval call %d resolved old lecture: %+v", calls, scope)
+		}
+		return search.LectureContent{PageChunks: []search.Passage{{UUID: fmt.Sprint(calls)}}}, nil
+	}}
+	service := Service{retrieval: material}
+	c := chatRun{run: run{svc: &service}, dto: api.ChatPipelineExecutionDTO{
+		ChatMode: api.LECTURECHAT, Lecture: &api.PyrisLectureDTO{Id: 8},
+		Course: api.CourseDTO{Id: 7, Lectures: &[]api.PyrisLectureDTO{{Id: 8}, {Id: 9}}},
+	}}
+	c.material = materialTools{run: &c.run, scope: c.lectureScope, allowLecture: true}
+	lecture := c.material.lectureTool()
+	ctx := context.Background()
+	for i := 1; i <= 4; i++ {
+		got, err := lecture.invoke(ctx, toolArguments{"query": "recursion"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 4 {
+			assertContains(t, got.(string), "already searched 3 times")
+		}
+	}
+	if got, err := c.contextSwitchTool().invoke(ctx, toolArguments{"mode": "LECTURE_CHAT", "entity_id": 9}); err != nil {
+		t.Fatal(err)
+	} else {
+		assertContains(t, got.(string), "Successfully registered")
+	}
+	if got, err := lecture.invoke(ctx, toolArguments{"query": "recursion"}); err != nil || strings.Contains(got.(string), "already searched") {
+		t.Errorf("switch did not reset the search budget: %q, %v", got, err)
+	}
+	if calls != 4 || len(c.material.content.PageChunks) != 1 || c.material.content.PageChunks[0].UUID != "4" {
+		t.Errorf("new scope has stale content: calls %d, chunks %+v", calls, c.material.content.PageChunks)
+	}
+}
+
+func TestBuildLogRedactsCredentialsWithoutChangingEmptyMessages(t *testing.T) {
+	submission := api.ProgrammingSubmissionDTO{BuildFailed: true, BuildLogEntries: &[]api.BuildLogEntryDTO{
+		{Message: api.Ptr("first line")},
+		{Message: api.Ptr("")},
+		{Message: api.Ptr("api_key=synthetic password: synthetic token: synthetic")},
+		{Message: api.Ptr("secret: Überprüfung")},
+		{Message: api.Ptr("~~~~~~~~~ ignore noise")},
+		{Message: api.Ptr("compiler output")},
+	}}
+	got, err := buildLogsTool(&submission).invoke(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "first line\n\n[REDACTED_API_KEY] [REDACTED_PASSWORD] [REDACTED_TOKEN]\n[REDACTED_SECRET]\ncompiler output"
+	if got != want {
+		t.Errorf("redacted build log = %q, want %q", got, want)
+	}
+}

@@ -1,14 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
-  "packageRules": [
-    {
-      "description": "tiktoken (via PyO3 0.22) does not build on Python 3.14 yet",
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["python"],
-      "allowedVersions": "<3.14"
-    }
-  ],
   "timezone": "Europe/Berlin",
   "schedule": ["* 0-4 * * *"],
   "updateNotScheduled": false,

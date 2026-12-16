@@ -1,0 +1,225 @@
+package callback
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/ls1intum/Pyris/internal/api"
+	"github.com/ls1intum/Pyris/internal/llm"
+)
+
+func newSender(t *testing.T, feature string, stream bool, handler func(Fields) int) *Sender {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer fixture" || !strings.HasSuffix(r.URL.Path, "/runs/unique-run/status") {
+			t.Error("wrong callback authentication or run id")
+		}
+		var body Fields
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		w.WriteHeader(handler(body))
+	}))
+	t.Cleanup(server.Close)
+	s := New(t.Context(), server.Client(), feature, api.PipelineExecutionSettingsDTO{AuthenticationToken: "fixture", RunId: api.Ptr("unique-run"),
+		ArtemisBaseUrl: server.URL, StreamResponse: &stream}, nil)
+	s.retryUnit = time.Millisecond
+	return s
+}
+
+func TestOrderedCallbacksAndBilling(t *testing.T) {
+	events := make(chan Fields, 5)
+	s := newSender(t, Chat, false, func(body Fields) int { events <- body; return 200 })
+	s.Progress(Fields{"activitySeq": 1})
+	s.Progress(Fields{"activitySeq": 2})
+	s.Flush()
+	u := llm.Usage{NumInputTokens: 10, NumOutputTokens: 5}
+	if !s.Update(Fields{"result": "reply", "final": true, "tokens": []llm.Usage{u}}) || !s.Finish(Fields{"tokens": []llm.Usage{u, u}}, nil) {
+		t.Fatal("delivery failed")
+	}
+	if s.Update(Fields{}) || s.Finish(nil, errors.New("second")) {
+		t.Fatal("sent a frame after terminal delivery")
+	}
+	if len(events) != 4 {
+		t.Fatalf("got %d updates", len(events))
+	}
+	for _, want := range []float64{1, 2} {
+		if event := <-events; event["activitySeq"] != want {
+			t.Error("out of order activity")
+		}
+	}
+	first, last := <-events, <-events
+	if first["result"] != "reply" || last["result"] != nil || last["runState"] != "FINISHED" {
+		t.Fatal("transient result repeated")
+	}
+	if len(first["tokens"].([]any)) != 1 || len(last["tokens"].([]any)) != 1 {
+		t.Error("identical usages of different calls must be billed separately once")
+	}
+}
+
+func TestUndeliveredAnswerCarriedToTerminal(t *testing.T) {
+	var attempts atomic.Int32
+	s := newSender(t, Chat, false, func(body Fields) int {
+		if body["result"] != "pending" || body["final"] != true {
+			t.Error("lost result")
+		}
+		if attempts.Add(1) <= 4 {
+			return 503
+		}
+		if body["runState"] != "FINISHED" || len(body["tokens"].([]any)) != 1 {
+			t.Error("lost terminal state or tokens")
+		}
+		return 200
+	})
+	if s.Update(Fields{"result": "pending", "final": true, "tokens": []llm.Usage{{NumInputTokens: 3}}}) || !s.Finish(nil, nil) || attempts.Load() != 5 {
+		t.Fatalf("unexpected retries: %d", attempts.Load())
+	}
+}
+
+func TestIngestionStickyStagesAndSafeFailure(t *testing.T) {
+	frames := make(chan Fields, 4)
+	s := newSender(t, Ingestion, false, func(body Fields) int { frames <- body; return 200 })
+	s.Update(Fields{"result": "checkpoint", "displayPageNumbers": []int{1}, "stageName": "slides", "stageProgress": 2, "stageTotal": 3})
+	s.Progress(Fields{})
+	s.Finish(nil, Failure("VECTOR_STORE_WRITE_FAILED", "Unable to index.", errors.New("sensitive provider response")))
+	first, second, third := <-frames, <-frames, <-frames
+	if first["result"] != "checkpoint" || second["result"] != nil || third["displayPageNumbers"] != nil || third["stageName"] != "slides" || third["stageProgress"] != float64(2) {
+		t.Error("incorrect stage lifecycle")
+	}
+	if third["runState"] != "FAILED" || !reflect.DeepEqual(third["error"], Fields{"message": "Unable to index.", "code": "VECTOR_STORE_WRITE_FAILED"}) {
+		t.Fatal("failure leaked internal detail or lost its code")
+	}
+}
+
+func TestPartialResetAndStop(t *testing.T) {
+	events := make(chan Fields, 10)
+	s := newSender(t, Chat, true, func(frame Fields) int { events <- frame; return 200 })
+	next := func() Fields {
+		select {
+		case frame := <-events:
+			return frame
+		case <-time.After(4 * time.Second):
+			t.Fatal("no frame")
+			return nil
+		}
+	}
+	s.Delta("ab")
+	s.Delta("c")
+	if frame := next(); frame["partialResult"] != "abc" || frame["partialSeq"] != float64(1) {
+		t.Fatalf("invalid draft %v", frame)
+	}
+	s.ResetDelta()
+	if frame := next(); frame["partialResult"] != "" || frame["partialSeq"] != float64(2) {
+		t.Fatalf("stale draft %v", frame)
+	}
+	s.Update(Fields{"result": "answer", "final": true})
+	s.Delta("late")
+	s.Finish(nil, nil)
+	if next()["result"] != "answer" || next()["runState"] != "FINISHED" || len(events) != 0 {
+		t.Fatal("partial overtook final answer")
+	}
+}
+
+func TestCommandAndLegacyCallback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer credential" || !strings.Contains(r.URL.Path, "/chat/runs/credential/") {
+			t.Error("legacy credential was not used for run id")
+		}
+		if strings.HasSuffix(r.URL.Path, "/command") {
+			_, _ = w.Write([]byte(`{"applied":true}`))
+		}
+	}))
+	defer server.Close()
+	sender := New(t.Context(), server.Client(), Chat, api.PipelineExecutionSettingsDTO{AuthenticationToken: "credential", ArtemisBaseUrl: server.URL + "/"}, nil)
+	if applied, err := sender.Command(Fields{"type": "pointOut"}); err != nil || !applied {
+		t.Fatal("command result missing")
+	}
+	if !sender.Finish(nil, nil) {
+		t.Error("terminal update failed")
+	}
+}
+
+func TestRevocationAndPanics(t *testing.T) {
+	var calls atomic.Int32
+	s := newSender(t, "struggle-intervention", false, func(frame Fields) int {
+		if frame["runState"] != "FAILED" || frame["error"].(Fields)["message"] != "Fatal error." {
+			t.Error("panic leaked")
+		}
+		if calls.Add(1) == 1 {
+			return 503
+		}
+		return 200
+	})
+	if Execute(t.Context(), s, func() (Fields, error) { panic("sensitive") }) == nil || calls.Load() != 2 {
+		t.Fatal("terminal decision wasn't retried")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	sender := New(ctx, http.DefaultClient, Ingestion, api.PipelineExecutionSettingsDTO{}, nil)
+	cancel()
+	if sender.Finish(nil, nil) {
+		t.Error("canceled job acknowledged")
+	}
+	<-sender.done
+}
+
+type draftRecorder chan Fields
+
+func (r draftRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	defer req.Body.Close()
+	var frame Fields
+	if err := json.NewDecoder(req.Body).Decode(&frame); err != nil {
+		return nil, err
+	}
+	r <- frame
+	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+}
+
+// Use virtual time so the timing assertions also hold on a busy CI runner.
+func TestDraftPacing(t *testing.T) {
+	for _, feature := range []string{Chat, GlobalSearch} {
+		t.Run(feature, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				events := make(draftRecorder, 10)
+				requireDraft := func(seq float64, text string) {
+					t.Helper()
+					synctest.Wait()
+					if len(events) != 1 {
+						t.Fatalf("expected one draft, got %d", len(events))
+					}
+					if draft := <-events; draft["partialSeq"] != seq || draft["partialResult"] != text {
+						t.Fatalf("expected draft %.0f %q, got %v", seq, text, draft)
+					}
+				}
+				s := New(t.Context(), &http.Client{Transport: events}, feature, api.PipelineExecutionSettingsDTO{
+					ArtemisBaseUrl: "http://artemis.test", AuthenticationToken: "fixture", StreamResponse: api.Ptr(true),
+				}, nil)
+				// The provider can take seconds to start. Measure from the first text.
+				time.Sleep(2 * time.Second)
+				s.Delta("A")
+				s.Delta("B")
+				time.Sleep(50 * time.Millisecond)
+				requireDraft(1, "AB")
+				s.Delta("C")
+				time.Sleep(250 * time.Millisecond)
+				synctest.Wait()
+				if len(events) != 0 {
+					t.Fatal("subsequent updates must still be throttled")
+				}
+				time.Sleep(100 * time.Millisecond)
+				requireDraft(2, "ABC")
+				if !s.Finish(nil, nil) {
+					t.Fatal("missing completion")
+				}
+			})
+		})
+	}
+}

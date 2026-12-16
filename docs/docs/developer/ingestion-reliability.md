@@ -20,7 +20,7 @@ Each of the three steps can fail on its own. A worker can die mid-run, a write c
 
 ## Pull-based worker
 
-Lecture ingestion is a queued batch workload, so Iris consumes it like a build agent consumes builds: `IngestionWorker` (`ingestion/worker.py`) claims jobs from Artemis when it has free capacity, instead of Artemis pushing them. Interactive features such as the chat stay on push and callback. Artemis holds the whole queue in its database, with row locks for claims, priorities and retry budgets; Iris keeps no durable state.
+`internal/worker` claims lecture jobs from Artemis when it has free capacity. Artemis owns the queue, priorities and retry budgets. Interactive requests such as chat still use HTTP and callbacks.
 
 ### Upstream discovery
 
@@ -41,26 +41,26 @@ The worker runs two loops against every fresh upstream, both on `POST {artemis_b
 
 `maxJobs` is the number of free slots (`ingestion_worker.capacity`, default 2), and the worker starts at most that many jobs, even if Artemis returns more. Every claimed job is reserved before the first one starts, so a slow start cannot lead to over-claiming.
 
-The heartbeat renews the lease of every running job. It is a timer, decoupled from the progress of the pipeline, so the lease never has to be sized to the unpredictable duration of a transcription or a vision call. When a worker dies, its leases stop being renewed, and Artemis reclaims the job within seconds. When Artemis has reassigned a job in the meantime, the heartbeat response names it in `revokedRunIds`, and the worker sets the run's cancellation event; the run stops at its next checkpoint, as described in [Ingestion jobs](./ingestion-jobs.md). `bootId` lets Artemis recognize a restarted Iris, whose previous runs are gone. The heartbeat sends the run ids as `activeRunIds`, and for older Artemis versions also as `activeJobTokens`; it reads `revokedJobTokens` when the response has no `revokedRunIds`.
+The heartbeat renews the lease of every running job. It is a timer, decoupled from the progress of the pipeline, so the lease never has to be sized to the unpredictable duration of a transcription or a vision call. When a worker dies, its leases stop being renewed, and Artemis reclaims the job within seconds. When Artemis has reassigned a job in the meantime, the heartbeat response names it in `revokedRunIds`, and the worker cancels the run context; the run stops at its next checkpoint, as described in [Ingestion jobs](./ingestion-jobs.md). `bootId` lets Artemis recognize a restarted Iris, whose previous runs are gone. The heartbeat sends the run ids as `activeRunIds`, and for older Artemis versions also as `activeJobTokens`; it reads `revokedJobTokens` when the response has no `revokedRunIds`.
 
 ## Writing a generation
 
-Every run writes its rows under its own `ingestion_run_id`, called a generation. `LectureUnitPageIngestionPipeline` (`pipeline/lecture_ingestion_pipeline.py`) replaces a unit's page chunks in the following sequence:
+An `ingestion_run_id` identifies a generation of page chunks. `internal/ingest/lecture.go` prepares and commits a replacement in this order.
 
 1. embed every chunk of the new generation, before anything is written and outside the shared write lock;
 2. write the new generation under client-assigned ids and check the batch result, so that an object Weaviate dropped is written again or fails the run instead of leaving a partial unit;
 3. purge every row of the unit that does not belong to this generation: the previous generation, rows written before generations existed, leftovers of crashed runs, and rows left behind by store corruption; and
 4. check that exactly one generation remains.
 
-The order is the point. All fallible LLM work is done before the first write, and the old content is only removed once the new content is written without errors. A crash between the write and the purge leaves both generations in the store for a moment, never an empty unit; the next run's purge, or the skip check below, which rejects mixed generations, converges the unit. Transcriptions follow the same pattern.
+All model calls finish before the first write. The worker verifies the new objects and their indexed values before it removes older page chunks and transcripts. A crash between writing and cleanup can leave multiple generations. The next run detects mixed generations and prepares a replacement.
 
-If more than one generation is still visible after the purge, `convergence_max_escalations` (default `0`) decides whether the run deletes every row of the unit and rewrites its generation from scratch. With the default, the run fails with its verified generation intact, and the reconciliation retries it.
+`lecture_ingestion.convergence_max_escalations` controls additional cleanup attempts when stale page rows survive the first sweep. The default of `0` fails the audit so Artemis can retry. Cleanup preserves the verified replacement.
 
 ### Ghost rows
 
 An interrupted write can leave a row that a Weaviate scan still returns, but that has no record in the object store: `fetch_object_by_id` returns nothing for it, retrieval never surfaces it, and no delete can remove it. Counting generations from a raw scan would count such a ghost, so a unit with one real generation would look dirty forever, and every re-ingestion would fail to clean it.
 
-`batch_verify.py` therefore confirms each generation against the object store: a generation is real only if at least one of its rows can be fetched by id. Convergence, the audit and the census all count confirmed generations and rows only.
+`internal/vector` confirms each generation against the object store: a generation is real only if at least one of its rows can be fetched by id. Convergence, the audit and the census all count confirmed generations and rows only.
 
 ### Skipping unchanged content
 
@@ -80,15 +80,15 @@ A crash-damaged unit therefore never passes as current, and an unchanged one is 
 
 ### Audit
 
-`FINISHED` is a verified claim. Before the terminal callback, `pipeline/ingestion_audit.py` reads back what Weaviate holds for the unit and compares it with a manifest derived only from the request: the PDF's page count, the slide numbers of the transcript, the attachment version, and the content fingerprint that Artemis computed for the unit. A missing page, a chunk from an older attachment version, a transcript that should or should not exist, a gap in the segments, or a duplicated unit row fails the run instead of certifying a partial unit.
+`FINISHED` is a verified claim. Before the terminal callback, `audit` in `internal/ingest/lecture.go` reads back what Weaviate holds for the unit and compares it with a manifest derived only from the request: the PDF's page count, the slide numbers of the transcript, the attachment version, and the content fingerprint that Artemis computed for the unit. A missing page, a chunk from an older attachment version, a transcript that should or should not exist, a gap in the segments, or a duplicated unit row fails the run instead of certifying a partial unit.
 
 The audit reads identity properties only, never content, and makes no LLM calls. It confirms the rows it reads against the object store, so its cost grows with the size of the unit.
 
 ### Quality
 
-`pipeline/ingestion_quality.py` scores the page chunks of a run without an LLM call. The score is the fraction of pages that are neither empty, thin (fewer than 80 characters) nor garbled (less than half letters and digits); flags name the failing pages. The verdict is deterministic on purpose: it feeds a control loop, and a verdict that changed between identical runs would make that loop oscillate.
+`assessPages` in `internal/ingest` scores the page chunks of a run without an LLM call. The score is the fraction of pages that are neither empty, thin (fewer than 80 characters) nor garbled (less than half letters and digits); flags name the failing pages. The verdict is deterministic on purpose: it feeds a control loop, and a verdict that changed between identical runs would make that loop oscillate.
 
-The score and the flags are stored on the unit row together with `INGESTION_PIPELINE_VERSION` (`common/ingestion_version.py`). Artemis re-queues a low-quality unit at most once per pipeline version: bump the version when a change to prompts, models, chunking or extraction can produce a better result for unchanged content. If such a forced re-run scores worse than the stored generation, and the stored generation passes the same structural checks as the skip check, the run keeps the stored generation.
+The score and the flags are stored on the unit row together with `PipelineVersion` (`internal/ingest/census.go`). Artemis re-queues a low-quality unit at most once per pipeline version: bump the version when a change to prompts, models, chunking or extraction can produce a better result for unchanged content. If such a forced re-run scores worse than the stored generation, and the stored generation passes the same structural checks as the skip check, the run keeps the stored generation.
 
 ## Census
 
@@ -98,7 +98,7 @@ The census tells Artemis what the index actually holds, so that it can compare t
 GET /api/v1/courses/{course_id}/ingestion-census?base_url={artemis_base_url}
 ```
 
-It returns one `IngestionCensusUnitDTO` per lecture unit (`domain/ingestion/ingestion_census_dto.py`). A unit appears as soon as any collection holds rows for it, so content whose unit row is gone is still reported.
+It returns one `IngestionCensusUnitDTO` per lecture unit (`api/openapi.json`). A unit appears as soon as any collection holds rows for it, so content whose unit row is gone is still reported.
 
 | Field                                               | Meaning                                                                                       |
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------- |
