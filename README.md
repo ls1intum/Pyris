@@ -416,8 +416,10 @@ the bundled database inside Docker.
 
 ##### **Production Environment**
 
-Prepare `docker.env` with the absolute paths to both configuration files, a
-compatible image tag, and the bind addresses for your network. See the
+Set `PYRIS_DOCKER_TAG` in `docker.env` to a published tag from `ghcr.io/ls1intum/pyris`.
+To keep an EduTelligence image, set `PYRIS_IMAGE_REPOSITORY=ghcr.io/ls1intum/edutelligence/iris`
+and pin its tag before updating the profiles. Include absolute paths to both
+configuration files and the bind addresses for your network. See the
 [production setup](docs/docs/admin/deployment.md#production-deployment). Make
 sure the application configuration uses `weaviate` as its database host when
 running the bundled database.
