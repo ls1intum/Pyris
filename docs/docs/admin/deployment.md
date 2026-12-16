@@ -276,19 +276,25 @@ docker compose --env-file docker.env -f <compose-file> down
 docker compose --env-file docker.env -f <compose-file> logs -f pyris-app
 ```
 
-**Apply configuration changes with the published image:**
+**Apply configuration changes with the published image**
+
+Pyris reads the model configuration at startup. After editing a mounted configuration file, recreate only the application. For profiles with Nginx, reload it once Pyris is healthy so it resolves the new container address.
 
 ```bash
-docker compose --env-file docker.env -f <compose-file> up -d --no-build
+unset PYRIS_DOCKER_TAG PYRIS_IMAGE_REPOSITORY
+docker compose --env-file docker.env -f <compose-file> up -d --no-build --no-deps --force-recreate pyris-app
+# Only with Nginx, after Pyris has started:
+docker compose --env-file docker.env -f <compose-file> exec -T nginx nginx -s reload
 ```
 
 ## Updating Iris
 
 To update a production deployment:
 
-1. Update `PYRIS_DOCKER_TAG` in `docker.env`. When switching to a standalone image, remove the EduTelligence repository override. Check the resolved images before restarting.
+1. Update `PYRIS_DOCKER_TAG` in `docker.env`. When switching to a standalone image, remove the EduTelligence repository override. Clear any previously exported values in the same shell so Compose reads the file. Verify the resolved repository and tag before restarting.
 
 ```bash
+unset PYRIS_DOCKER_TAG PYRIS_IMAGE_REPOSITORY
 docker compose --env-file docker.env -f compose/pyris-production.yml config --images
 ```
 
