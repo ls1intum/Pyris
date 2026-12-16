@@ -11,27 +11,28 @@ Model roles and providers belong in [LLM configuration](../admin/llm-configurati
 ## Architecture overview
 
 ```text
-Content search: Artemis -> POST /api/v1/search/lectures -> LectureGlobalSearchRetrieval -> result list (synchronous)
-Iris answer:    Artemis -> POST /api/v1/pipelines/global-search/run -> intent classifier
-                  -> SKIP_AI:    LectureGlobalSearchRetrieval -> terminal status (sources only)
-                  -> TRIGGER_AI: GlobalSearchPipeline -> stage and partial status -> terminal status (answer and sources)
-                -> Artemis -> websocket /topic/iris/global-search-answer -> search palette
+Content search   Artemis -> POST /api/v1/search/lectures -> Service.Lectures -> result list
+Answer           Artemis -> POST /api/v1/pipelines/global-search/run -> Service.Global
+                 -> intent classifier -> visible lecture sources
+                 -> optional answer generation -> Artemis status callbacks -> search palette
 ```
 
-Both paths share one retriever, the global search service, so a content hit and an answer source are found, scoped and filtered the same way. The answer path additionally receives entity candidates (exercises, exams, FAQs, channels, lectures, lecture units and courses) that Artemis has already authorized, and lets them compete with the lecture content in one reranked pool.
+Both operations use the same course and visibility filters. The answer path also receives entity candidates such as exercises and channels from Artemis. It can rank those candidates alongside lecture passages.
 
 ## Routes
 
-| Route                                      | Artemis caller                                          | Execution                                                                                | Result path                                                                                                                                                        |
-| ------------------------------------------ | ------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `POST /api/v1/search/lectures`             | `PyrisConnectorService.searchLectures()`                | Synchronous, on the request thread                                                       | The response body: a list of `LectureSearchResultDTO`.                                                                                                             |
-| `POST /api/v1/pipelines/global-search/run` | `PyrisConnectorService.executeGlobalSearchIrisAnswer()` | `run_global_search_pipeline_worker` on a shared `TracedThreadPoolExecutor` (100 workers) | `202 Accepted`; `GlobalSearchCallback` posts `GlobalSearchStatusUpdateDTO` to `{artemis_base_url}/api/iris/internal/pipelines/global-search/runs/{run_id}/status`. |
+| Request                                    | Artemis caller                                        | Result                                                                                                                                                             |
+| ------------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /api/v1/search/lectures`             | `PyrisConnectorService.searchLectures`                | The HTTP response contains a list of `LectureSearchResultDTO` records.                                                                                             |
+| `POST /api/v1/pipelines/global-search/run` | `PyrisConnectorService.executeGlobalSearchIrisAnswer` | Pyris returns HTTP 202. Up to 100 global search runs execute concurrently. Each sends updates to `/api/iris/internal/pipelines/global-search/runs/{runId}/status`. |
 
 Both routes require the shared Artemis token. The execution settings carry the run id as `runId` and a signed callback token as `authenticationToken`, which Iris sends back as the bearer token of every status update. An older Artemis that sends no `runId` uses the token as the run id, so `callback.RunID` falls back to it. Artemis uses the run id to route the status updates back to the user who asked, and discards updates for a run it no longer tracks.
 
 ## Request contract
 
 `GlobalSearchRequestDTO` (`api/openapi.json`) is the answer request. `LectureSearchRequestDTO` carries the same scope fields for the content search, with `limit` between 1 and 20 (default 10) and the Artemis base URL as a top-level `artemisBaseUrl`.
+
+Artemis sets the top-level `selection` on student content searches and `settings.selection` on answer requests. Both select the embedding and reranking roles. The answer also uses that selection for generation. A missing selection keeps the existing default for older clients and internal course lookups. Deploy both services before enabling [local queries](../admin/llm-configuration.md#local-queries).
 
 | Field                | Wire name          | Meaning                                                                                                                                                                                                                                |
 | -------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -60,11 +61,11 @@ Iris has no user or course model of its own. Artemis resolves the student's perm
 
 The retriever applies the context in three steps:
 
-1. `resolve_effective_course_ids()` intersects the requested course filter with `courseIds`; an empty result skips the lecture content search before anything is embedded, while the entity candidates still go to ranking;
+1. `newVisibility` intersects the requested course filter with `courseIds`; an empty result skips the lecture content search before anything is embedded, while the entity candidates still go to ranking;
 2. the course filter, and for an unrestricted caller the excluded courses, are part of the Weaviate query; and
-3. `_VisibilityPolicy` filters the returned rows: a lecture unit is kept for a student only once its release date has passed at `now`, while staff of that course and administrators skip this gate. A slide whose `hidden_until` lies in the future is dropped for every role, staff included.
+3. `visibilityPolicy` filters the returned rows: a lecture unit is kept for a student only once its release date has passed at `now`, while staff of that course and administrators skip this gate. A slide whose `hidden_until` lies in the future is dropped for every role, staff included.
 
-Every row must also belong to the requesting Artemis. The query filters with `artemis_instance_filter()`: on `base_url_exact` once a collection's older rows carry it, and until then on the word-tokenized `base_url`, which also matches longer URLs that contain the requested one. The policy therefore compares the stored `base_url` with the requested one again after the query. One Iris can serve several Artemis instances without one seeing the other's content; see [Several Artemis instances on one Iris](../admin/weaviate-setup.md#several-artemis-instances-on-one-iris).
+Every row must also belong to the requesting Artemis. `InstanceFilter` uses `base_url_exact` once a collection's older rows carry it, and until then on the word-tokenized `base_url`, which also matches longer URLs that contain the requested one. The policy therefore compares the stored `base_url` with the requested one again after the query. One Iris can serve several Artemis instances without one seeing the other's content; see [Several Artemis instances on one Iris](../admin/weaviate-setup.md#several-artemis-instances-on-one-iris).
 
 The entity candidates need no second check. Artemis selected them with the same access filter as its search palette, including exam registrations and channel visibility, which Iris could not reconstruct.
 
@@ -87,7 +88,9 @@ Retrieval in `internal/search/global_retrieval.go` runs in two stages: recall la
 
 ### Recall
 
-The query is embedded once with the `embedding` model of `global_search_pipeline`. If that model entry sets `retrieval_instruction`, the instruction is put in front of the query, which instruction-tuned models such as Qwen3-Embedding expect for asymmetric retrieval; `QWEN3_RETRIEVAL_INSTRUCTION` is the reference wording for it. Stored documents are always embedded without an instruction, and a plain OpenAI or Azure entry must not set one, because the model would embed the instruction as part of the query. Two hybrid searches run in parallel. The content search uses `alpha` 0.75, and the answer path 0.5; when the answer path finds nothing, it searches once more with `alpha` 0.1, which favors keywords and catches names that the embedding misses:
+If a local embedding model differs from the configured segment or transcription index model, both searches use only keywords (`alpha = 0`) without sending the query to an embedding service. This avoids comparing unrelated vectors. The answer path runs that keyword search once.
+
+For hybrid retrieval, the query is embedded once with the `embedding` model of `global_search_pipeline`. If that model entry sets `retrieval_instruction`, the instruction is put in front of the query, which instruction-tuned models such as Qwen3-Embedding expect for asymmetric retrieval. Stored documents are always embedded without an instruction, and a plain OpenAI or Azure entry must not set one, because the model would embed the instruction as part of the query. Two hybrid searches run in parallel. The content search uses `alpha` 0.75, and the answer path 0.5; when the answer path finds nothing, it searches once more with `alpha` 0.1, which favors keywords and catches names that the embedding misses:
 
 | Lane                    | Content                                                                    |
 | ----------------------- | -------------------------------------------------------------------------- |
@@ -114,7 +117,7 @@ The result list of the content search is neither expanded nor, by default, reran
 
 ## Answer generation
 
-`internal/search/answer.go` uses the model roles `answer` and `embedding`, plus the optional `reranker` described above. A role can name a local and a cloud model, and the student's AI choice selects between them. It runs the following sequence:
+`internal/search/global.go` uses the model roles `answer` and `embedding`, plus the optional `reranker` described above. A role can name a local and a cloud model, and the student's AI choice selects between them. It runs the following sequence:
 
 1. send the `searching` stage, render the entity candidates into cards, and retrieve sources as described above, sending `ranking` before the reranker call;
 2. drop sources without text and send `found` with the names of the courses the sources come from;
@@ -133,7 +136,7 @@ The navigation retry does not run when the model deliberately wrote `!none!`. Th
 
 ### Citations
 
-The answer cites sources with `[n]` markers that refer to the numbered context. Before anything reaches the student, `sanitize_citation_markers()` removes markers outside the numbered range, collapses repeated markers, and keeps chains such as `[1][3]` as multi-source citations. Only the sources that the answer actually cites are returned, so `renumber_citation_markers()` renumbers the markers in the order in which each source is first cited, regardless of whether it is a lecture source or an entity.
+The answer cites sources with `[n]` markers that refer to the numbered context. Before anything reaches the student, `parseAnswer` in `internal/search/answer.go` removes markers outside the numbered range, collapses repeated markers, and keeps chains such as `[1][3]` as multi-source citations. Only the sources that the answer actually cites are returned, so `renumberMarkers` renumbers the markers in the order in which each source is first cited, regardless of whether it is a lecture source or an entity.
 
 The response still carries lecture sources (`sources`) and entity sources (`entitySources`) in two arrays. `citationSourceTypes` lists, for marker 1 to N, whether it resolves into `lecture` or `entity`; the client walks it with one counter per array. Without it, a client cannot tell which array a marker belongs to whenever citations of both kinds interleave.
 
@@ -141,15 +144,15 @@ The response still carries lecture sources (`sources`) and entity sources (`enti
 
 `internal/callback/sender.go` serializes these updates for each run.
 
-| Update   | Fields set                                                                           | Sent when                                                 |
-| -------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------- |
-| Thinking | none                                                                                 | Right after a `TRIGGER_AI` classification.                |
-| Stage    | `stage` (`searching`, `ranking`, `found`, `generating`), `stageSources` with `found` | At the start of each phase of the pipeline.               |
-| Partial  | `partialResult`, `partialSeq`                                                        | While the answer streams; the sender batches deltas.      |
-| Terminal | `answer` (or `null`), `sources`, `entitySources`, `citationSourceTypes`, token usage | Once, at the end of a run.                                |
-| Failure  | the failed run state                                                                 | When the worker raises; the palette offers **Try again**. |
+| Update   | Fields set                                                                           | Sent when                                            |
+| -------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------- |
+| Thinking | none                                                                                 | Right after a `TRIGGER_AI` classification.           |
+| Stage    | `stage` (`searching`, `ranking`, `found`, `generating`), `stageSources` with `found` | At the start of each phase of the pipeline.          |
+| Partial  | `partialResult`, `partialSeq`                                                        | While the answer streams; the sender batches deltas. |
+| Terminal | `answer` (or `null`), `sources`, `entitySources`, `citationSourceTypes`, token usage | Once, at the end of a run.                           |
+| Failure  | the failed run state                                                                 | On failure. The palette offers **Try again**.        |
 
-Partial updates are numbered, so Artemis can discard one that arrives after a newer one. A partial update carries no sources, so its markers are only checked against an upper bound; the terminal update replaces the draft with the sanitized answer. When the navigation retry starts, the pipeline clears the streamed draft so the student does not keep reading an answer that was discarded.
+Pyris batches the first 20 ms of text and then sends changed drafts at 350 ms intervals. Artemis uses the sequence number to discard late updates. A partial update carries no sources, so its markers are only checked against an upper bound; the terminal update replaces the draft with the sanitized answer. When the navigation retry starts, the pipeline clears the streamed draft so the student does not keep reading an answer that was discarded.
 
 `stage`, `stageSources`, `entitySources` and `citationSourceTypes` were added to the contract after its first version. An Artemis that does not know them ignores them and falls back to its generic thinking state and to lecture sources only.
 
@@ -169,7 +172,7 @@ global_search_pipeline:
 
 `application.example.yml` assigns the same answer models, but `oai-embedding-small` as the embedding and no global search reranker, so the example falls back to the `reranker` of `lecture_retrieval_pipeline`: `qwen3-reranker-8b` in local mode, where the floor applies, and `cohere` in cloud mode, where it does not.
 
-The embedding must be the model that ingestion used for the lecture collections. For an instruction-tuned model such as Qwen3-Embedding, set its `retrieval_instruction`; see [Retrieval Instruction](../admin/llm-configuration.md#retrieval-instruction). The `reranker` role is optional. Without it, lecture content keeps the fused Weaviate order and at most three entity candidates join it in Artemis order, with no floor; see [Ranking](#ranking) and the [vLLM reranker](../admin/llm-configuration.md#vllm-reranker-vllm_rerank) entry, whose `rerank_floor_calibrated` decides whether the floor applies. The TUM deployment serves the embedding and the reranker (Qwen3-Embedding-8B and Qwen3-Reranker-8B) through Logos. Answer latency depends mostly on the answer model. The prompt limits the answer to 300 words, and the example assigns a model with minimal [reasoning effort](../admin/llm-configuration.md#reasoning-effort). The output cap is only the emergency limit of 16,000 tokens (`EMERGENCY_MAX_TOKENS`), so a model that reasons a lot makes the answer slow rather than cut.
+The embedding must be the model that ingestion used for the lecture collections. For an instruction-tuned model such as Qwen3-Embedding, set its `retrieval_instruction`; see [Retrieval Instruction](../admin/llm-configuration.md#retrieval-instruction). The `reranker` role is optional. Without it, lecture content keeps the fused Weaviate order and at most three entity candidates join it in Artemis order, with no floor; see [Ranking](#ranking) and the [vLLM reranker](../admin/llm-configuration.md#vllm-reranker-vllm_rerank) entry, whose `rerank_floor_calibrated` decides whether the floor applies. The TUM deployment serves the embedding and the reranker (Qwen3-Embedding-8B and Qwen3-Reranker-8B) through Logos. Answer latency depends mostly on the answer model. The prompt limits the answer to 300 words, and the example assigns a model with minimal [reasoning effort](../admin/llm-configuration.md#reasoning-effort). The output cap is only the emergency limit of 16,000 tokens (`globalAnswerBudget`), so a model that reasons a lot makes the answer slow rather than cut.
 
 | Setting                               | Default | Effect                                                             |
 | ------------------------------------- | ------- | ------------------------------------------------------------------ |

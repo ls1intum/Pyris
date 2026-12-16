@@ -167,6 +167,9 @@ func TestExampleConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if cfg.LocalLLMEnabled {
+		t.Fatal("example configuration must not advertise local AI with a shared cloud embedding provider")
+	}
 	if got := cfg.Registry().Health; got.Status != "UP" || os.Getenv("SOME") != "value" {
 		t.Errorf("example did not become ready: %s", api.Value(got.MetaData))
 	}
@@ -204,5 +207,30 @@ func TestProviderSpecificConfiguration(t *testing.T) {
 	chat := cfg.Models["chat"]
 	if !chat.StrictTools || chat.RequestTimeoutSeconds != 60 || chat.Options == nil {
 		t.Error("Ollama lost the configured tool schema or provider defaults")
+	}
+}
+
+func TestLocalSearchChecksAllIndexedVariants(t *testing.T) {
+	cfg := Defaults()
+	cfg.Models["one"] = Model{ID: "one", Model: "shared"}
+	cfg.Models["campus"] = Model{ID: "campus", Model: "shared"}
+	cfg.Models["two"] = Model{ID: "two", Model: "other"}
+	cfg.LLMConfiguration = make(map[string]map[string]map[string]RoleModels)
+	for _, name := range []string{"lecture_retrieval_pipeline", "global_search_pipeline", "lecture_unit_page_ingestion_pipeline",
+		"lecture_unit_segment_summary_pipeline", "transcription_ingestion_pipeline"} {
+		cfg.LLMConfiguration[name] = map[string]map[string]RoleModels{"default": {"embedding": {Cloud: "one", Local: "campus"}}}
+	}
+	if cfg.LocalGlobalKeywordOnly() || cfg.LocalLectureKeywordOnly() {
+		t.Fatal("the same embedding model served at the campus endpoint must allow hybrid search")
+	}
+	pages := cfg.LLMConfiguration["lecture_unit_page_ingestion_pipeline"]
+	pages["advanced"] = map[string]RoleModels{"embedding": {Cloud: "two", Local: "campus"}}
+	if cfg.LocalGlobalKeywordOnly() || !cfg.LocalLectureKeywordOnly() {
+		t.Fatal("a different page embedding affects only lecture chat")
+	}
+	delete(pages, "advanced")
+	cfg.LLMConfiguration["lecture_unit_segment_summary_pipeline"]["default"]["embedding"] = RoleModels{Cloud: "two", Local: "campus"}
+	if !cfg.LocalGlobalKeywordOnly() || !cfg.LocalLectureKeywordOnly() {
+		t.Fatal("a different segment embedding affects both search paths")
 	}
 }

@@ -188,6 +188,76 @@ func TestSearchWeaviate(t *testing.T) {
 		}
 	})
 
+	for _, mismatch := range []bool{false, true} {
+		t.Run(fmt.Sprintf("local search avoids cloud providers (incompatible index=%t)", mismatch), func(t *testing.T) {
+			cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Errorf("local query reached the cloud provider at %s", r.URL.Path)
+				w.WriteHeader(http.StatusBadRequest)
+			}))
+			t.Cleanup(cloud.Close)
+			local := newSearchProvider(t)
+			close(local.partial)
+			campus := httptest.NewServer(http.HandlerFunc(local.handle))
+			t.Cleanup(campus.Close)
+			c := config.Defaults()
+			c.GlobalSearchRerankResultsList = true
+			configureSearchTestModels(&c, cloud.URL)
+			// Named models may be served at two different endpoints. Only one has the user's consent.
+			for _, name := range []string{"embedding", "reranker", "answer"} {
+				model := c.Models[name]
+				model.ID, model.BaseURL = "local-"+name, campus.URL
+				c.Models[model.ID] = model
+				for _, variants := range c.LLMConfiguration {
+					variants["default"][name] = config.RoleModels{Cloud: name, Local: model.ID}
+				}
+			}
+			// With no separate global reranker the configured lecture reranker must also stay local.
+			delete(c.LLMConfiguration[globalPipeline]["default"], "reranker")
+			indexID := "embedding"
+			if mismatch {
+				indexID = "other"
+				c.Models[indexID] = config.Model{ID: indexID, Model: "incompatible"}
+			}
+			c.LLMConfiguration["transcription_ingestion_pipeline"] = map[string]map[string]config.RoleModels{
+				"default": {"embedding": {Cloud: indexID, Local: indexID}},
+			}
+			service := New(&c, db, llm.New(&c, campus.Client()))
+			service.intent = fixedIntent(intent.TriggerAI)
+			t.Cleanup(func() { _ = service.Close() })
+			scope := Scope{BaseURL: owner, CourseID: searchCourse}
+			content, err := service.RetrieveLecture(t.Context(), scope, "Stacks", true)
+			if err != nil || len(content.PageChunks) == 0 || len(content.Segments) == 0 {
+				t.Fatalf("local chat retrieval: %v, %#v", err, content)
+			}
+			reranks := local.reranks.Load()
+			query := api.LectureSearchRequestDTO{ArtemisBaseUrl: owner, Query: "Stacks", CourseIds: api.Ptr([]int{searchCourse}), Selection: api.Ptr(api.LOCALAI)}
+			hits, err := service.Lectures(t.Context(), query)
+			if err != nil || len(hits) == 0 || local.reranks.Load() <= reranks {
+				t.Fatalf("missing local search or reranking: %v, %#v", err, hits)
+			}
+			assertNoPrivateText(t, hits, fixture)
+			reranks = local.reranks.Load()
+			result, err := service.Global(t.Context(), api.GlobalSearchRequestDTO{
+				Query: query.Query, CourseIds: query.CourseIds,
+				Settings: api.PipelineExecutionSettingsDTO{ArtemisBaseUrl: owner, Selection: api.Ptr("LOCAL_AI"), StreamResponse: api.Ptr(true)},
+				EntityCandidates: api.Ptr([]api.EntityCandidateDTO{{
+					EntityType: "faq", EntityId: api.Ptr(searchUnit), CourseId: api.Ptr(searchCourse),
+					CourseName: api.Ptr("Algorithms"), Title: api.Ptr("Stacks"), Description: api.Ptr("Stacks use LIFO order."),
+				}}),
+			}, &recordingReporter{})
+			if err != nil || len(result["sources"].([]api.LectureSearchResultDTO)) == 0 || local.chats.Load() != 1 || local.reranks.Load() <= reranks {
+				t.Fatalf("missing local search answer or reranking: %v, %#v", err, result)
+			}
+			want := int32(3)
+			if mismatch {
+				want = 0
+			}
+			if got := local.embeds.Load(); got != want {
+				t.Fatalf("expected %d local embedding requests, got %d", want, got)
+			}
+		})
+	}
+
 	t.Run("global stages, streamed answer, citation order and token accounting", func(t *testing.T) {
 		dto := api.GlobalSearchRequestDTO{
 			Query: "how does a stack operate?", CourseIds: api.Ptr([]int{searchCourse}),
@@ -430,7 +500,7 @@ func configureSearchTestModels(cfg *config.Config, endpoint string) {
 
 type searchProvider struct {
 	t                        *testing.T
-	embeds, chats            atomic.Int32
+	embeds, chats, reranks   atomic.Int32
 	sawLocal, sawInstruction atomic.Bool
 	partial                  chan struct{}
 }
@@ -464,6 +534,7 @@ func (p *searchProvider) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Fprint(w, `{"data":[{"index":0,"embedding":[1,0,0]}]}`)
 	case "/rerank":
+		p.reranks.Add(1)
 		type rank struct {
 			Index int     `json:"index"`
 			Score float64 `json:"relevance_score"`

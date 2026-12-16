@@ -86,13 +86,17 @@ func (s *Service) RetrieveLecture(ctx context.Context, scope Scope, query string
 	if err := group.Wait(); err != nil || unit == nil {
 		return LectureContent{}, err
 	}
-	role := llm.Role{Pipeline: lecturePipeline, Name: "embedding"}
-	if err := s.checkLectureEmbeddings(role); err != nil {
-		return LectureContent{}, err
-	}
-	embedding, err := s.embedQuery(ctx, role, query, false)
-	if err != nil {
-		return LectureContent{}, err
+	hybrid := vector.Hybrid{Query: query}
+	if !local || !s.cfg.LocalLectureKeywordOnly() {
+		role := llm.Role{Pipeline: lecturePipeline, Name: "embedding", Local: local}
+		if err := s.checkLectureEmbeddings(role); err != nil {
+			return LectureContent{}, err
+		}
+		embedding, err := s.embedQuery(ctx, role, query, false)
+		if err != nil {
+			return LectureContent{}, err
+		}
+		hybrid.Vector, hybrid.Alpha = embedding, .9
 	}
 	cache := lectureMetadata{
 		units:         make(map[unitKey]vector.Hit),
@@ -106,7 +110,6 @@ func (s *Service) RetrieveLecture(ctx context.Context, scope Scope, query string
 	if transcription != nil {
 		lanes = append(lanes, &transcripts)
 	}
-	hybrid := vector.Hybrid{Query: query, Vector: embedding, Alpha: .9}
 	if err := s.recallLecture(ctx, scope, now, &cache, lanes, &hybrid); err != nil {
 		return LectureContent{}, err
 	}
@@ -148,8 +151,7 @@ func (s *Service) checkLectureEmbeddings(role llm.Role) error {
 	if err != nil {
 		return err
 	}
-	// All lecture lanes reuse one query vector. Deliberately keep the
-	// ingestion-compatible embedding model when selecting a local reranker.
+	// All lecture collections reuse one query vector for the selected mode.
 	for _, pipeline := range []string{segmentPipeline, transcriptionPipeline} {
 		role.Pipeline = pipeline
 		model, err := s.models.Resolve(role)

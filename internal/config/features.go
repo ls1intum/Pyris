@@ -161,9 +161,16 @@ type AdmissionError struct {
 
 func (e *AdmissionError) Error() string { return e.Message }
 
-func (r *Registry) Validate(feature string, s api.PipelineExecutionSettingsDTO) *AdmissionError {
-	if api.Value(s.Selection) == "LOCAL_AI" && !r.local {
+func (r *Registry) ValidateSelection(selection string) *AdmissionError {
+	if selection == "LOCAL_AI" && !r.local {
 		return &AdmissionError{"local_llm_disabled", "Local LLM usage is disabled. Configure Artemis to use CLOUD_AI."}
+	}
+	return nil
+}
+
+func (r *Registry) Validate(feature string, s api.PipelineExecutionSettingsDTO) *AdmissionError {
+	if issue := r.ValidateSelection(api.Value(s.Selection)); issue != nil {
+		return issue
 	}
 	// Global search has a single answer role, not a feature variant.
 	if feature == "" {

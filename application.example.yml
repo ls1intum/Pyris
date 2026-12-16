@@ -15,7 +15,9 @@ weaviate:
   # Optional: Weaviate API key (omit or leave empty for anonymous access).
   # api_key: "your-weaviate-api-key"
 
-local_llm_enabled: true # Set to false to disable local LLM support entirely
+# Enable only after configuring local providers for all local and shared roles,
+# including embeddings and rerankers. The example uses a shared cloud embedding.
+local_llm_enabled: false
 
 # Serve the interactive API documentation (/docs, /redoc) and the schema (/openapi.json).
 # Set it to true for local development; keep it false on a deployed instance.

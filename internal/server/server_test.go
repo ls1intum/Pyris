@@ -233,4 +233,9 @@ func TestGlobalSearchNeverFallsBackToCloudWhenLocalIsDisabled(t *testing.T) {
 	if !bytes.Contains(result, []byte("local_llm_disabled")) || bytes.Contains(result, []byte("hidden")) {
 		t.Fatal("unsafe local selection rejection")
 	}
+	result = invoke(t, h, "POST", "/api/v1/search/lectures", "limited", `{"query":"How do stacks work?","artemisBaseUrl":"http://parity:19091","selection":"LOCAL_AI"}`, 400)
+	if !bytes.Contains(result, []byte("local_llm_disabled")) {
+		t.Fatal("synchronous search accepted local mode when disabled")
+	}
+	invoke(t, h, "POST", "/api/v1/search/lectures", "limited", `{"query":"test","artemisBaseUrl":"http://parity:19091","selection":"NO_AI"}`, 422)
 }

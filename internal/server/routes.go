@@ -141,6 +141,10 @@ func (s *Server) SearchLectures(w http.ResponseWriter, r *http.Request) {
 	if !ok || !authorized(w, r, dto.ArtemisBaseUrl) {
 		return
 	}
+	if issue := s.registry.ValidateSelection(string(api.Value(dto.Selection))); issue != nil {
+		reject(w, 400, issue)
+		return
+	}
 	ctx, finish := telemetry.Start(r.Context(), "lecture-search", "")
 	results, err := s.search.Lectures(ctx, dto)
 	finish(err)

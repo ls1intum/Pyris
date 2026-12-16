@@ -243,6 +243,24 @@ func (e IrisMessageRole) Valid() bool {
 	}
 }
 
+// Defines values for LectureSearchRequestDTOSelection.
+const (
+	CLOUDAI LectureSearchRequestDTOSelection = "CLOUD_AI"
+	LOCALAI LectureSearchRequestDTOSelection = "LOCAL_AI"
+)
+
+// Valid indicates whether the value is a known member of the LectureSearchRequestDTOSelection enum.
+func (e LectureSearchRequestDTOSelection) Valid() bool {
+	switch e {
+	case CLOUDAI:
+		return true
+	case LOCALAI:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PipelineEnum.
 const (
 	IRISCHATCOMPACTION                 PipelineEnum = "IRIS_CHAT_COMPACTION"
@@ -1043,7 +1061,13 @@ type LectureSearchRequestDTO struct {
 	ExcludeCourseIds *[]int         `json:"excludeCourseIds,omitempty"`
 	Limit            *int           `json:"limit,omitempty"`
 	Query            string         `json:"query"`
+
+	// Selection AI mode selected by the user. Older callers and course maintenance omit this field and use the default models.
+	Selection *LectureSearchRequestDTOSelection `json:"selection,omitempty"`
 }
+
+// LectureSearchRequestDTOSelection AI mode selected by the user. Older callers and course maintenance omit this field and use the default models.
+type LectureSearchRequestDTOSelection string
 
 // LectureSearchResultDTO defines model for LectureSearchResultDTO.
 type LectureSearchResultDTO struct {

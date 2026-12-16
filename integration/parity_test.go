@@ -185,6 +185,7 @@ func TestParity(t *testing.T) {
 		{"missing-unit-metadata", "/webhooks/lectures/metadata", "limited", object{"courseId": 1, "lectureId": 2, "lectureUnitId": 3, "baseUrl": base}, 404},
 		{"missing-unit-visibility", "/webhooks/lectures/visibility", "limited", object{"courseId": 1, "lectureId": 2, "lectureUnitId": 3, "baseUrl": base}, 404},
 		{"empty-search", "/search/lectures", "limited", object{"query": "recursion", "artemisBaseUrl": base, "accessContext": object{"courseIds": []int{}}}, 200},
+		{"search-with-model-selection", "/search/lectures", "limited", object{"query": "recursion", "artemisBaseUrl": base, "selection": "LOCAL_AI", "accessContext": object{"courseIds": []int{}}}, 200},
 		{"unknown-variant", "/pipelines/chat/run", "limited", object{"settings": object{"authenticationToken": "only-for-validation", "artemisBaseUrl": base, "variant": "bad"}, "chatMode": "COURSE_CHAT", "user": object{"id": 10}, "course": object{"id": 1}}, 400},
 		{"legacy-alias", "/search/lectures", "limited", object{"query": "recursion", "artemis_base_url": base, "limit": "3", "unknown": true, "course_ids": []int{}}, 200},
 		{"missing-base", "/faq-census", "limited", nil, 422},

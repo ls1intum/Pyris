@@ -26,7 +26,11 @@ Use the image entry point with the same two configuration mounts. Remove any ove
 
 Keep the installation URL, embedding model and vector dimensions unchanged when reusing an existing index. Ingestion version 2 reflects changes to media processing and transcript timing. Artemis decides which low-quality units need another run. Back up the index before a rollout and verify an owned lecture and FAQ after switching. Keep the previous image and configuration together for rollback.
 
-Check local model assignments before switching. A `LOCAL_AI` request, including a global search answer, fails with HTTP 400 if `local_llm_enabled` is false. Use the same embedding model for FAQ ingestion and local retrieval to preserve hybrid ranking. If their model names differ, local FAQ queries use keyword search without calling a different embedding provider. The configuration check logs a warning for that case.
+For local AI, upgrade Pyris first and then Artemis. Older Artemis versions omit the model selection on synchronous lecture searches. Older Pyris versions ignore it. Keep local AI unavailable to users until both sides support the selection and you have checked the model assignments.
+
+The example disables `local_llm_enabled` because it uses a shared cloud embedding model. Before enabling local processing, check that every local or shared model, including embeddings and rerankers, runs inside your institution's network. One model ID without a `local`/`cloud` pair applies to both modes. Pyris cannot verify where that model runs.
+
+Pyris rejects an explicit `LOCAL_AI` request with HTTP 400 when local AI is disabled. A local search falls back to keyword matching when the configured local embedding model differs from a model used to build the shared index. This can miss relevant passages with different wording. Check the warnings from `-check-config` and see [embedding models](./llm-configuration.md#embedding-model-configuration).
 
 Pyris rejects malformed installation URLs and omits prompts, model output and error bodies from telemetry. See [monitoring](./monitoring.md) for the diagnostic information it exports.
 

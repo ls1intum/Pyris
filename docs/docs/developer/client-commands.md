@@ -57,7 +57,7 @@ Grounding is the point of the tool. A model-invented page is a jump into an unre
 
 ### One command, two panes
 
-`_resolve_slide()` and `_resolve_video()` each decide for their own pane without seeing the other, and the two answers are then assembled into one command. A slide worth showing is no reason to leave the video behind, and Artemis can only reconcile a page with a timestamp when they arrive together.
+`lectureView.pointOut` validates the page and timestamp independently and combines them in one command. A slide worth showing is no reason to leave the video behind, and Artemis can only reconcile a page with a timestamp when they arrive together.
 
 Both refusals are reported together as well. Returning on the first one would make an agent that got both wrong learn about them one retry at a time.
 
@@ -75,7 +75,7 @@ The return string is the agent's last input before it writes its answer, which i
 | Rejected                                                    | Which value was not in the retrieved results.                                                                              |
 | Another call after a successful move                        | Refused; further positions belong in the answer text.                                                                      |
 
-One successful point-out per answer is enforced with a closure flag: jumping the view around mid-answer is confusing, and the restriction means the tool never has to track where an earlier point-out left the student. The flag is set **only** on the success path, so every other outcome leaves the allowance intact — a rejected target, an unapplied command, and a position the student was already at all let the agent correct its request and try again. `test_a_refused_point_out_does_not_use_up_the_answer_s_one_move` pins that. A single successful call naming a page _and_ a timestamp counts as the one point-out.
+`lectureView.moved` limits each answer to one successful point-out because jumping the view around mid-answer is confusing, and the restriction means the tool never has to track where an earlier point-out left the student. The flag is set **only** on the success path, so every other outcome leaves the allowance intact — a rejected target, an unapplied command, and a position the student was already at all let the agent correct its request and try again. A single successful call naming a page _and_ a timestamp counts as the one point-out.
 
 A successful call also invalidates the current-position snapshot — see [viewing context](./viewing-context.md#going-stale-mid-run).
 
@@ -103,7 +103,7 @@ A marker whose type has no case, or whose parameters do not validate, still yiel
 
 ## Adding a command type
 
-1. Define the parameters model and a the command envelope subclass under `domain/status/`, pinning `type` and narrowing `parameters`. Validate the payload there.
+1. Define a typed parameter struct in `internal/tutor`. Validate its fields against the current context before sending the command.
 2. Send it from a tool through `callback.Reporter.Command`, and treat `applied: false` as a normal outcome the agent is told about.
-3. Add a case to `describe_command_marker()` if Artemis persists a marker for it.
+3. Add a case to `describeCommand` if Artemis persists a marker for it.
 4. Implement the type in Artemis. An unimplemented type is dropped there immediately rather than forwarded, because no client could carry it out and waiting would stall the answer for nobody.

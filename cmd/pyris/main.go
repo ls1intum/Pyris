@@ -40,6 +40,12 @@ func main() {
 	if cfg.LocalFAQKeywordOnly() {
 		slog.Warn("Local FAQ retrieval and ingestion use different embedding models. Local requests will use keyword search.")
 	}
+	if cfg.LocalLectureKeywordOnly() {
+		slog.Warn("Local lecture chat will use keyword search because its embedding model differs from an indexed model.")
+	}
+	if cfg.LocalGlobalKeywordOnly() {
+		slog.Warn("Local global search will use keywords because its embedding model differs from an indexed model.")
+	}
 	if *check {
 		if err := checkConfig(cfg); err != nil {
 			slog.Error("Configuration error", "error", err)

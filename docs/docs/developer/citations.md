@@ -61,27 +61,27 @@ A tool registers a source before the text is limited to the remaining context bu
 
 ### Labels
 
-`citation_label_prompt.txt` lists the cited sources as `Source N:` with the first 1,500 characters of their content (`MAX_EXCERPT_CHARS`; the beginning shows what a source is about, and the cap keeps the call short when an answer cites long transcript passages). The answer is schema-enforced (`CitationLabels`: a list of `source`, `keyword` and `summary`), with a `keyword` (the concept, 1–3 words) and a `summary` (what the source is about) per source. The summary is shown next to a tutoring answer, so it names the topics a source covers without stating results the student may still be working out; organizational facts such as dates may be stated. Keywords and summaries are written in the answer's language.
+`citation_label_prompt.gotmpl` lists the cited sources as `Source N:` with the first 1,500 characters of their content. The answer is schema-enforced (`CitationLabels`: a list of `source`, `keyword` and `summary`), with a `keyword` (the concept, 1–3 words) and a `summary` (what the source is about) per source. The summary is shown next to a tutoring answer, so it names the topics a source covers without stating results the student may still be working out; organizational facts such as dates may be stated. Keywords and summaries are written in the answer's language.
 
-Providers enforce the schema while decoding (see [structured outputs](./pipeline-system.md#structured-outputs)); labels for sources that were not asked for are dropped. Output that does not match the schema gives no labels: the citations are still sent, with empty keyword and summary fields. `_sanitize_citation_field()` replaces `:`, `[` and `]` in every keyword and summary and collapses whitespace, because the fields are colon-delimited and bracket-terminated.
+Providers enforce the schema while decoding (see [structured outputs](./pipeline-system.md#structured-outputs)); labels for sources that were not asked for are dropped. Output that does not match the schema gives no labels: the citations are still sent, with empty keyword and summary fields. `cleanCitationLabel` replaces `:`, `[` and `]` in every keyword and summary and collapses whitespace, because the fields are colon-delimited and bracket-terminated.
 
 ## Where markers are removed
 
 The agent's markers are meant for the final answer only:
 
-| Text                                                         | What happens                                                                                                                                                                                   |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Streamed drafts                                              | `citation_free_draft()` (the chat's `partial_text_transform()`) removes markers and cite blocks and holds back an end that may still grow into one. Cite blocks arrive with the final message. |
-| Narration between tool calls                                 | `sanitize_narration()` removes them; Artemis stores this text as a message of its own.                                                                                                         |
-| Earlier answers, the compaction summary and its cutoff quote | `sanitize_history_text()` removes cite blocks and markers before they go back to the agent, so it cannot copy old ids or blocks. The stored history keeps them.                                |
-| Quiz JSON                                                    | `_strip_stray_citations()` removes markers and cite blocks from questions, options and explanations.                                                                                           |
-| Exercise guide                                               | The guide keeps a marker next to the content it belongs to and removes it together with content it removes.                                                                                    |
+| Text                                                         | What happens                                                                                                                                                      |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Streamed drafts                                              | `CitationFreeDraft` in `chatDraft` removes markers and cite blocks and holds back an end that may still grow into one. Cite blocks arrive with the final message. |
+| Narration between tool calls                                 | `StripSourceMarkers` removes them; Artemis stores this text as a message of its own.                                                                              |
+| Earlier answers, the compaction summary and its cutoff quote | `StripSourceMarkers` removes cite blocks and markers before they go back to the agent, so it cannot copy old ids or blocks. The stored history keeps them.        |
+| Quiz JSON                                                    | `StripSourceMarkers` removes markers and cite blocks from questions, options and explanations.                                                                    |
+| Exercise guide                                               | The guide keeps a marker next to the content it belongs to and removes it together with content it removes.                                                       |
 
 The reply-language detection ignores markers, so a short answer with many ids is not mistaken for another language.
 
 ## Model roles
 
-The citation label call resolves one role under the `citation_pipeline` id: `keyword_summary`, for the label call, always through the `default` variant. The call needs no reasoning; the example configuration uses a model entry with thinking turned off. `ChatPipeline` declares `Dep("citation_pipeline")`. Which model the role resolves to is deployment configuration — see the [variant system](./variant-system.md) and [LLM configuration](../admin/llm-configuration.md).
+The citation label call resolves one role under the `citation_pipeline` id: `keyword_summary`, for the label call, always through the `default` variant. The call needs no reasoning; the example configuration uses a model entry with thinking turned off. The chat feature declares this dependency in `internal/config/features.go`. Which model the role resolves to is deployment configuration — see the [variant system](./variant-system.md) and [LLM configuration](../admin/llm-configuration.md).
 
 ## Failure behavior
 

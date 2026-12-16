@@ -128,7 +128,7 @@ func (s *Service) Lectures(ctx context.Context, dto api.LectureSearchRequestDTO)
 	if err != nil {
 		return nil, err
 	}
-	query := globalQuery{query: dto.Query, limit: 10, policy: policy}
+	query := globalQuery{query: dto.Query, limit: 10, policy: policy, local: api.Value(dto.Selection) == api.LOCALAI}
 	if dto.Limit != nil {
 		query.limit = *dto.Limit
 	}
@@ -149,8 +149,9 @@ func (s *Service) globalCandidates(ctx context.Context, q globalQuery) ([]search
 	if q.policy.noCourses() && len(q.entities) == 0 {
 		return nil, nil
 	}
+	keywordOnly := q.local && s.cfg.LocalGlobalKeywordOnly()
 	var embedding []float32
-	if !q.policy.noCourses() {
+	if !q.policy.noCourses() && !keywordOnly {
 		var err error
 		embedding, err = s.embedQuery(ctx, llm.Role{Pipeline: globalPipeline, Name: "embedding", Local: q.local}, q.query, true)
 		if err != nil {
@@ -158,7 +159,9 @@ func (s *Service) globalCandidates(ctx context.Context, q globalQuery) ([]search
 		}
 	}
 	alphas := []float64{.75}
-	if q.forAnswer {
+	if keywordOnly {
+		alphas = []float64{0}
+	} else if q.forAnswer {
 		alphas = []float64{.5, .1}
 	}
 	entities := dedupeSemesterTwins(q.entities, q.query)
@@ -170,7 +173,7 @@ func (s *Service) globalCandidates(ctx context.Context, q globalQuery) ([]search
 	for _, alpha := range alphas {
 		start := time.Now()
 		var recalled []searchCandidate
-		if len(embedding) > 0 {
+		if !q.policy.noCourses() {
 			var err error
 			recalled, err = s.recallVisible(ctx, q, vector.Hybrid{Query: q.query, Vector: embedding, Alpha: alpha})
 			if err != nil {

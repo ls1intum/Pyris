@@ -46,17 +46,40 @@ func (c *Config) Resolve(pipeline, variant, role string, local bool) (Model, err
 	return model, nil
 }
 
-// LocalFAQKeywordOnly detects a split FAQ embedding configuration.
-// Artemis indexes the shared FAQ collection without a user selection.
-// Incompatible vector spaces would either return unrelated answers or
-// fail on vector dimensions. Never send a local query to the other model.
-func (c *Config) LocalFAQKeywordOnly() bool {
+// Artemis indexes shared material without a user selection. A local query
+// must use a compatible local embedding or search by keyword. A single query
+// vector is reused across collections, which can include several variants.
+func (c *Config) localKeywordOnly(queryPipeline string, indexes ...string) bool {
 	if !c.LocalLLMEnabled {
 		return false
 	}
-	index, indexErr := c.Resolve("faq_ingestion_pipeline", "default", "embedding", false)
-	local, localErr := c.Resolve("faq_retrieval_pipeline", "default", "embedding", true)
-	return indexErr == nil && localErr == nil && index.Model != local.Model
+	query, err := c.Resolve(queryPipeline, "default", "embedding", true)
+	if err != nil {
+		return false // Resolution errors are reported by the normal model checks.
+	}
+	for _, pipeline := range indexes {
+		for variant := range c.LLMConfiguration[pipeline] {
+			model, err := c.Resolve(pipeline, variant, "embedding", false)
+			if err == nil && model.Model != query.Model {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (c *Config) LocalFAQKeywordOnly() bool {
+	return c.localKeywordOnly("faq_retrieval_pipeline", "faq_ingestion_pipeline")
+}
+
+func (c *Config) LocalLectureKeywordOnly() bool {
+	return c.localKeywordOnly("lecture_retrieval_pipeline", "lecture_unit_page_ingestion_pipeline",
+		"lecture_unit_segment_summary_pipeline", "transcription_ingestion_pipeline")
+}
+
+func (c *Config) LocalGlobalKeywordOnly() bool {
+	// Global search uses segment summaries and transcripts, not page vectors.
+	return c.localKeywordOnly("global_search_pipeline", "lecture_unit_segment_summary_pipeline", "transcription_ingestion_pipeline")
 }
 
 // Model is the wire configuration shared by the model adapters. Costs may
