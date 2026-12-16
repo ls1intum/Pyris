@@ -171,7 +171,6 @@ func TestRevocationAndPanics(t *testing.T) {
 	<-sender.done
 }
 
-// Use virtual time so the timing assertions also hold on a busy CI runner.
 type draftRecorder chan Fields
 
 func (r draftRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -184,11 +183,22 @@ func (r draftRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 }
 
+// Use virtual time so the timing assertions also hold on a busy CI runner.
 func TestDraftPacing(t *testing.T) {
 	for _, feature := range []string{Chat, GlobalSearch} {
 		t.Run(feature, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				events := make(draftRecorder, 10)
+				requireDraft := func(seq float64, text string) {
+					t.Helper()
+					synctest.Wait()
+					if len(events) != 1 {
+						t.Fatalf("expected one draft, got %d", len(events))
+					}
+					if draft := <-events; draft["partialSeq"] != seq || draft["partialResult"] != text {
+						t.Fatalf("expected draft %.0f %q, got %v", seq, text, draft)
+					}
+				}
 				s := New(t.Context(), &http.Client{Transport: events}, feature, api.PipelineExecutionSettingsDTO{
 					ArtemisBaseUrl: "http://artemis.test", AuthenticationToken: "fixture", StreamResponse: api.Ptr(true),
 				}, nil)
@@ -197,10 +207,7 @@ func TestDraftPacing(t *testing.T) {
 				s.Delta("A")
 				s.Delta("B")
 				time.Sleep(50 * time.Millisecond)
-				synctest.Wait()
-				if len(events) != 1 || (<-events)["partialResult"] != "AB" {
-					t.Fatal("first draft did not reach Artemis within 50 ms")
-				}
+				requireDraft(1, "AB")
 				s.Delta("C")
 				time.Sleep(250 * time.Millisecond)
 				synctest.Wait()
@@ -208,10 +215,7 @@ func TestDraftPacing(t *testing.T) {
 					t.Fatal("subsequent updates must still be throttled")
 				}
 				time.Sleep(100 * time.Millisecond)
-				synctest.Wait()
-				if len(events) != 1 || (<-events)["partialResult"] != "ABC" {
-					t.Fatal("missing cumulative draft")
-				}
+				requireDraft(2, "ABC")
 				if !s.Finish(nil, nil) {
 					t.Fatal("missing completion")
 				}
