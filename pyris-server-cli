@@ -40,9 +40,17 @@ function user_confirmation {
 function docker_deploy {
     user_confirmation "About to start a deployment of PR $3 ($4) on remote server $1 using gateway server $2"
 
-    ssh -J "$2" -o "StrictHostKeyChecking=no" "$1" << COMMAND
-cd $5
-sudo /usr/bin/bash $5/pyris-docker.sh restart $3 $4
+    local operation=restart
+    if [[ "$3" == pyris-* ]]; then
+        # The old installer cannot check out a raw SHA. Its unknown-command
+        # path fails before stopping a service or replacing the installation.
+        operation=standalone-restart
+    fi
+    local args
+    printf -v args '%q ' "$5" "$operation" "$3" "$4"
+    ssh -J "$2" "$1" "bash -se -- $args" <<'COMMAND'
+cd "$1"
+sudo /usr/bin/bash "$1/pyris-docker.sh" "$2" "$3" "$4"
 COMMAND
 }
 
@@ -94,7 +102,7 @@ Options:
   <host>                      [user@]hostname
   -g                          Gateway [user@]hostname.
   -t                          Docker tag that should be deployed.
-  -b                          GitHub branch that should be deployed.
+  -b                          Git ref, or exact commit SHA for a standalone test image.
   -d                          Deployment directory
   -y                          Automatic yes to prompts. Assume "yes" as answer to all prompts and run non-interactively.
 HELP

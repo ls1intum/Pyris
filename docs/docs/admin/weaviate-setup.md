@@ -10,22 +10,18 @@ Iris uses [Weaviate](https://weaviate.io/) as its vector database to store and r
 
 Iris supports three Weaviate deployment modes. Choose one based on your infrastructure.
 
-:::note
-A Pyris-only administrator can complete setup using **Mode 1** or **Mode 2** entirely on their own — no Artemis documentation is required. Mode 3 involves a Weaviate instance provisioned by the Artemis team, but the Iris-side connection is self-contained and documented here.
-:::
-
 ### Mode 1: Bundled Weaviate (Default)
 
-The default and simplest option. Weaviate runs as a sidecar container in the same Docker Compose stack as Iris. Use this for any new standalone Iris deployment.
+Use the bundled database for a standalone Pyris installation. Weaviate runs in the same Compose stack.
 
 **Compose files that include bundled Weaviate:**
 
-| File                                        | Use case                                       |
-| ------------------------------------------- | ---------------------------------------------- |
-| `iris/docker/weaviate.yml`                  | Base Weaviate service definition               |
-| `iris/docker/pyris-production.yml`          | Production with Nginx — includes `weaviate`    |
-| `iris/docker/pyris-production-internal.yml` | Production without Nginx — includes `weaviate` |
-| `iris/docker/pyris-dev.yml`                 | Local development — includes `weaviate`        |
+| File                                    | Use case                                       |
+| --------------------------------------- | ---------------------------------------------- |
+| `compose/weaviate.yml`                  | Base Weaviate service definition               |
+| `compose/pyris-production.yml`          | Production with Nginx — includes `weaviate`    |
+| `compose/pyris-production-internal.yml` | Production without Nginx — includes `weaviate` |
+| `compose/pyris-dev.yml`                 | Local development — includes `weaviate`        |
 
 The `weaviate.yml` base service definition:
 
@@ -41,8 +37,8 @@ services:
       - --scheme
       - http
     ports:
-      - "${WEAVIATE_BIND_ADDRESS:+${WEAVIATE_BIND_ADDRESS}:}${WEAVIATE_PORT:-8001}:8001"
-      - "${WEAVIATE_BIND_ADDRESS:+${WEAVIATE_BIND_ADDRESS}:}${WEAVIATE_GRPC_PORT:-50051}:50051"
+      - "${WEAVIATE_BIND_ADDRESS:-127.0.0.1}:${WEAVIATE_PORT:-8001}:8001"
+      - "${WEAVIATE_BIND_ADDRESS:-127.0.0.1}:${WEAVIATE_GRPC_PORT:-50051}:50051"
     volumes:
       - ${WEAVIATE_VOLUME_MOUNT:-./.docker-data/weaviate-data}:/var/lib/weaviate
     restart: on-failure:3
@@ -65,39 +61,46 @@ weaviate:
 When running inside Docker Compose, set `weaviate.host` to `"weaviate"` (the Docker service name). The containers communicate over the internal `pyris` bridge network. Use `"localhost"` only for bare-metal local development (without Docker).
 :::
 
-The published host ports are configurable via environment variables (see [Deployment](./deployment.md) for the full reference):
+The bundled service allows anonymous access. In local development, set
+`WEAVIATE_BIND_ADDRESS=127.0.0.1` to publish both database ports on loopback.
+For development with the app outside Docker, start the database from the Pyris
+repository root.
 
 ```bash
-export WEAVIATE_PORT=8001        # REST API host port
-export WEAVIATE_GRPC_PORT=50051  # gRPC host port
+WEAVIATE_BIND_ADDRESS=127.0.0.1 docker compose -f compose/weaviate.yml up -d
 ```
+
+For production, follow the [deployment guide](./deployment.md#production-deployment) for
+the profile with or without Nginx. The profiles in `compose/` publish the database ports on loopback by default.
+Only change the bind address if you have restricted access to the selected interface.
 
 ### Mode 2: External Weaviate
 
-Use this when Weaviate is managed separately (e.g., a dedicated VM, a managed cloud instance, or a shared server behind a reverse proxy). The compose file `iris/docker/pyris-production-external-weaviate.yml` is identical to the standard production file but intentionally omits the `weaviate` service.
+Use this when Weaviate is managed separately (e.g., a dedicated VM, a managed cloud instance, or a shared server behind a reverse proxy). The `compose/pyris-production-external-weaviate.yml` profile starts Pyris and Nginx and uses the database defined in `application.yml`.
 
-**Starting Iris with external Weaviate:**
+Prepare the Pyris configuration and add your Nginx certificate paths to
+`docker.env`. Start the [external database profile](./deployment.md#option-3-external-weaviate-no-bundled-weaviate).
 
 ```bash
-PYRIS_DOCKER_TAG=latest \
-PYRIS_APPLICATION_YML_FILE=$(pwd)/iris/application.yml \
-PYRIS_LLM_CONFIG_YML_FILE=$(pwd)/iris/llm_config.yml \
-NGINX_PROXY_SSL_CERTIFICATE_PATH=/path/to/fullchain.pem \
-NGINX_PROXY_SSL_CERTIFICATE_KEY_PATH=/path/to/priv_key.pem \
-docker compose -f iris/docker/pyris-production-external-weaviate.yml up -d
+docker compose --env-file docker.env -f compose/pyris-production-external-weaviate.yml up -d
 ```
 
-**`application.yml` — external Weaviate:**
+For an authenticated server that exposes REST and gRPC over TLS, configure
+its hostname, ports, and API key in `application.yml`.
 
 ```yaml
 weaviate:
-  host: "weaviate.internal.example.com" # Hostname or IP of your Weaviate server
-  port: "8080" # REST API port on the external server
-  grpc_port: "50051" # gRPC port on the external server
-  http_secure: false # Set true if Weaviate is behind HTTPS
-  grpc_secure: false # Set true if gRPC uses TLS
-  # api_key: ""                           # Uncomment and set if Weaviate requires auth
+  host: "weaviate.example.com"
+  port: 443
+  grpc_port: 50051
+  http_secure: true
+  grpc_secure: true
+  api_key: "<your-weaviate-api-key>"
 ```
+
+Pyris uses the same hostname for REST and gRPC. The proxy certificate must
+cover that name. Keep the key in the protected configuration file and use the
+[deployment checks](./deployment.md#verifying-the-deployment) from the Pyris host.
 
 | Field         | Default     | Description                                                                |
 | ------------- | ----------- | -------------------------------------------------------------------------- |
@@ -110,26 +113,51 @@ weaviate:
 
 ### Mode 3: Shared with Artemis
 
-Use this when Iris and Artemis both connect to the same Weaviate instance — for example, when Artemis uses Weaviate for global search and you want to avoid running a second Weaviate.
+Use the external profile when Artemis global search and Pyris share a database.
+Both services use the endpoint for their own collections. Follow the
+[Artemis Weaviate guide](https://docs.artemis.cit.tum.de/admin/global-search-weaviate)
+to set up Artemis, then use the external connection settings above for Pyris.
 
-**Iris-side configuration** is identical to Mode 2 (external Weaviate). Configure `application.yml` with the shared Weaviate's connection details:
+## Separate Weaviate server
+
+### Ansible installation
+
+The [Weaviate role in the Artemis Ansible collection](https://github.com/ls1intum/artemis-ansible-collection/tree/d1941eb/roles/weaviate)
+sets up Weaviate with Traefik, TLS, API-key authentication and backups. Install
+Docker and Compose on a host you control. Set your DNS name, API key and
+Let's Encrypt email in your inventory. Budget resources for Weaviate,
+Traefik and the role's additional Multi2vec-CLIP container.
+
+Set the version explicitly for a new installation. This example uses the Weaviate
+version in the Artemis Compose example. Keep the version already deployed at
+an existing site until you have tested its upgrade.
 
 ```yaml
-weaviate:
-  host: "weaviate.shared.example.com"
-  port: "8080"
-  grpc_port: "50051"
-  http_secure: false
-  grpc_secure: false
-  # api_key: ""                           # Uncomment and set if Weaviate requires auth
+weaviate_build_version: "1.41.3"
+weaviate_domain: "weaviate.example.com"
+weaviate_api_key: "<your-weaviate-api-key>"
+letsencrypt_email: "admin@example.com"
 ```
 
-Iris creates and manages its own collections (`Lectures`, `LectureTranscriptions`, `Faqs`, etc.) independently and will not interfere with Artemis's collections. There is no schema conflict.
+The role documents its own backup and restore scripts. Test a restore into
+a separate instance before relying on the backup.
 
-**Provisioning the shared Weaviate server** is handled by the Artemis team. Refer to the Artemis admin documentation for server setup:
-[https://docs.artemis.cit.tum.de/admin/global-search-weaviate](https://docs.artemis.cit.tum.de/admin/global-search-weaviate)
+### Docker Compose installation
 
-Once the server is running, complete the Iris-side connection using the `application.yml` block above — no further Artemis documentation is needed.
+1. Copy the [Artemis Weaviate Compose example](https://github.com/ls1intum/Artemis/blob/459a0629c1f/deployment/docker/weaviate.yml)
+   and its [environment file](https://github.com/ls1intum/Artemis/blob/459a0629c1f/deployment/docker/weaviate/default.env).
+   Set `WEAVIATE_SERVER_VERSION=1.41.3` for this example and keep the data mount.
+2. In your copy of the Compose file, publish the database ports only on loopback.
+   Use `127.0.0.1:8001:8001` for REST and `127.0.0.1:50052:50051` for gRPC.
+3. Disable anonymous access in the database environment. Enable API-key
+   authentication and configure the users and keys in a protected environment
+   file. See [Weaviate authentication](https://docs.weaviate.io/deploy/configuration/authentication).
+4. Terminate TLS in your proxy. Forward HTTPS on port 443 to REST on
+   `127.0.0.1:8001`, and forward TLS gRPC on port 50051 to the plaintext
+   HTTP/2 upstream on `127.0.0.1:50052`. Serve both ports on the same hostname.
+   Restrict the listeners to the networks that run Pyris and Artemis.
+5. Connect Pyris using the TLS settings from [external Weaviate](#mode-2-external-weaviate).
+   Include this database in your [backup and restore procedure](#backups).
 
 ## Configuration Reference
 
@@ -147,7 +175,7 @@ weaviate:
 
 ## Weaviate Environment Variables
 
-Weaviate's behavior is controlled by environment variables in `iris/docker/weaviate/default.env`:
+Weaviate's behavior is controlled by environment variables in `compose/weaviate/default.env`:
 
 | Variable                                  | Value               | Description                                                |
 | ----------------------------------------- | ------------------- | ---------------------------------------------------------- |
@@ -185,7 +213,7 @@ Deleting Weaviate collections means losing all indexed content. Artemis's reconc
 
 ## Data Persistence
 
-Weaviate stores its data in a Docker volume mounted at `/var/lib/weaviate`. By default, the compose files map this to a local directory:
+Weaviate stores its data at `/var/lib/weaviate` in the container. Pyris's bundled profiles default to a bind mount under `compose/`.
 
 ```
 .docker-data/weaviate-data
@@ -205,18 +233,27 @@ Losing the Weaviate data volume means losing all indexed lecture content and emb
 
 ### Volume-Level Backups
 
-The simplest backup strategy is to snapshot the Weaviate data volume:
+For a single-node installation with a bind mount, stop Weaviate before copying
+the data files. Run the stop and start commands with the same profile, environment
+and project name used to deploy the service. In this example the host data
+directory is `/data/weaviate`.
 
 ```bash
-# Stop Weaviate to ensure data consistency
-docker compose -f <compose-file> stop weaviate
-
-# Back up the data directory
-tar czf weaviate-backup-$(date +%Y%m%d).tar.gz /path/to/weaviate-data
-
-# Restart Weaviate
-docker compose -f <compose-file> start weaviate
+docker compose --env-file docker.env -f compose/pyris-production.yml stop weaviate
+tar -C /data/weaviate -czf weaviate-backup-$(date +%Y%m%d).tar.gz .
+docker compose --env-file docker.env -f compose/pyris-production.yml start weaviate
 ```
+
+Keep a copy of the archive off the database host. To test recovery, extract the
+archive into a separate empty directory, preserving the original file ownership
+and permissions. Start a separate Weaviate using the saved version and cluster
+name, with the restored directory as its data mount. Check the expected
+collections and query known objects before pointing applications at the
+recovered instance.
+
+For a separate deployment with a Docker-managed volume, use the
+[Weaviate backup and restore procedure](https://docs.weaviate.io/deploy/configuration/backups).
+Store backups outside the source volume and verify a restore to an empty instance.
 
 ### Re-Indexing from Artemis
 
@@ -231,7 +268,7 @@ export WEAVIATE_PORT=9001        # REST API
 export WEAVIATE_GRPC_PORT=50052  # gRPC
 ```
 
-Remember to update the corresponding values in your `application.yml` (`weaviate.port` and `weaviate.grpc_port`).
+Update the ports in `application.yml` only if Pyris connects through the published host ports. Containers in the same stack use the original internal ports.
 
 ## Health Monitoring
 

@@ -1,0 +1,108 @@
+name: Deploy to Pyris Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Open Pyris PR with a published test image
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: read
+  packages: read
+
+concurrency: pyris-test
+
+jobs:
+  select:
+    if: github.repository == 'ls1intum/Pyris' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.select.outputs.sha }}
+      tag: ${{ steps.select.outputs.tag }}
+    steps:
+      - id: select
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const number = Number(context.payload.inputs.pull_request);
+            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
+            if (pr.state !== 'open' || pr.base.ref !== 'main' || pr.head.repo?.full_name !== process.env.GITHUB_REPOSITORY) {
+              throw Error('Expected an open PR from this repository.');
+            }
+            if (!pr.labels.some(label => label.name === 'deploy:pyris-test')) {
+              throw Error('Add deploy:pyris-test to the selected PR before deploying.');
+            }
+            const locked = await github.paginate(github.rest.issues.listForRepo, {
+              ...context.repo, state: 'open', labels: 'lock:pyris-test'
+            });
+            if (locked.some(issue => issue.number !== number)) throw Error('Test server in use.');
+            core.setOutput('sha', pr.head.sha);
+            core.setOutput('tag', 'pyris-pr' + number + '-' + pr.head.sha);
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check that the selected image is available
+        run: docker manifest inspect "ghcr.io/ls1intum/pyris:${{ steps.select.outputs.tag }}" >/dev/null
+
+  deploy:
+    needs: select
+    permissions:
+      contents: read
+      issues: write
+    environment:
+      name: Iris Test
+      url: https://iris-test.artemis.cit.tum.de
+    runs-on: ubuntu-latest
+    env:
+      DOCKER_TAG: ${{ needs.select.outputs.tag }}
+      BRANCH_NAME: ${{ needs.select.outputs.sha }}
+      DEPLOYMENT_USER: ${{ vars.DEPLOYMENT_USER }}
+      DEPLOYMENT_HOST: ${{ vars.DEPLOYMENT_HOST }}
+      DEPLOYMENT_FOLDER: ${{ vars.DEPLOYMENT_FOLDER }}
+      DEPLOYMENT_HOST_PUBLIC_KEYS: ${{ vars.DEPLOYMENT_HOST_PUBLIC_KEYS }}
+      GATEWAY_USER: ${{ vars.DEPLOYMENT_GATEWAY_USER }}
+      GATEWAY_HOST: "${{ vars.DEPLOYMENT_GATEWAY_HOST }}:${{ vars.DEPLOYMENT_GATEWAY_PORT }}"
+      GATEWAY_HOST_PUBLIC_KEY: ${{ vars.DEPLOYMENT_GATEWAY_PUBLIC_KEY }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: pyris-server-cli
+          sparse-checkout-cone-mode: false
+
+      - name: Validate the selected PR image and revision
+        run: |
+          [[ "$BRANCH_NAME" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$DOCKER_TAG" =~ ^pyris-pr[0-9]+-${BRANCH_NAME}$ ]]
+
+      # Configure SSH Key
+      - name: Setup SSH Keys and known_hosts
+        env:
+          SSH_AUTH_SOCK: /tmp/ssh_agent.sock
+          GATEWAY_SSH_KEY: "${{ secrets.DEPLOYMENT_GATEWAY_SSH_KEY }}"
+          DEPLOYMENT_SSH_KEY: "${{ secrets.DEPLOYMENT_SSH_KEY }}"
+        run: |
+          install -d -m 700 ~/.ssh
+          ssh-agent -a "$SSH_AUTH_SOCK" > /dev/null
+          ssh-add - <<< "$GATEWAY_SSH_KEY"
+          ssh-add - <<< "$DEPLOYMENT_SSH_KEY"
+          printf '%s\n' "$GATEWAY_HOST_PUBLIC_KEY" >> ~/.ssh/known_hosts
+          printf '%b\n' "$DEPLOYMENT_HOST_PUBLIC_KEYS" >> ~/.ssh/known_hosts
+
+      - name: Deploy Pyris with Docker
+        env:
+          SSH_AUTH_SOCK: /tmp/ssh_agent.sock
+        run: |
+          bash ./pyris-server-cli docker-deploy "$DEPLOYMENT_USER@$DEPLOYMENT_HOST" -g "$GATEWAY_USER@$GATEWAY_HOST" -t "$DOCKER_TAG" -b "$BRANCH_NAME" -d "$DEPLOYMENT_FOLDER" -y
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            await github.rest.issues.addLabels({
+              ...context.repo, issue_number: Number(context.payload.inputs.pull_request), labels: ['lock:pyris-test']
+            });

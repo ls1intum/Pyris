@@ -1,0 +1,106 @@
+name: Pyris image
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Same-repository PR number for a test image (leave both inputs blank for main)
+        type: string
+      release:
+        description: Published release tag, including the leading v
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: docker build --tag pyris:check .
+
+  # Keep both existing latest tags untouched.
+  publish:
+    needs: build
+    concurrency: pyris-image-publish
+    if: >-
+      github.repository == 'ls1intum/Pyris' && github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      packages: write
+    steps:
+      - name: Choose an immutable revision
+        uses: actions/github-script@v9
+        id: image
+        env:
+          PR_NUMBER: ${{ inputs.pull_request }}
+          RELEASE: ${{ inputs.release }}
+        with:
+          script: |
+            const { PR_NUMBER: pr, RELEASE: release } = process.env;
+            let sha = context.sha;
+            let tag = 'pyris-main-' + sha;
+            if (context.eventName === 'workflow_dispatch') {
+              if (pr && release) throw Error('Specify a PR or a release, not both.');
+              if (pr) {
+                if (!/^[1-9][0-9]*$/.test(pr)) throw Error('Invalid PR number.');
+                const { data } = await github.rest.pulls.get({ ...context.repo, pull_number: Number(pr) });
+                if (data.state !== 'open' || data.base.ref !== 'main' || data.head.repo?.full_name !== process.env.GITHUB_REPOSITORY) {
+                  throw Error('Select an open PR from this repository.');
+                }
+                sha = data.head.sha;
+                tag = 'pyris-pr' + pr + '-' + sha;
+              } else if (release) {
+                if (!/^v[0-9]+\.[0-9]+(?:\.[0-9]+)?$/.test(release)) throw Error('Invalid version.');
+                const { data } = await github.rest.repos.getReleaseByTag({ ...context.repo, tag: release });
+                if (data.draft || data.prerelease) throw Error('Select a published release.');
+                sha = (await github.rest.repos.getCommit({ ...context.repo, ref: 'refs/tags/' + release })).data.sha;
+                tag = 'pyris-' + release;
+              }
+            }
+            core.setOutput('sha', sha);
+            core.setOutput('tag', tag);
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.image.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm the release is on main
+        if: inputs.release != ''
+        run: git merge-base --is-ancestor HEAD "$GITHUB_SHA"
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Refuse to replace an existing tag
+        env:
+          TAG: ${{ steps.image.outputs.tag }}
+        run: |
+          image="ghcr.io/ls1intum/pyris:$TAG"
+          if result=$(docker manifest inspect "$image" 2>&1); then
+            echo "Tag $TAG already exists" >&2
+            exit 1
+          fi
+          grep -Eiq 'manifest unknown|no such manifest' <<< "$result" || { echo "$result" >&2; exit 1; }
+      - name: Publish both supported architectures
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/ls1intum/pyris:${{ steps.image.outputs.tag }}
+          labels: org.opencontainers.image.revision=${{ steps.image.outputs.sha }}
