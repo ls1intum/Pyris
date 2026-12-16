@@ -53,7 +53,7 @@ jobs:
     needs: select
     permissions:
       contents: read
-      issues: write
+      pull-requests: write
     environment:
       name: Iris Test
       url: https://pyris-test.artemis.cit.tum.de
