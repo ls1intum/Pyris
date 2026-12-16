@@ -56,7 +56,7 @@ jobs:
       issues: write
     environment:
       name: Iris Test
-      url: https://iris-test.artemis.cit.tum.de
+      url: https://pyris-test.artemis.cit.tum.de
     runs-on: ubuntu-latest
     env:
       DOCKER_TAG: ${{ needs.select.outputs.tag }}
