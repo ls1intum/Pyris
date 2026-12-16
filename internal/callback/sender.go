@@ -37,7 +37,8 @@ type Sender struct {
 	done                 chan struct{}
 	mu                   sync.Mutex
 	closed               bool
-	stream               bool
+	draftTimer           *time.Timer
+	draftStarted         bool
 	text                 strings.Builder
 	sticky               Fields
 	pending              Fields
@@ -69,8 +70,11 @@ func New(ctx context.Context, client *http.Client, feature string, settings api.
 	}
 	base := strings.TrimRight(settings.ArtemisBaseUrl, "/") + "/api/iris/internal/" + path + "/runs/" + url.PathEscape(RunID(settings))
 	s := &Sender{ctx: ctx, client: client, token: string(settings.AuthenticationToken), base: base, feature: feature,
-		updates: make(chan delivery, 16), done: make(chan struct{}), sticky: Fields{}, retryUnit: time.Second,
-		stream: api.Value(settings.StreamResponse) && (feature == Chat || feature == GlobalSearch)}
+		updates: make(chan delivery, 16), done: make(chan struct{}), sticky: Fields{}, retryUnit: time.Second}
+	if api.Value(settings.StreamResponse) && (feature == Chat || feature == GlobalSearch) {
+		s.draftTimer = time.NewTimer(0)
+		s.draftTimer.Stop()
+	}
 	if id != nil {
 		s.sticky["id"] = *id
 	}
@@ -140,12 +144,17 @@ func (s *Sender) queue(d delivery) bool {
 }
 
 func (s *Sender) Delta(text string) {
-	if !s.stream {
+	if s.draftTimer == nil || text == "" {
 		return
 	}
 	s.mu.Lock()
 	if !s.closed {
 		s.text.WriteString(text)
+		if !s.draftStarted {
+			// Coalesce the first burst of tokens without waiting a full update interval.
+			s.draftStarted = true
+			s.draftTimer.Reset(20 * time.Millisecond)
+		}
 	}
 	s.mu.Unlock()
 }
@@ -158,10 +167,9 @@ func (s *Sender) ResetDelta() {
 func (s *Sender) loop() {
 	defer close(s.done)
 	var tick <-chan time.Time
-	if s.stream {
-		t := time.NewTicker(350 * time.Millisecond)
-		defer t.Stop()
-		tick = t.C
+	if s.draftTimer != nil {
+		defer s.draftTimer.Stop()
+		tick = s.draftTimer.C
 	}
 	var seq, failures int
 	last := ""
@@ -184,6 +192,7 @@ func (s *Sender) loop() {
 				return
 			}
 		case <-tick:
+			s.draftTimer.Reset(350 * time.Millisecond)
 			s.mu.Lock()
 			text := s.text.String()
 			s.mu.Unlock()

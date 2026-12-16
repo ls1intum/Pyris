@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ls1intum/Pyris/internal/api"
@@ -168,4 +169,53 @@ func TestRevocationAndPanics(t *testing.T) {
 		t.Error("canceled job acknowledged")
 	}
 	<-sender.done
+}
+
+// Use virtual time so the timing assertions also hold on a busy CI runner.
+type draftRecorder chan Fields
+
+func (r draftRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	defer req.Body.Close()
+	var frame Fields
+	if err := json.NewDecoder(req.Body).Decode(&frame); err != nil {
+		return nil, err
+	}
+	r <- frame
+	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+}
+
+func TestDraftPacing(t *testing.T) {
+	for _, feature := range []string{Chat, GlobalSearch} {
+		t.Run(feature, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				events := make(draftRecorder, 10)
+				s := New(t.Context(), &http.Client{Transport: events}, feature, api.PipelineExecutionSettingsDTO{
+					ArtemisBaseUrl: "http://artemis.test", AuthenticationToken: "fixture", StreamResponse: api.Ptr(true),
+				}, nil)
+				// The provider can take seconds to start. Measure from the first text.
+				time.Sleep(2 * time.Second)
+				s.Delta("A")
+				s.Delta("B")
+				time.Sleep(50 * time.Millisecond)
+				synctest.Wait()
+				if len(events) != 1 || (<-events)["partialResult"] != "AB" {
+					t.Fatal("first draft did not reach Artemis within 50 ms")
+				}
+				s.Delta("C")
+				time.Sleep(250 * time.Millisecond)
+				synctest.Wait()
+				if len(events) != 0 {
+					t.Fatal("subsequent updates must still be throttled")
+				}
+				time.Sleep(100 * time.Millisecond)
+				synctest.Wait()
+				if len(events) != 1 || (<-events)["partialResult"] != "ABC" {
+					t.Fatal("missing cumulative draft")
+				}
+				if !s.Finish(nil, nil) {
+					t.Fatal("missing completion")
+				}
+			})
+		})
+	}
 }
