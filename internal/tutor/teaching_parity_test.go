@@ -101,6 +101,38 @@ func TestTeachingPythonParity(t *testing.T) {
 	}
 }
 
+func TestStoredHistoryAcceptsLegacyJSONAndDropsMalformedContent(t *testing.T) {
+	const input = `{
+		"settings":{"authenticationToken":"test","artemisBaseUrl":"https://example.test"},
+		"chatMode":"COURSE_CHAT","user":{"id":7},"course":{"id":42},
+		"chatHistory":[
+			{"sender":"LLM","contents":[{"jsonContent":"broken"}]},
+			{"sender":"USER","contents":[{"pdfFile":"dGVzdA==","prompt":{}}]},
+			{"sender":"TOOL","contents":[{"toolContent":"missing call id"}]},
+			{"sender":"LLM","contents":[{"json_content":"{\"type\":\"mcq\"}"}]},
+			{"sender":"LLM","contents":[{"jsonContent":{"type":"mcq"}}]},
+			{"sender":"USER","sentAt":"2025-12-25T10:15:36.609873202",
+			 "contents":[{"toolName":"broken","toolContent":"missing call id","textContent":"Keep this text"}]}
+		]
+	}`
+	dto, err := api.Decode[api.ChatPipelineExecutionDTO](strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := filterHistory(api.Value(dto.ChatHistory))
+	if len(history) != 3 {
+		t.Fatalf("got %d entries, want both valid JSON messages and the text fallback", len(history))
+	}
+	if api.Value(firstContent(history[2]).Text) != "Keep this text" || history[2].SentAt == nil || history[2].SentAt.Nanosecond() != 609873000 {
+		t.Error("lost the original text or microsecond timestamp")
+	}
+	for _, message := range history[:2] {
+		if got := string(firstContent(message).JSON); got != `{"type":"mcq"}` {
+			t.Errorf("unexpected structured content: %s", got)
+		}
+	}
+}
+
 func TestStoredQuizAndMarkersInHistory(t *testing.T) {
 	history := apiJSON[[]api.PyrisMessage](t, `[
 		{"id":10,"sender":"USER","contents":[{"textContent":"Can you quiz me?"}]},

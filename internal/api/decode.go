@@ -37,7 +37,9 @@ type shape struct {
 	Items      *shape            `json:"items"`
 	Properties map[string]*shape `json:"properties"`
 	AnyOf      []*shape          `json:"anyOf"`
-	validator  *jsonschema.Schema
+
+	validator    *jsonschema.Schema
+	textFallback *shape
 }
 
 type definitions map[string]*shape
@@ -74,7 +76,14 @@ var requestSchemas = sync.OnceValues(func() (definitions, error) {
 			bodies = append(bodies, strings.TrimPrefix(content.Schema.Ref, schemaPrefix))
 		}
 	}
-	for _, name := range bodies {
+	// Text content has no required fields, so anyOf alone accepts even
+	// malformed images, tool responses and structured messages as text.
+	text := schemas["TextMessageContentDTO"]
+	if text == nil {
+		return nil, errors.New("missing request schema TextMessageContentDTO")
+	}
+	structured := []string{"ImageMessageContentDTO", "JsonMessageContentDTO", "ToolMessageContentDTO"}
+	for _, name := range append(bodies, structured...) {
 		if schemas[name] == nil {
 			return nil, fmt.Errorf("missing request schema %s", name)
 		}
@@ -83,6 +92,9 @@ var requestSchemas = sync.OnceValues(func() (definitions, error) {
 			return nil, err
 		}
 		schemas[name].validator = v
+		if slices.Contains(structured, name) {
+			schemas[name].textFallback = text
+		}
 	}
 	return schemas, nil
 })
@@ -221,7 +233,25 @@ func (d definitions) normalize(s *shape, v any) any {
 				}
 				continue
 			}
+			// A bad optional cost must not discard the message or its token
+			// counters. Unlike ordinary numbers, quoted amounts are invalid.
+			if key == "totalCostUsd" && part == d["TokenUsageDTO"] {
+				if n, ok := value.(json.Number); ok {
+					if cost, err := n.Float64(); err == nil && cost >= 0 {
+						clean[key] = cost
+					}
+				}
+				continue
+			}
 			clean[key] = d.normalize(property, value)
+		}
+		// In the Python message union, malformed structured content falls
+		// back to the text variant. Empty text is left out of the prompt.
+		if part.textFallback != nil {
+			encoded, legacy := clean["jsonContent"].(string)
+			if (legacy && !json.Valid([]byte(encoded))) || part.validator.Validate(clean) != nil {
+				return d.normalize(part.textFallback, obj)
+			}
 		}
 		// Pydantic validators that depend on sibling properties.
 		if part == d["GlobalSearchRequestDTO"] && clean["searchesNothing"] == true {
@@ -299,28 +329,43 @@ func (d definitions) normalize(s *shape, v any) any {
 }
 
 func normalizeTime(v any, aware bool) any {
-	if str, ok := v.(string); ok {
-		if len(str) > 10 && str[10] == ' ' {
+	if str, ok := v.(string); ok && len(str) >= 10 && str[4] == '-' && str[7] == '-' {
+		if len(str) > 10 && (str[10] == ' ' || str[10] == 't' || str[10] == '_') {
 			str = str[:10] + "T" + str[11:]
 		}
-		if _, err := time.Parse(time.RFC3339Nano, str); err == nil {
+		if strings.HasSuffix(str, "z") {
+			str = str[:len(str)-1] + "Z"
+		}
+		if t, err := time.Parse(time.RFC3339Nano, str); err == nil {
+			if t.Nanosecond()%1000 != 0 || strings.Contains(str, ",") {
+				return t.Truncate(time.Microsecond).Format(time.RFC3339Nano)
+			}
 			return str
+		}
+		for _, layout := range []string{"2006-01-02T15:04Z07:00", "2006-01-02T15:04Z0700", "2006-01-02T15:04:05Z0700"} {
+			if t, err := time.Parse(layout, str); err == nil {
+				return t.Truncate(time.Microsecond).Format(time.RFC3339Nano)
+			}
 		}
 		if !aware {
 			for _, layout := range []string{time.DateOnly, "2006-01-02T15:04", "2006-01-02T15:04:05"} {
 				if t, err := time.Parse(layout, str); err == nil {
-					return t.UTC().Format(time.RFC3339Nano)
+					return t.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
 				}
 			}
 		}
+		return v
 	}
-	// Pydantic interprets large Unix timestamps as milliseconds.
+	// Pydantic interprets large Unix timestamps as milliseconds and rounds
+	// numeric fractions to microseconds. Dividing first loses precision.
 	if n, err := strconv.ParseFloat(fmt.Sprint(v), 64); err == nil && math.Abs(n) <= 253402300799999 {
+		scale := int64(1_000_000)
 		if math.Abs(n) > 2e10 {
-			n /= 1000
+			scale = 1_000
 		}
-		seconds, fraction := math.Modf(n)
-		return time.Unix(int64(seconds), int64(math.Round(fraction*1e9))).UTC().Format(time.RFC3339Nano)
+		whole, fraction := math.Modf(n)
+		micros := int64(whole)*scale + int64(math.Round(fraction*float64(scale)))
+		return time.UnixMicro(micros).UTC().Format(time.RFC3339Nano)
 	}
 	return v
 }

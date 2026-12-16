@@ -998,7 +998,7 @@ type IngestionCensusUnitDTO struct {
 
 // IngestionPipelineExecutionDto A lecture ingestion job returned by the Artemis worker claim operation.
 type IngestionPipelineExecutionDto struct {
-	LectureUnitId *int `json:"lectureUnitId"`
+	LectureUnitId *int `json:"lectureUnitId,omitempty"`
 
 	// PyrisLectureUnit DTO for lecture unit ingestion webhooks.
 	//
