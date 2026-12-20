@@ -99,7 +99,11 @@ def test_classifier_sees_recent_messages_and_marks_only_the_latest(classifier):
         len(entry["text"]) <= solution_choice._MESSAGE_CHARS for entry in conversation
     )
     assert [entry["isTarget"] for entry in conversation] == [False] * 5 + [True]
-    assert question == {"answer": solution_choice.CLASSIFIER_PROMPT}
+    assert question == {
+        "answer": solution_choice._decision_instructions(
+            solution_choice.CLASSIFIER_PROMPT
+        )
+    }
     assert turn.mode == "normal"
     assert turn.tokens == ["usage"]
 
@@ -137,7 +141,8 @@ def test_chat_classifier_requests_logprobs_with_the_ab_prompt(classifier):
     classifier.decide_many.assert_not_called()
     messages, args = classifier.chat.call_args.args
     assert messages[0] == message(
-        solution_choice.CHAT_CLASSIFIER_PROMPT, IrisMessageRole.SYSTEM
+        solution_choice._chat_instructions(solution_choice.CLASSIFIER_PROMPT),
+        IrisMessageRole.SYSTEM,
     )
     assert '"isTarget": true' in messages[1].contents[0].text_content
     assert "Output only A or B." in messages[1].contents[0].text_content
@@ -159,7 +164,7 @@ def test_chat_classifier_uses_the_label_when_the_other_is_outside_top_k(classifi
         (
             SOLUTION_OFFER,
             "solution",
-            "wants Iris to show",
+            "choose to see the complete",
             "without seeing the solution",
         ),
         (
@@ -294,9 +299,9 @@ def test_a_typed_reply_is_classified_into_the_matching_button(
     )
     turn = plan(dto([message("yes")], answered=choices))
     assert (turn.mode, turn.choice) == (mode, choice)
-    assert classifier.decide_many.call_args.args[1]["accept"] == getattr(
-        solution_choice, prompt
-    )
+    assert classifier.decide_many.call_args.args[1][
+        "accept"
+    ] == solution_choice._decision_instructions(getattr(solution_choice, prompt))
     assert turn.tokens == ["usage"]
 
 
@@ -336,7 +341,9 @@ def test_a_message_that_answers_no_offer_is_classified_as_new(classifier):
     turn = plan(dto([message("yes")], choice="SHOW_SOLUTION"))
     assert (turn.mode, turn.choice) == ("normal", None)
     assert classifier.decide_many.call_args.args[1] == {
-        "answer": solution_choice.CLASSIFIER_PROMPT
+        "answer": solution_choice._decision_instructions(
+            solution_choice.CLASSIFIER_PROMPT
+        )
     }
 
 
@@ -660,7 +667,9 @@ def test_the_applied_check_compares_the_solution_code_with_the_named_files(class
     )
     assert (applied, tokens) == (True, ["usage"])
     state, questions = classifier.decide_many.call_args.args
-    assert questions == {"answer": solution_choice.APPLIED_PROMPT}
+    assert questions == {
+        "answer": solution_choice._decision_instructions(solution_choice.APPLIED_PROMPT)
+    }
     assert json.loads(state) == {
         "delivered_solution": "int sort() { return 1; }\n",
         "student_files": {"src/Sorter.java": "int sort() { return 1; }"},
