@@ -459,17 +459,12 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
             faq_tool_future = executor.submit(
                 should_allow_faq_tool, state.db, course_id, base_url
             )
-            self.solution_choice = (
-                plan_turn(
-                    dto,
-                    settings.solution_choice,
-                    chat_mode=self.chat_mode,
-                    event=self.event,
-                    local=state.local,
-                )
-                if dto.solution_group is not None
-                and self.chat_mode == IrisChatMode.EXERCISE
-                else SolutionChoiceTurn()
+            self.solution_choice = plan_turn(
+                dto,
+                settings.solution_choice,
+                chat_mode=self.chat_mode,
+                event=self.event,
+                local=state.local,
             )
             state.allow_lecture_tool = lecture_tool_future.result()
             state.allow_faq_tool = faq_tool_future.result()
@@ -1131,12 +1126,6 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
             usage = []
             self.tokens = usage
             if event == SOLUTION_APPLIED_EVENT:
-                if (
-                    dto.solution_group != "OFFER"
-                    or self.chat_mode != IrisChatMode.EXERCISE
-                ):
-                    callback.finish(tokens=usage)
-                    return
                 applied, usage = solution_applied(dto, settings.solution_choice, local)
                 self.tokens = usage
                 for token in usage:
