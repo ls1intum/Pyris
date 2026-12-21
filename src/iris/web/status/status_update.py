@@ -427,7 +427,7 @@ class ChatRunCallback(StatusCallback):
         activity_seq=None,
         suggested_context=None,
         solution_offer=None,
-        solution_choice=None,
+        solution_outcome=None,
         solution_request=None,
     ) -> bool:
         fields = {
@@ -447,8 +447,8 @@ class ChatRunCallback(StatusCallback):
             fields["suggested_context"] = suggested_context
         if solution_offer is not None:
             fields["solution_offer"] = solution_offer
-        if solution_choice is not None:
-            fields["solution_choice"] = solution_choice
+        if solution_outcome is not None:
+            fields["solution_outcome"] = solution_outcome
         if solution_request is not None:
             fields["solution_request"] = solution_request
 

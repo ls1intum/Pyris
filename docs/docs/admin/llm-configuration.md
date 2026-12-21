@@ -52,6 +52,7 @@ Iris supports the following model types, each connecting to a different provider
 | `cohere_azure`         | Cohere on Azure                               | Reranking models                               |
 | `vllm_rerank`          | vLLM-served cross-encoder, e.g. through Logos | Reranking models                               |
 | `passthrough_reranker` | Local                                         | Preserve vector-search order without reranking |
+| `logos_decision`       | Logos `/v1/systemone`                         | Yes/no probabilities for the solution study    |
 
 ## Common Fields
 
@@ -409,10 +410,15 @@ If the `Pipelines` module shows `DOWN`, there is likely a model configuration is
 
 In programming and text exercise chats, Iris can detect that a student asks for the
 complete solution and let them choose: try it themselves with help, or see the solution.
-Set `solution_choice.classifier_model` in `application.yml` to the **id** of a
-`logos_decision` model from `llm_config.yml` to enable automatic classification. Students can still click choices on existing offers while the model ID is unset.
-A decision model answers through the Logos `/v1/systemone` endpoint with a probability
-instead of generated text, so the check takes well under a second.
+Set `solution_choice.classifier_model` in `application.yml` to the **id** of a classifier model from `llm_config.yml`
+to enable automatic classification. Students can still click choices on existing offers while the model ID is unset.
+The classifier can be one of two kinds:
+
+- A `logos_decision` model answers through the Logos `/v1/systemone` endpoint with a probability instead of generated
+  text, so the check takes well under a second.
+- An `openai_chat` model answers with the label A or B, and Iris reads the probability from the token logprobs. The
+  model must set `supports_logprobs: true` and `supports_top_logprobs: true`; without logprobs, every classification
+  fails and Iris tutors as usual. Turn off thinking for a reasoning model, so the label is the first token.
 
 ```yaml
 - id: logos-jev-27b-vl
@@ -420,6 +426,17 @@ instead of generated text, so the check takes well under a second.
   model: autotrust/JEV-27B-VL
   base_url: https://your-logos-instance/v1
   api_key: <key>
+
+- id: logos-qwen4-solution-classifier
+  type: openai_chat
+  model: Qwen/Qwen4-35B-A3B
+  base_url: https://your-logos-instance/v1
+  api_key: <key>
+  supports_logprobs: true
+  supports_top_logprobs: true
+  extra_body:
+    chat_template_kwargs:
+      enable_thinking: false
 ```
 
 ```yaml
@@ -433,9 +450,10 @@ Before each student message, the classifier sees the last few messages and rates
 only the latest one; earlier messages only resolve references such as
 "show it to me anyway". If the call fails, Iris tutors as usual.
 
-Artemis decides per request whether the workflow runs (`solutionChoiceEnabled`) and which study group
-applies (`solutionArm`): the workflow runs only in the exercises an instructor added to the solution study in the
-exercise's settings, and Artemis assigns each student to a group by their login.
+Artemis sends the study group (`solutionGroup`) only for the exercises an instructor added to the solution study
+in the exercise's settings, and assigns each student to a group by their login. Without a group, Iris tutors as
+usual. While Iris offers or refuses the solution or follows up on it, it does not switch the chat to another
+exercise or lecture, so the workflow stays in the study exercise.
 When the probability is above 0.5 in the control group, Iris explains why trying it yourself is worthwhile
 and refuses without an offer. In the offer group, Iris writes the offer itself and the client shows two buttons. Artemis
 validates a click against the open offer and tells Iris which step follows:
@@ -450,7 +468,8 @@ validates a click against the open offer and tells Iris which step follows:
   explanation, and Iris gives feedback on it.
 - **No thanks:** Clicking this button records the choice without an Iris reply. A typed decline
   records the same choice and Iris continues with a normal tutoring reply.
-- **A typed reply** instead of a click uses one classifier call to check for acceptance and rejection.
+- **A typed reply** instead of a click is checked for acceptance and for rejection: a decision model answers both in
+  one call, a chat model needs one call for each.
   If exactly one applies, Iris follows that choice. If neither applies, Iris closes the offer as
   `UNRELATED` and continues tutoring. If both apply or classification is unavailable or fails,
   Artemis records `UNCLASSIFIED` and Iris continues tutoring.

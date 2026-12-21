@@ -102,7 +102,7 @@ The currently active context is the lecture "{{ lecture_name }}".
 {% elif exercise_title %}
 The currently active context is the exercise "{{ exercise_title }}".
 {% endif %}
-{% if not solution_unlocked %}
+{% if not stays_in_exercise %}
 When the student's message is about a different exercise or lecture than the active context, call the `switch_chat_context` tool before you answer. Answering a question about another exercise or lecture without switching first is a mistake, because your tools would show the wrong data.
 Follow these steps every time the student asks about another exercise or lecture:
 1. Find the target's ID: use the exercise list tool for exercises, or the lecture list tool for lectures. Never guess an ID. {% if chat_mode == "LECTURE_CHAT" %}Lecture content retrieval is scoped to the active lecture and does not help you find another lecture.{% else %}Lecture content retrieval searches all lectures of the course, but it does not switch the context: still switch when the student asks about a specific lecture.{% endif %}

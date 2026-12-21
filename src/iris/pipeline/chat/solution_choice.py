@@ -19,8 +19,8 @@ from iris.common.token_usage_dto import TokenUsageDTO
 from iris.config import SolutionChoiceSettings
 from iris.domain.chat.solution_choice_dto import (
     SolutionChoice,
-    SolutionOffer,
-    SolutionRequest,
+    SolutionOfferDTO,
+    SolutionRequestDTO,
 )
 from iris.domain.data.text_message_content_dto import TextMessageContentDTO
 from iris.llm.completion_arguments import CompletionArguments
@@ -66,13 +66,13 @@ Examples (isTarget message → answer):
 "Was macht die letzte Zeile in der Beispielantwort?" → no
 "I do not want the answer. Where is my mistake?" → no"""
 
-CHOICE_PROMPT = """The last assistant message offered the student a choice: try the task
-themselves with help, or see the complete solution. The student answered in text instead
-of clicking a button. Does the message marked isTarget choose to see the complete
-solution now? A bare agreement such as "yes" or "please" confirms the student's request
-for the solution. The offered choices may appear in any order: if the student refers to one
-by its position, check the offer. Answer no if it chooses to try it themselves, asks for help
-or a hint, or moves on to another topic.
+CHOICE_PROMPT = """An assistant message offered the student a choice: try the task themselves
+with help, or see the complete solution. Other assistant messages, such as a hint after a push,
+may follow the offer. The student answered in text instead of clicking a button. Does the
+message marked isTarget choose to see the complete solution now? A bare agreement such as
+"yes" or "please" confirms the student's request for the solution. If the student refers to a
+choice by its position, use the order of the buttons listed above. Answer no if it chooses to
+try it themselves, asks for help or a hint, or moves on to another topic.
 Examples (isTarget message → answer):
 "Yes, show it to me." → yes
 "Zeig mir bitte die Lösung." → yes
@@ -82,9 +82,9 @@ Examples (isTarget message → answer):
 DECLINE_SOLUTION_PROMPT = """Does the student explicitly choose to work on the exercise
 without seeing the solution? Classify only the message marked isTarget."""
 
-SUMMARY_PROMPT = """The last assistant message invited the student to summarize the complete
-solution they received in their own words as practice. The student answered in text instead of
-clicking a button. Does the message marked isTarget accept? A bare agreement such as "yes" or
+SUMMARY_PROMPT = """An assistant message invited the student to summarize the complete solution
+they received in their own words as practice; other assistant messages may follow it. The
+student answered in text instead of clicking a button. Does the message marked isTarget accept? A bare agreement such as "yes" or
 "ok" accepts. Answer no if it declines or asks about something else."""
 
 DECLINE_SUMMARY_PROMPT = """Does the student explicitly decline to summarize the solution?
@@ -118,6 +118,24 @@ _SUMMARY_REPLY: tuple[str, str, SolutionChoice, SolutionChoice] = (
     "SUMMARIZE",
     "SKIP_SUMMARY",
 )
+
+# What each button says, for the classifier of a typed reply that refers to a button by its position.
+_CHOICE_LABELS: dict[SolutionChoice, str] = {
+    "TRY_MYSELF": "try it myself with help",
+    "SHOW_SOLUTION": "show the complete solution",
+    "SUMMARIZE": "summarize the solution in my own words",
+    "SKIP_SUMMARY": "no thanks",
+}
+
+
+def _with_buttons(question: str, choices: list[SolutionChoice]) -> str:
+    """The question about a typed reply, with the buttons of the offer it answers in their order."""
+    buttons = "; ".join(
+        f"{position}. {_CHOICE_LABELS[choice]}"
+        for position, choice in enumerate(choices, 1)
+    )
+    return f"The offer showed these buttons, in this order: {buttons}.\n{question}"
+
 
 # The buttons of the offer an answer in this mode ends with.
 OFFER_CHOICES: dict[Mode, list[SolutionChoice]] = {
@@ -168,6 +186,15 @@ class SolutionChoiceTurn:
         return self.mode in ("solution", "summarize")
 
     @property
+    def stays_in_exercise(self) -> bool:
+        """A turn of the workflow answers about the study exercise, so it does not switch the context.
+
+        The group and the offer hold only for the study exercise; Artemis decides for every run whether
+        an exercise is part of the study, so another exercise is answered as usual in the next run.
+        """
+        return self.mode != "normal"
+
+    @property
     def suggests_follow_ups(self) -> bool:
         """No follow-up suggestions while the student's next step is a choice or their summary.
 
@@ -186,26 +213,24 @@ def plan_turn(
 ) -> SolutionChoiceTurn:
     """Decide how Iris answers the latest student message in a chat of the given mode."""
     turn = SolutionChoiceTurn()
-    if not dto.solution_choice_enabled or chat_mode not in _EXERCISE_MODES:
+    if dto.solution_group is None or chat_mode not in _EXERCISE_MODES:
         return turn
-    # The run after a push that applied the delivered solution; a push that did not ends before the turn.
+    # The run after a push that applied the delivered solution: the pipeline runs it only in the offer group,
+    # and only once the push applied the solution, so it always acknowledges it.
     if event == SOLUTION_APPLIED_EVENT:
-        if (
-            dto.solution_arm == "OFFER"
-            and dto.delivered_solution_message_id is not None
-        ):
-            turn.mode = "acknowledge"
+        turn.mode = "acknowledge"
         return turn
     if event:
         return turn
-    # The control arm gives the offer arm's reasoning for a solution request, then refuses; it makes no offer.
-    if dto.solution_arm == "CONTROL":
+    # The control group gives the offer group's reasoning for a solution request, then refuses; it makes no offer.
+    if dto.solution_group == "CONTROL":
         if _decide(dto, config, CLASSIFIER_PROMPT, local, turn.tokens):
             turn.mode = "refuse"
         return turn
     offer = dto.answered_offer
     if offer is not None:
-        if dto.solution_choice in offer.choices:
+        # Artemis sends a click only together with the offer that shows its button.
+        if dto.solution_choice is not None:
             turn.choice = dto.solution_choice
             turn.mode = _CHOICE_MODES[turn.choice]
             return turn
@@ -215,7 +240,10 @@ def plan_turn(
         answers = _classify(
             dto,
             config,
-            {"accept": accept, "decline": decline},
+            {
+                "accept": _with_buttons(accept, offer.choices),
+                "decline": _with_buttons(decline, offer.choices),
+            },
             local,
             turn.tokens,
         )
@@ -249,8 +277,13 @@ def _decide(
     return answers["answer"] if answers is not None else None
 
 
+def _model_id(config: SolutionChoiceSettings, local: bool) -> str | None:
+    """The classifier for students who chose local AI or cloud AI."""
+    return config.classifier_model_local if local else config.classifier_model
+
+
 def _classify(dto, config, questions, local, tokens) -> dict[str, bool] | None:
-    model_id = config.classifier_model_local if local else config.classifier_model
+    model_id = _model_id(config, local)
     history = [
         m
         for m in dto.chat_history
@@ -371,7 +404,7 @@ def solution_applied(
     silently and the next successful build is checked again.
     """
     tokens: list[TokenUsageDTO] = []
-    model_id = config.classifier_model_local if local else config.classifier_model
+    model_id = _model_id(config, local)
     delivered = next(
         (m for m in dto.chat_history if m.id == dto.delivered_solution_message_id),
         None,
@@ -419,12 +452,10 @@ def _student_files(
     return files
 
 
-def context_offer(dto, mode: Mode, switch=None) -> SolutionOffer | None:
+def context_offer(dto, mode: Mode) -> SolutionOfferDTO | None:
     """The offer an answer in this mode ends with, if any.
 
-    It is bound to the exercise the answer is about, so Artemis can reject a choice from another
-    context: the active exercise, or the exercise the agent switched to. The summary offer follows
-    the reference solution of the active exercise, so it is dropped after a switch.
+    It is bound to the study exercise of this run, so Artemis can reject a choice from another context.
     """
     choices = OFFER_CHOICES.get(mode)
     # A programming solution is followed by the summary offer only once a push applied it (see "acknowledge");
@@ -433,16 +464,10 @@ def context_offer(dto, mode: Mode, switch=None) -> SolutionOffer | None:
         mode == "solution" and dto.chat_mode != IrisChatMode.TEXT_EXERCISE
     ):
         return None
-    if switch is not None:
-        if mode != "offer" or switch.mode not in _EXERCISE_MODES:
-            return None
-        return SolutionOffer(
-            chatMode=switch.mode.value, entityId=switch.entity_id, choices=choices
-        )
     entity = dto.programming_exercise or dto.text_exercise
     if entity is None:
         return None
-    return SolutionOffer(
+    return SolutionOfferDTO(
         chatMode=dto.chat_mode.value,
         entityId=entity.id,
         choices=choices,
@@ -468,21 +493,11 @@ def reference_solution(dto) -> str | None:
     return None
 
 
-def solution_request(
-    dto, turn: SolutionChoiceTurn, switch=None
-) -> SolutionRequest | None:
-    """Attribute a request to the exercise it was about, using this run's own context."""
-    if not turn.solution_request or dto.solution_arm is None:
+def solution_request(dto, turn: SolutionChoiceTurn) -> SolutionRequestDTO | None:
+    """Attribute a request to the study exercise of this run, for the evaluation."""
+    if not turn.solution_request:
         return None
-    if switch is not None and switch.mode in _EXERCISE_MODES:
-        return SolutionRequest(
-            group=dto.solution_arm,
-            chatMode=switch.mode.value,
-            entityId=switch.entity_id,
-        )
     exercise = dto.programming_exercise or dto.text_exercise
     if exercise is None:
         return None
-    return SolutionRequest(
-        group=dto.solution_arm, chatMode=dto.chat_mode.value, entityId=exercise.id
-    )
+    return SolutionRequestDTO(chatMode=dto.chat_mode.value, entityId=exercise.id)

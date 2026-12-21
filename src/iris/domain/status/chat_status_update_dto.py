@@ -4,8 +4,8 @@ from pydantic import Field
 
 from iris.domain.chat.solution_choice_dto import (
     SolutionChoice,
-    SolutionOffer,
-    SolutionRequest,
+    SolutionOfferDTO,
+    SolutionRequestDTO,
 )
 from iris.domain.data.compaction_dto import CompactionDTO
 from iris.domain.status.activity_dto import ActivityDTO
@@ -17,13 +17,15 @@ class ChatStatusUpdateDTO(StatusUpdateDTO):
     """Status update that Pyris sends to Artemis while a chat run is in progress."""
 
     result: Optional[str] = None
-    solution_offer: Optional[SolutionOffer] = Field(alias="solutionOffer", default=None)
-    # The choice the answer carries out for the offer it answers, clicked or typed; Artemis stores it on the answer.
-    solution_choice: Optional[SolutionChoice | Literal["UNRELATED", "UNCLASSIFIED"]] = (
-        Field(alias="solutionChoice", default=None)
+    solution_offer: Optional[SolutionOfferDTO] = Field(
+        alias="solutionOffer", default=None
     )
+    # The choice the answer carries out for the offer it answers, clicked or typed; Artemis stores it on the answer.
+    solution_outcome: Optional[
+        SolutionChoice | Literal["UNRELATED", "UNCLASSIFIED"]
+    ] = Field(alias="solutionOutcome", default=None)
     # Marks an answer to a message Iris recognized as a request for the complete solution, in both groups.
-    solution_request: Optional[SolutionRequest] = Field(
+    solution_request: Optional[SolutionRequestDTO] = Field(
         alias="solutionRequest", default=None
     )
     final: Optional[bool] = Field(alias="final", default=None)

@@ -344,11 +344,9 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
 
             # If Programming Exercise, refine response using guide prompt
             # Once the student asked for the solution, the guide would turn the answer back into a refusal.
-            if _effective_chat_mode(
-                state, self.chat_mode
-            ) == IrisChatMode.EXERCISE and (
-                not self.solution_choice.solution_unlocked
-                or state.pending_context_switch is not None
+            if (
+                _effective_chat_mode(state, self.chat_mode) == IrisChatMode.EXERCISE
+                and not self.solution_choice.solution_unlocked
             ):
                 with timed_span("ChatPipeline", "refine_response", state.start_time):
                     result = self._refine_response(state)
@@ -390,17 +388,11 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
                     activities=activities,
                     activity_seq=activity_seq,
                     suggested_context=state.pending_context_switch,
-                    # After a switch the answer is about the target, so the offer is bound to it.
-                    solution_offer=context_offer(
-                        state.dto,
-                        self.solution_choice.mode,
-                        state.pending_context_switch,
-                    ),
-                    solution_choice=self.solution_choice.choice
+                    # A turn of the workflow never switches, so the offer is bound to this run's exercise.
+                    solution_offer=context_offer(state.dto, self.solution_choice.mode),
+                    solution_outcome=self.solution_choice.choice
                     or self.solution_choice.reply_status,
-                    solution_request=solution_request(
-                        state.dto, self.solution_choice, state.pending_context_switch
-                    ),
+                    solution_request=solution_request(state.dto, self.solution_choice),
                 )
             logger.info(
                 "Chat first result delivered | mode=%s elapsed_ms=%.0f",
@@ -510,7 +502,7 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
         tools: list[Callable] = []
         for provider in CHAT_TOOL_PROVIDERS:
             if (
-                self.solution_choice.solution_unlocked
+                self.solution_choice.stays_in_exercise
                 and provider is provide_switch_chat_context
             ):
                 continue
@@ -550,6 +542,7 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
         template_context: dict[str, Any] = {
             "chat_mode": self.chat_mode,
             "solution_unlocked": self.solution_choice.solution_unlocked,
+            "stays_in_exercise": self.solution_choice.stays_in_exercise,
             "support_level": _support_level(dto),
             "user_language": dto.user.lang_key,
             "custom_instructions": format_custom_instructions(
@@ -1129,8 +1122,7 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
             self.tokens = usage
             if event == SOLUTION_APPLIED_EVENT:
                 if (
-                    not dto.solution_choice_enabled
-                    or dto.solution_arm != "OFFER"
+                    dto.solution_group != "OFFER"
                     or self.chat_mode != IrisChatMode.EXERCISE
                 ):
                     callback.finish(tokens=usage)

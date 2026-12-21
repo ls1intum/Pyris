@@ -41,10 +41,6 @@ class LogosDecisionModel(LanguageModel):
             timeout=self.request_timeout_seconds,
         )
 
-    def decide(self, state: str, question: str) -> tuple[float, TokenUsageDTO]:
-        answers, usage = self.decide_many(state, {"answer": question})
-        return answers["answer"], usage
-
     def decide_many(
         self, state: str, questions: dict[str, str]
     ) -> tuple[dict[str, float], TokenUsageDTO]:

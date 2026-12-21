@@ -244,7 +244,8 @@ llm_configuration:
 
 # Select a model ID from llm_config.yml for exercise solution and reflection decisions.
 # logos-jev-27b-vl uses the decision API; logos-qwen4-solution-classifier uses chat with A/B logprobs.
+# Set both for the solution study: without a model, Iris never detects a solution request and both groups behave alike.
 solution_choice:
-  classifier_model: null
-  # For students who chose local AI; unset skips the classifier for them.
-  classifier_model_local: null
+  classifier_model: logos-qwen4-solution-classifier
+  # For students who chose local AI, like the local models of the pipelines above.
+  classifier_model_local: logos-qwen4-solution-classifier

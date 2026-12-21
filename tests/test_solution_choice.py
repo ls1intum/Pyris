@@ -18,9 +18,10 @@ from iris.common.pyris_message import IrisMessageRole, PyrisMessage
 from iris.common.token_logprob_dto import TokenLogprobEntry, TopLogprobCandidate
 from iris.config import Settings, SolutionChoiceSettings
 from iris.domain.chat.chat_pipeline_execution_dto import ChatPipelineExecutionDTO
-from iris.domain.chat.solution_choice_dto import SolutionOffer
+from iris.domain.chat.solution_choice_dto import SolutionOfferDTO
 from iris.domain.data.text_message_content_dto import TextMessageContentDTO
-from iris.domain.status.suggested_context_dto import SuggestedContextDTO
+from iris.domain.status.chat_status_update_dto import ChatStatusUpdateDTO
+from iris.domain.status.run_state_dto import RunStateEnum
 from iris.llm.external.logos_decision import LogosDecisionModel
 from iris.pipeline.chat import solution_choice
 from iris.pipeline.chat.chat_pipeline import ChatPipeline
@@ -40,7 +41,7 @@ SUMMARY_OFFER = ["SUMMARIZE", "SKIP_SUMMARY"]
 
 
 def offer(choices):
-    return SolutionOffer(
+    return SolutionOfferDTO(
         chatMode=IrisChatMode.EXERCISE.value, entityId=42, choices=choices
     )
 
@@ -58,11 +59,10 @@ def dto(
     return SimpleNamespace(
         chat_history=history,
         chat_mode=mode,
-        solution_choice_enabled=True,
         answered_offer=offer(answered) if answered else None,
         solution_choice=choice,
         explains_solution=explains,
-        solution_arm="OFFER",
+        solution_group="OFFER",
         delivered_solution_message_id=None,
         programming_exercise_submission=None,
         settings=None,
@@ -224,7 +224,7 @@ def test_classifier_is_not_called(classifier, data, event, config):
     ],
     ids=["request", "click", "typed reply", "summary click", "explanation"],
 )
-def test_disabled_workflow_keeps_regular_tutoring_without_classification(
+def test_exercise_outside_the_study_keeps_regular_tutoring_without_classification(
     classifier, answered, choice, explains
 ):
     data = dto(
@@ -233,7 +233,7 @@ def test_disabled_workflow_keeps_regular_tutoring_without_classification(
         choice=choice,
         explains=explains,
     )
-    data.solution_choice_enabled = False
+    data.solution_group = None
     classifier.decide_many.return_value = ({"answer": 0.99}, "usage")
     turn = plan(data)
     assert turn == SolutionChoiceTurn()
@@ -241,14 +241,6 @@ def test_disabled_workflow_keeps_regular_tutoring_without_classification(
     assert turn.suggests_follow_ups
     assert solution_choice.context_offer(data, turn.mode) is None
     classifier.decide_many.assert_not_called()
-
-
-def test_solution_choice_toggle_accepts_explicit_false_and_defaults_to_existing_behavior():
-    # Exercise the wire field independently of the other required run fields.
-    data = ChatPipelineExecutionDTO.model_construct(solutionChoiceEnabled=False)
-    assert data.solution_choice_enabled is False
-    assert data.model_dump(by_alias=True)["solutionChoiceEnabled"] is False
-    assert ChatPipelineExecutionDTO.model_construct().solution_choice_enabled is False
 
 
 def test_local_ai_users_are_not_sent_to_the_cloud_classifier(classifier):
@@ -301,7 +293,9 @@ def test_a_typed_reply_is_classified_into_the_matching_button(
     assert (turn.mode, turn.choice) == (mode, choice)
     assert classifier.decide_many.call_args.args[1][
         "accept"
-    ] == solution_choice._decision_instructions(getattr(solution_choice, prompt))
+    ] == solution_choice._decision_instructions(
+        solution_choice._with_buttons(getattr(solution_choice, prompt), choices)
+    )
     assert turn.tokens == ["usage"]
 
 
@@ -318,12 +312,6 @@ def test_ambiguous_or_unrelated_replies_keep_tutoring(classifier, probability, s
     classifier.decide_many.assert_called_once()
 
 
-def test_a_click_that_is_not_a_button_of_the_offer_is_read_as_typed(classifier):
-    classifier.decide_many.return_value = ({"accept": 0.9, "decline": 0.1}, "usage")
-    turn = plan(dto([message("yes")], answered=SUMMARY_OFFER, choice="SHOW_SOLUTION"))
-    assert turn.choice == "SUMMARIZE"
-
-
 @pytest.mark.parametrize("choices", [SOLUTION_OFFER, SUMMARY_OFFER])
 @pytest.mark.parametrize("case", ["failing", "unconfigured"])
 def test_an_unclassified_reply_stores_no_choice_and_tutors_as_usual(
@@ -338,7 +326,7 @@ def test_an_unclassified_reply_stores_no_choice_and_tutors_as_usual(
 
 
 def test_a_message_that_answers_no_offer_is_classified_as_new(classifier):
-    turn = plan(dto([message("yes")], choice="SHOW_SOLUTION"))
+    turn = plan(dto([message("yes")]))
     assert (turn.mode, turn.choice) == ("normal", None)
     assert classifier.decide_many.call_args.args[1] == {
         "answer": solution_choice._decision_instructions(
@@ -361,24 +349,7 @@ def test_no_offer_without_an_exercise():
     assert solution_choice.context_offer(data, "offer") is None
 
 
-@pytest.mark.parametrize(
-    ("mode", "target", "expected"),
-    [
-        ("offer", IrisChatMode.EXERCISE, (IrisChatMode.EXERCISE.value, 7)),
-        ("offer", IrisChatMode.TEXT_EXERCISE, (IrisChatMode.TEXT_EXERCISE.value, 7)),
-        ("offer", IrisChatMode.LECTURE, None),
-        ("offer", IrisChatMode.COURSE, None),
-        ("solution", IrisChatMode.EXERCISE, None),
-        ("normal", IrisChatMode.EXERCISE, None),
-    ],
-)
-def test_offer_after_a_switch_is_bound_to_the_target_exercise(mode, target, expected):
-    switch = SuggestedContextDTO(mode=target, entityId=7)
-    offer = solution_choice.context_offer(dto([]), mode, switch)
-    assert ((offer.chat_mode, offer.entity_id) if offer else None) == expected
-
-
-def test_post_agent_hook_sends_the_offer_for_the_exercise_switched_to(monkeypatch):
+def test_post_agent_hook_binds_the_offer_to_the_study_exercise_of_the_run(monkeypatch):
     monkeypatch.setattr(
         "iris.pipeline.chat.chat_pipeline.mcq_post_agent_hook", lambda **_kwargs: None
     )
@@ -394,18 +365,14 @@ def test_post_agent_hook_sends_the_offer_for_the_exercise_switched_to(monkeypatc
     pipeline._generate_session_title = MagicMock(return_value=None)
     pipeline._generate_suggestions = MagicMock()
     state = _post_agent_state()
-    state.pending_context_switch = SuggestedContextDTO(
-        mode=IrisChatMode.EXERCISE, entityId=7
-    )
     pipeline.post_agent_hook(state)
     state.callback.fail.assert_not_called()
     kwargs = state.callback.send_result.call_args.kwargs
-    assert kwargs["suggested_context"] == state.pending_context_switch
-    assert kwargs["solution_request"].entity_id == 7
+    assert kwargs["solution_request"].entity_id == 42
     offer = kwargs["solution_offer"]
     assert (offer.chat_mode, offer.entity_id, offer.choices) == (
         IrisChatMode.EXERCISE.value,
-        7,
+        42,
         ["TRY_MYSELF", "SHOW_SOLUTION"],
     )
 
@@ -456,10 +423,11 @@ def test_post_agent_hook_attaches_the_offer_of_the_step_and_skips_the_guide(
         mode in ("normal", "hint", "solution", "acknowledge", "explain")
     )
     kwargs = state.callback.send_result.call_args.kwargs
-    assert kwargs["solution_choice"] == "TRY_MYSELF"
+    assert kwargs["solution_outcome"] == "TRY_MYSELF"
     request = kwargs["solution_request"]
     if mode == "offer":
-        assert (request.group, request.entity_id) == ("OFFER", 42)
+        assert request.entity_id == 42
+        assert "group" not in request.model_dump(by_alias=True)
     else:
         assert request is None
     offer = state.callback.send_result.call_args.kwargs["solution_offer"]
@@ -562,7 +530,8 @@ def test_logos_decision_model_returns_the_yes_probability_and_usage(monkeypatch)
         base_url="https://logos/v1/",
         api_key="k",
     )
-    probability, usage = model.decide("state", "question?")
+    answers, usage = model.decide_many("state", {"answer": "question?"})
+    probability = answers["answer"]
     request = calls[0]
     assert str(request.url) == "https://logos/v1/systemone"
     assert request.headers["Authorization"] == "Bearer k"
@@ -574,30 +543,26 @@ def test_logos_decision_model_returns_the_yes_probability_and_usage(monkeypatch)
     assert (usage.num_input_tokens, usage.num_output_tokens) == (93, 1)
 
 
-@pytest.mark.parametrize("enabled", [False, True])
-def test_solution_choice_configuration_loads_both_model_assignments(enabled):
+def test_example_configuration_assigns_classifiers_that_exist_in_the_model_list():
+    root = Path(__file__).parents[1]
     values = yaml.safe_load(
-        (Path(__file__).parents[1] / "application.example.yml").read_text(
-            encoding="utf-8"
-        )
+        (root / "application.example.yml").read_text(encoding="utf-8")
     )
-    if enabled:
-        values["solution_choice"] = {
-            "classifier_model": "cloud-classifier",
-            "classifier_model_local": "local-classifier",
-        }
     configured = Settings.model_validate(values).solution_choice
-    assert configured.classifier_model == ("cloud-classifier" if enabled else None)
-    assert configured.classifier_model_local == (
-        "local-classifier" if enabled else None
+    models = yaml.safe_load(
+        (root / "llm_config.example.yml").read_text(encoding="utf-8")
     )
+    ids = {model["id"] for model in models}
+    assert {configured.classifier_model, configured.classifier_model_local} <= ids
 
 
 REASONING = "giving one concrete reason tied to this task and the student's work so far"
 
 
 @pytest.mark.parametrize(("mode", "offers"), [("offer", True), ("refuse", False)])
-def test_both_arms_give_the_same_reasoning_and_differ_only_in_the_choice(mode, offers):
+def test_both_groups_give_the_same_reasoning_and_differ_only_in_the_choice(
+    mode, offers
+):
     assert not SolutionChoiceTurn(mode=mode).solution_unlocked
     rendered = render_turn_context(mode)
     assert "Answer as you usually would under all your" in rendered
@@ -608,19 +573,89 @@ def test_both_arms_give_the_same_reasoning_and_differ_only_in_the_choice(mode, o
 
 
 @pytest.mark.parametrize(("probability", "mode"), [(0.9, "refuse"), (0.1, "normal")])
-def test_the_control_arm_refuses_a_solution_request_with_the_same_reasoning(
+def test_the_control_group_refuses_a_solution_request_with_the_same_reasoning(
     classifier, probability, mode
 ):
     classifier.decide_many.return_value = ({"answer": probability}, "usage")
     data = dto([message("Give me the solution")])
-    data.solution_arm = "CONTROL"
+    data.solution_group = "CONTROL"
     turn = plan(data)
     assert (turn.mode, turn.choice) == (mode, None)
     assert turn.suggests_follow_ups
     marker = solution_choice.solution_request(data, turn)
-    assert (marker.group if marker else None) == (
-        "CONTROL" if mode == "refuse" else None
+    assert (marker.entity_id if marker else None) == (42 if mode == "refuse" else None)
+
+
+@pytest.mark.parametrize(("probability", "mode"), [(0.9, "refuse"), (0.1, "normal")])
+def test_the_control_group_never_gets_the_solution_from_a_click(
+    classifier, probability, mode
+):
+    """Artemis refuses the click already; Iris still never shows the solution to the control group."""
+    classifier.decide_many.return_value = ({"answer": probability}, "usage")
+    data = dto(
+        [message("Show the solution")], answered=SOLUTION_OFFER, choice="SHOW_SOLUTION"
     )
+    data.solution_group = "CONTROL"
+    turn = plan(data)
+    assert (turn.mode, turn.choice) == (mode, None)
+    assert not turn.solution_unlocked
+    assert solution_choice.context_offer(data, turn.mode) is None
+
+
+# A click on "Show the solution" in a text exercise, as Artemis serializes PyrisChatPipelineExecutionDTO.
+ARTEMIS_CLICK_RUN = {
+    "chatMode": "TEXT_EXERCISE_CHAT",
+    "chatHistory": [
+        {
+            "sentAt": "2026-12-21T10:00:00Z",
+            "sender": "LLM",
+            "contents": [{"textContent": "Choose how to continue"}],
+        },
+        {
+            "sentAt": "2026-12-21T10:01:00Z",
+            "sender": "USER",
+            "contents": [{"textContent": "Show the complete solution"}],
+        },
+    ],
+    "settings": {"authenticationToken": "token", "artemisBaseUrl": "http://artemis"},
+    "user": {"id": 7, "langKey": "en"},
+    "course": {"id": 1, "name": "Course"},
+    "textExercise": {"id": 42, "title": "Essay", "exampleSolution": "The answer"},
+    "answeredOffer": {
+        "type": "solution-offer",
+        "chatMode": "TEXT_EXERCISE_CHAT",
+        "entityId": 42,
+        "choices": ["TRY_MYSELF", "SHOW_SOLUTION"],
+        "response": {
+            "via": "CLICK",
+            "outcome": "SHOW_SOLUTION",
+            "answeredAt": "2026-12-21T10:01:00Z",
+        },
+    },
+    "solutionChoice": "SHOW_SOLUTION",
+    "solutionGroup": "OFFER",
+}
+
+
+def test_an_artemis_request_is_read_and_the_answer_is_written_for_artemis():
+    data = ChatPipelineExecutionDTO.model_validate(ARTEMIS_CLICK_RUN)
+    turn = plan(data, SolutionChoiceSettings())
+    assert (turn.mode, turn.choice) == ("solution", "SHOW_SOLUTION")
+
+    update = ChatStatusUpdateDTO(
+        run_state=RunStateEnum.FINISHED,
+        result="Here is the solution.",
+        solution_offer=solution_choice.context_offer(data, turn.mode),
+        solution_outcome=turn.choice,
+    ).model_dump(by_alias=True)
+    assert update["solutionOutcome"] == "SHOW_SOLUTION"
+    assert update["solutionOffer"] == {
+        "type": "solution-offer",
+        "chatMode": "TEXT_EXERCISE_CHAT",
+        "entityId": 42,
+        "choices": SUMMARY_OFFER,
+        "reflectedSolutionMessageId": None,
+    }
 
 
 def test_a_text_solution_offers_the_summary_right_away():
@@ -629,15 +664,12 @@ def test_a_text_solution_offers_the_summary_right_away():
     assert solution_choice.context_offer(dto([]), "solution") is None
 
 
-@pytest.mark.parametrize(
-    ("arm", "delivered", "mode"),
-    [("OFFER", 7, "acknowledge"), ("CONTROL", 7, "normal"), ("OFFER", None, "normal")],
-)
-def test_the_run_after_an_applied_solution_acknowledges_it(arm, delivered, mode):
+def test_the_run_after_an_applied_solution_acknowledges_it():
     data = dto([message("Done", IrisMessageRole.ASSISTANT)])
-    data.solution_arm = arm
-    data.delivered_solution_message_id = delivered
-    assert plan(data, event=solution_choice.SOLUTION_APPLIED_EVENT).mode == mode
+    data.delivered_solution_message_id = 7
+    assert (
+        plan(data, event=solution_choice.SOLUTION_APPLIED_EVENT).mode == "acknowledge"
+    )
 
 
 def applied_dto(repository):
@@ -732,8 +764,6 @@ def test_a_push_that_did_not_apply_the_solution_ends_the_run_without_a_message(
     "marker",
     [
         {"type": "solution-offer", "choices": SOLUTION_OFFER},
-        {"type": "solution-reply", "offerMessageId": 2},
-        {"type": "solution-choice", "choice": "SHOW_SOLUTION"},
         {"type": "solution-request"},
     ],
 )
@@ -765,8 +795,11 @@ def test_the_usage_of_an_applied_check_is_billed_with_the_run(monkeypatch):
     assert usage.pipeline == pipeline.get_token_pipeline(None)
 
 
-@pytest.mark.parametrize(("mode", "can_switch"), [("offer", True), ("solution", False)])
-def test_context_switch_tool_is_unavailable_during_solution_delivery(
+@pytest.mark.parametrize(
+    ("mode", "can_switch"),
+    [("normal", True), ("offer", False), ("refuse", False), ("solution", False)],
+)
+def test_context_switch_tool_is_unavailable_during_the_workflow(
     monkeypatch, mode, can_switch
 ):
     provider = MagicMock(return_value=lambda: None)

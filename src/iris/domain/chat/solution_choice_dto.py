@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 SolutionChoice = Literal["TRY_MYSELF", "SHOW_SOLUTION", "SUMMARIZE", "SKIP_SUMMARY"]
 
 
-class SolutionOffer(BaseModel):
+class SolutionOfferDTO(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     type: Literal["solution-offer"] = "solution-offer"
@@ -20,8 +20,9 @@ class SolutionOffer(BaseModel):
     )
 
 
-class SolutionRequest(BaseModel):
+class SolutionRequestDTO(BaseModel):
+    """A request for the solution Iris recognized; without the group, since the student receives it with the message."""
+
     type: Literal["solution-request"] = "solution-request"
-    group: Literal["OFFER", "CONTROL"]
     chat_mode: str = Field(alias="chatMode")
     entity_id: int = Field(alias="entityId")
