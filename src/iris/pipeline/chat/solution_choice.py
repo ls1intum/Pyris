@@ -38,7 +38,6 @@ Mode = Literal[
     "refuse",
     "hint",
     "solution",
-    "discuss",
     "acknowledge",
     "summarize",
     "explain",
@@ -175,8 +174,8 @@ class SolutionChoiceTurn:
 
     @property
     def solution_unlocked(self) -> bool:
-        """Only delivery and discussion before reflection permit a complete solution."""
-        return self.mode in ("solution", "discuss")
+        """Only the confirmed delivery permits a complete solution."""
+        return self.mode == "solution"
 
     @property
     def stays_in_exercise(self) -> bool:
@@ -189,10 +188,7 @@ class SolutionChoiceTurn:
 
     @property
     def suggests_follow_ups(self) -> bool:
-        """No follow-up suggestions while the student's next step is a choice or their summary.
-
-        A solution keeps them: the client shows them only once the student declines the summary.
-        """
+        """The client hides suggestions while a choice is open. A summary prompt needs no suggestions."""
         return self.mode not in ("offer", "summarize")
 
 
@@ -242,9 +238,6 @@ def plan_turn(
         else:
             turn.choice = yes if answers["accept"] else no
             turn.mode = _CHOICE_MODES[turn.choice]
-        return turn
-    if dto.solution_group == "OFFER" and dto.delivered_solution_message_id is not None:
-        turn.mode = "discuss"
         return turn
     if not _model_id(config, local):
         turn.request_status = "NOT_CONFIGURED"

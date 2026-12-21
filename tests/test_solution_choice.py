@@ -401,7 +401,6 @@ def _post_agent_state():
         "offer",
         "hint",
         "solution",
-        "discuss",
         "acknowledge",
         "summarize",
         "explain",
@@ -435,7 +434,7 @@ def test_post_agent_hook_attaches_the_offer_of_the_step_and_skips_the_guide(
         mode in ("normal", "offer", "hint", "summarize", "acknowledge", "explain")
     )
     assert pipeline._generate_suggestions.called == (
-        mode in ("normal", "hint", "solution", "discuss", "acknowledge", "explain")
+        mode in ("normal", "hint", "solution", "acknowledge", "explain")
     )
     kwargs = state.callback.send_result.call_args.kwargs
     assert kwargs["solution_outcome"] == "TRY_MYSELF"
@@ -674,14 +673,17 @@ def test_text_exercises_never_enter_the_study():
     assert solution_choice.context_offer(data, "offer") is None
 
 
-def test_only_the_offer_group_can_discuss_a_delivered_solution():
+def test_solution_permission_expires_after_one_answer(classifier):
     data = dto([message("Explain the loop")])
     data.delivered_solution_message_id = 7
-    turn = plan(data, SolutionChoiceSettings())
-    assert turn.mode == "discuss" and turn.solution_unlocked
-    assert not SolutionChoiceTurn(mode="summarize").solution_unlocked
-    data.solution_group = "CONTROL"
-    assert not plan(data, SolutionChoiceSettings()).solution_unlocked
+    turn = plan(data)
+    assert turn.mode == "normal" and not turn.solution_unlocked
+    assert turn.request_status == "NOT_DETECTED"
+    data.chat_history.append(message("Give me the entire solution again"))
+    classifier.decide_many.return_value = ({"answer": 0.9}, "usage")
+    turn = plan(data)
+    assert turn.mode == "offer" and not turn.solution_unlocked
+    assert turn.request_status == "DETECTED"
 
 
 def test_the_run_after_an_applied_solution_acknowledges_it():
@@ -924,4 +926,3 @@ def test_decision_turns_do_not_inherit_the_general_refusal():
     )
     assert "I won't write the solution" not in rendered
     assert "without revealing the solution in this reply" in rendered
-    assert "Explain, repeat or adapt" in render_turn_context("discuss")

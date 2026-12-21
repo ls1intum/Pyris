@@ -457,7 +457,8 @@ with a refusal. The offer group can choose between the following options.
 - **Try it myself** gives one hint.
 - **Show the solution** uses the instructor's solution repository if available. A click includes the reference
   in the request. For typed replies, only a confirmed acceptance triggers an authenticated callback to fetch it.
-  Iris can explain, repeat or adapt the delivered solution in that exercise until the reflection offer.
+  Acceptance authorizes the full solution for that answer only. Iris resumes normal tutoring on the next
+  message. A new request for the full solution requires a new offer and confirmation.
   After a successful build, the classifier checks whether the push applies the solution. A match triggers
   the reflection offer. A failed check leaves it pending for a later successful build.
 - **Yes, I'll summarize it:** Iris says in a few sentences what the summary should cover. The next message is treated as that
