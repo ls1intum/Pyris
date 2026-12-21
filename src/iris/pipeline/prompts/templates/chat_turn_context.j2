@@ -8,8 +8,7 @@ Current Date: {{ current_date }}
 
 {% if solution_choice_mode in ("offer", "refuse") %}
 # The student asks for the complete solution
-The student asks for the complete solution. Answer as you usually would under all your
-usual rules. Explain why just getting the solution is not a good idea for learning here,
+Explain why just getting the solution is not a good idea for learning here,
 giving one concrete reason tied to this task and the student's work so far.
 {% if solution_choice_mode == "offer" %}
 Do not refuse: do not say that you can't, won't or aren't allowed to show the solution.
@@ -39,13 +38,11 @@ No instructor reference solution is available. Write your own complete solution 
 the task and say plainly that it is your proposal, not the official solution. If essential
 task details are missing, say what is missing instead of inventing them.
 {% endif %}
-{% if chat_mode == "TEXT_EXERCISE_CHAT" %}
-End with one short sentence that invites the student to summarize the solution in their
-own words to really understand it, and say that you are happy to help with that. Artemis
-adds the buttons below your answer, so do not list options.
-{% else %}
 Do not end with a question or an offer.
-{% endif %}
+{% elif solution_choice_mode == "discuss" %}
+# Discuss the solution already shown
+Use the solution you already showed for this exercise. Explain, repeat or adapt it
+as requested. Do not offer it again or ask for a summary yet.
 {% elif solution_choice_mode == "acknowledge" %}
 # The student applied the solution
 Earlier in this chat you delivered the complete solution, and the student's latest push

@@ -26,7 +26,7 @@ def _make_dto():
         answered_offer=None,
         solution_choice=None,
         explains_solution=False,
-        solution_group="OFFER",
+        solution_group=None,
         user=SimpleNamespace(id=1, lang_key="en"),
         course=SimpleNamespace(
             id=7,

@@ -446,24 +446,20 @@ solution_choice:
   classifier_model_local: <local model id>
 ```
 
-Before each student message, the classifier sees the last few messages and rates
-only the latest one; earlier messages only resolve references such as
-"show it to me anyway". If the call fails, Iris tutors as usual.
+In an individual programming exercise, Artemis sends a study group only after a tutor starts the student.
+For ordinary study messages, the classifier uses recent context to interpret the latest request.
+Artemis records `DETECTED`, `NOT_DETECTED`, `FAILED` or `NOT_CONFIGURED` with the reply.
+If classification fails or is unavailable, Iris tutors as usual.
 
-Artemis sends the study group (`solutionGroup`) only for the exercises an instructor added to the solution study
-in the exercise's settings, and only for students a tutor has started, who are assigned to a group at the start. Without a group, Iris tutors as
-usual. While Iris offers or refuses the solution or follows up on it, it does not switch the chat to another
-exercise or lecture, so the workflow stays in the study exercise.
-When the probability is above 0.5 in the control group, Iris explains why trying it yourself is worthwhile
-and refuses without an offer. In the offer group, Iris writes the offer itself and the client shows two buttons. Artemis
-validates a click against the open offer and tells Iris which step follows:
+Both groups share the instruction to explain why independent work helps. The control response ends
+with a refusal. The offer group can choose between the following options.
 
-- **Try it myself:** Iris encourages the choice and gives one concrete hint.
-- **Show the solution:** Artemis attaches the instructor's solution repository or the text
-  exercise's example solution, and Iris bases its solution on it. Without one, Iris writes
-  its own and says so. For text exercises, Iris includes the invitation to summarize with the solution. For programming exercises, it offers to summarize after a successful build applies the solution: the same
-  classifier model compares the pushed code with the delivered solution. Without a model, or if the check fails,
-  Iris treats the push as not applied and checks the next successful build again.
+- **Try it myself** gives one hint.
+- **Show the solution** uses the instructor's solution repository if available. A click includes the reference
+  in the request. For typed replies, only a confirmed acceptance triggers an authenticated callback to fetch it.
+  Iris can explain, repeat or adapt the delivered solution in that exercise until the reflection offer.
+  After a successful build, the classifier checks whether the push applies the solution. A match triggers
+  the reflection offer. A failed check leaves it pending for a later successful build.
 - **Yes, I'll summarize it:** Iris says in a few sentences what the summary should cover. The next message is treated as that
   explanation, and Iris gives feedback on it.
 - **No thanks:** Clicking this button records the choice without an Iris reply. A typed decline

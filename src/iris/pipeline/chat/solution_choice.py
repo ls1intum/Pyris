@@ -18,6 +18,7 @@ from iris.common.pyris_message import IrisMessageRole, PyrisMessage
 from iris.common.token_usage_dto import TokenUsageDTO
 from iris.config import SolutionChoiceSettings
 from iris.domain.chat.solution_choice_dto import (
+    RequestStatus,
     SolutionChoice,
     SolutionOfferDTO,
     SolutionRequestDTO,
@@ -37,6 +38,7 @@ Mode = Literal[
     "refuse",
     "hint",
     "solution",
+    "discuss",
     "acknowledge",
     "summarize",
     "explain",
@@ -84,8 +86,8 @@ without seeing the solution? Classify only the message marked isTarget."""
 
 SUMMARY_PROMPT = """An assistant message invited the student to summarize the complete solution
 they received in their own words as practice; other assistant messages may follow it. The
-student answered in text instead of clicking a button. Does the message marked isTarget accept? A bare agreement such as "yes" or
-"ok" accepts. Answer no if it declines or asks about something else."""
+student answered in text instead of clicking a button. Does the message marked isTarget accept?
+A bare agreement such as "yes" or "ok" accepts. Answer no if it declines or asks about something else."""
 
 DECLINE_SUMMARY_PROMPT = """Does the student explicitly decline to summarize the solution?
 Classify only the message marked isTarget."""
@@ -140,11 +142,9 @@ def _with_buttons(question: str, choices: list[SolutionChoice]) -> str:
 # The buttons of the offer an answer in this mode ends with.
 OFFER_CHOICES: dict[Mode, list[SolutionChoice]] = {
     "offer": ["TRY_MYSELF", "SHOW_SOLUTION"],
-    "solution": ["SUMMARIZE", "SKIP_SUMMARY"],
     "acknowledge": ["SUMMARIZE", "SKIP_SUMMARY"],
 }
 
-_EXERCISE_MODES = (IrisChatMode.EXERCISE, IrisChatMode.TEXT_EXERCISE)
 
 SOLUTION_APPLIED_EVENT = "solution_applied"
 
@@ -171,19 +171,12 @@ class SolutionChoiceTurn:
     choice: SolutionChoice | None = None
     reply_status: Literal["UNRELATED", "UNCLASSIFIED"] | None = None
 
-    @property
-    def solution_request(self) -> bool:
-        """Whether Iris recognized a request for the complete solution, in either group of the study."""
-        return self.mode in ("offer", "refuse")
+    request_status: RequestStatus | None = None
 
     @property
     def solution_unlocked(self) -> bool:
-        """The usual no-solution rule is lifted while Iris shows the solution and asks for the summary.
-
-        The offer keeps the usual rules, so that it answers like a turn without the workflow, only
-        without refusing; the student's own explanation is tutored as usual again.
-        """
-        return self.mode in ("solution", "summarize")
+        """Only delivery and discussion before reflection permit a complete solution."""
+        return self.mode in ("solution", "discuss")
 
     @property
     def stays_in_exercise(self) -> bool:
@@ -213,7 +206,7 @@ def plan_turn(
 ) -> SolutionChoiceTurn:
     """Decide how Iris answers the latest student message in a chat of the given mode."""
     turn = SolutionChoiceTurn()
-    if dto.solution_group is None or chat_mode not in _EXERCISE_MODES:
+    if dto.solution_group is None or chat_mode != IrisChatMode.EXERCISE:
         return turn
     # The run after a push that applied the delivered solution: the pipeline runs it only in the offer group,
     # and only once the push applied the solution, so it always acknowledges it.
@@ -222,12 +215,7 @@ def plan_turn(
         return turn
     if event:
         return turn
-    # The control group gives the offer group's reasoning for a solution request, then refuses; it makes no offer.
-    if dto.solution_group == "CONTROL":
-        if _decide(dto, config, CLASSIFIER_PROMPT, local, turn.tokens):
-            turn.mode = "refuse"
-        return turn
-    offer = dto.answered_offer
+    offer = dto.answered_offer if dto.solution_group == "OFFER" else None
     if offer is not None:
         # Artemis sends a click only together with the offer that shows its button.
         if dto.solution_choice is not None:
@@ -255,26 +243,29 @@ def plan_turn(
             turn.choice = yes if answers["accept"] else no
             turn.mode = _CHOICE_MODES[turn.choice]
         return turn
-    if _decide(dto, config, CLASSIFIER_PROMPT, local, turn.tokens):
-        turn.mode = "offer"
-    elif dto.explains_solution:
+    if dto.solution_group == "OFFER" and dto.delivered_solution_message_id is not None:
+        turn.mode = "discuss"
+        return turn
+    if not _model_id(config, local):
+        turn.request_status = "NOT_CONFIGURED"
+    else:
+        answers = _classify(
+            dto, config, {"answer": CLASSIFIER_PROMPT}, local, turn.tokens
+        )
+        if answers is None:
+            turn.request_status = "FAILED"
+        elif answers["answer"]:
+            turn.request_status = "DETECTED"
+            turn.mode = "offer" if dto.solution_group == "OFFER" else "refuse"
+        else:
+            turn.request_status = "NOT_DETECTED"
+    if (
+        dto.solution_group == "OFFER"
+        and dto.explains_solution
+        and turn.mode == "normal"
+    ):
         turn.mode = "explain"
     return turn
-
-
-def _decide(
-    dto,
-    config: SolutionChoiceSettings,
-    question: str,
-    local: bool,
-    tokens: list[TokenUsageDTO],
-) -> bool | None:
-    """Whether the classifier answers yes about the latest student message.
-
-    None when nothing was classified: no model, no student message to classify, or a failing call.
-    """
-    answers = _classify(dto, config, {"answer": question}, local, tokens)
-    return answers["answer"] if answers is not None else None
 
 
 def _model_id(config: SolutionChoiceSettings, local: bool) -> str | None:
@@ -458,13 +449,9 @@ def context_offer(dto, mode: Mode) -> SolutionOfferDTO | None:
     It is bound to the study exercise of this run, so Artemis can reject a choice from another context.
     """
     choices = OFFER_CHOICES.get(mode)
-    # A programming solution is followed by the summary offer only once a push applied it (see "acknowledge");
-    # a text exercise has no pushes, so its solution offers the summary right away.
-    if choices is None or (
-        mode == "solution" and dto.chat_mode != IrisChatMode.TEXT_EXERCISE
-    ):
+    if choices is None or dto.chat_mode != IrisChatMode.EXERCISE:
         return None
-    entity = dto.programming_exercise or dto.text_exercise
+    entity = dto.programming_exercise
     if entity is None:
         return None
     return SolutionOfferDTO(
@@ -487,17 +474,16 @@ def reference_solution(dto) -> str | None:
             if nonempty
             else None
         )
-    if dto.chat_mode == IrisChatMode.TEXT_EXERCISE and dto.text_exercise:
-        text = dto.text_exercise.example_solution
-        return text if text and text.strip() else None
     return None
 
 
 def solution_request(dto, turn: SolutionChoiceTurn) -> SolutionRequestDTO | None:
-    """Attribute a request to the study exercise of this run, for the evaluation."""
-    if not turn.solution_request:
+    """Attribute the classification to the exercise of this run."""
+    if turn.request_status is None:
         return None
-    exercise = dto.programming_exercise or dto.text_exercise
+    exercise = dto.programming_exercise
     if exercise is None:
         return None
-    return SolutionRequestDTO(chatMode=dto.chat_mode.value, entityId=exercise.id)
+    return SolutionRequestDTO(
+        chatMode=dto.chat_mode.value, entityId=exercise.id, status=turn.request_status
+    )

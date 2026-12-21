@@ -250,3 +250,18 @@ def test_messages_without_a_snapshot_carry_no_message_steps():
 
     payloads = [call.kwargs["json"] for call in post.call_args_list]
     assert [payload["messageActivities"] for payload in payloads] == [None, None]
+
+
+def test_only_failed_offer_replies_request_recovery():
+    for answers_offer in (True, False):
+        callback = ChatRunCallback(
+            "run-1",
+            "https://artemis.example",
+            auth_token=CallbackToken("token-for-run-1"),
+            answers_offer=answers_offer,
+        )
+        with patch("requests.post", return_value=_ok()) as post:
+            callback.fail()
+            assert post.call_args.kwargs["json"]["solutionOutcome"] == (
+                "UNCLASSIFIED" if answers_offer else None
+            )

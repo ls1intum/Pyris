@@ -20,9 +20,13 @@ class SolutionOfferDTO(BaseModel):
     )
 
 
+RequestStatus = Literal["DETECTED", "NOT_DETECTED", "FAILED", "NOT_CONFIGURED"]
+
+
 class SolutionRequestDTO(BaseModel):
-    """A request for the solution Iris recognized; without the group, since the student receives it with the message."""
+    """Result of checking a study message for a solution request. Never includes the group."""
 
     type: Literal["solution-request"] = "solution-request"
     chat_mode: str = Field(alias="chatMode")
     entity_id: int = Field(alias="entityId")
+    status: RequestStatus

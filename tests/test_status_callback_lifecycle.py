@@ -13,7 +13,7 @@ from iris.domain.status.global_search_status_update_dto import (
     GlobalSearchStatusUpdateDTO,
 )
 from iris.domain.status.run_state_dto import RunStateEnum
-from iris.web.status.status_update import StatusCallback
+from iris.web.status.status_update import ChatRunCallback, StatusCallback
 
 
 class _Response:
@@ -229,3 +229,19 @@ def test_terminal_send_shuts_down_running_update_executor():
         assert cb.finish(result="terminal") is True
 
     assert shutdown_calls == [False]
+
+
+def test_confirm_solution_choice_uses_the_authenticated_chat_run():
+    token = CallbackToken("token-for-run-1")
+    callback = ChatRunCallback("run-1", "https://artemis.example", auth_token=token)
+    with patch("iris.web.status.status_update.requests.post") as post:
+        post.return_value.json.return_value = {"Main.java": "class Main {}"}
+        assert callback.confirm_solution_choice() == {"Main.java": "class Main {}"}
+        assert post.call_args.args == (
+            "https://artemis.example/api/iris/internal/pipelines/chat/runs/run-1/show-solution",
+        )
+        assert (
+            post.call_args.kwargs["headers"]["Authorization"]
+            == token.authorization_header()
+        )
+        post.return_value.raise_for_status.assert_called_once()

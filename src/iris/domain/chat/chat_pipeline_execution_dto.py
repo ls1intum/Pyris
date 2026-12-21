@@ -62,7 +62,7 @@ class ChatPipelineExecutionDTO(PipelineExecutionDTO):
     solution_group: Optional[Literal["OFFER", "CONTROL"]] = Field(
         alias="solutionGroup", default=None
     )
-    # The answer that delivered the solution, for the run after a push that checks whether the push applied it.
+    # The answer that delivered the solution, for discussion and the push check until the reflection offer.
     delivered_solution_message_id: Optional[int] = Field(
         alias="deliveredSolutionMessageId", default=None
     )

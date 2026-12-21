@@ -24,7 +24,7 @@ class ChatStatusUpdateDTO(StatusUpdateDTO):
     solution_outcome: Optional[
         SolutionChoice | Literal["UNRELATED", "UNCLASSIFIED"]
     ] = Field(alias="solutionOutcome", default=None)
-    # Marks an answer to a message Iris recognized as a request for the complete solution, in both groups.
+    # Records the request classification for both groups, including unavailable classifiers.
     solution_request: Optional[SolutionRequestDTO] = Field(
         alias="solutionRequest", default=None
     )

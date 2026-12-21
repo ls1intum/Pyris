@@ -451,26 +451,35 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
         dto = state.dto
         course_id = dto.course.id
         base_url = dto.settings.artemis_base_url if dto.settings else None
-        # The solution classifier and the two availability checks are independent
-        # round trips; run them concurrently so the agent can start sooner.
-        with TracedThreadPoolExecutor(max_workers=3) as executor:
-            solution_choice_future = executor.submit(
-                plan_turn,
-                dto,
-                settings.solution_choice,
-                chat_mode=self.chat_mode,
-                event=self.event,
-                local=state.local,
-            )
+        # Availability checks can run while a study message is classified.
+        with TracedThreadPoolExecutor(max_workers=2) as executor:
             lecture_tool_future = executor.submit(
                 should_allow_lecture_tool, state.db, course_id
             )
             faq_tool_future = executor.submit(
                 should_allow_faq_tool, state.db, course_id, base_url
             )
+            self.solution_choice = (
+                plan_turn(
+                    dto,
+                    settings.solution_choice,
+                    chat_mode=self.chat_mode,
+                    event=self.event,
+                    local=state.local,
+                )
+                if dto.solution_group is not None
+                and self.chat_mode == IrisChatMode.EXERCISE
+                else SolutionChoiceTurn()
+            )
             state.allow_lecture_tool = lecture_tool_future.result()
             state.allow_faq_tool = faq_tool_future.result()
-            self.solution_choice = solution_choice_future.result()
+        if (
+            self.solution_choice.choice == "SHOW_SOLUTION"
+            and dto.solution_choice is None
+        ):
+            dto.programming_exercise.solution_repository = (
+                state.callback.confirm_solution_choice()
+            )
         for usage in self.solution_choice.tokens:
             usage.pipeline = self.get_token_pipeline(state)
             self._track_tokens(state, usage)
@@ -542,6 +551,7 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
         template_context: dict[str, Any] = {
             "chat_mode": self.chat_mode,
             "solution_unlocked": self.solution_choice.solution_unlocked,
+            "solution_decision": self.solution_choice.mode in ("offer", "refuse"),
             "stays_in_exercise": self.solution_choice.stays_in_exercise,
             "support_level": _support_level(dto),
             "user_language": dto.user.lang_key,

@@ -358,7 +358,9 @@ def test_post_agent_hook_binds_the_offer_to_the_study_exercise_of_the_run(monkey
     )
     pipeline = ChatPipeline.__new__(ChatPipeline)
     pipeline.chat_mode = IrisChatMode.EXERCISE
-    pipeline.solution_choice = SolutionChoiceTurn(mode="offer")
+    pipeline.solution_choice = SolutionChoiceTurn(
+        mode="offer", request_status="DETECTED"
+    )
     pipeline.mcq_pipeline = MagicMock()
     pipeline._refine_response = MagicMock(return_value="Refined")
     pipeline._add_citations = lambda _state, result: result
@@ -394,7 +396,16 @@ def _post_agent_state():
 
 @pytest.mark.parametrize(
     "mode",
-    ["normal", "offer", "hint", "solution", "acknowledge", "summarize", "explain"],
+    [
+        "normal",
+        "offer",
+        "hint",
+        "solution",
+        "discuss",
+        "acknowledge",
+        "summarize",
+        "explain",
+    ],
 )
 def test_post_agent_hook_attaches_the_offer_of_the_step_and_skips_the_guide(
     monkeypatch, mode
@@ -407,7 +418,11 @@ def test_post_agent_hook_attaches_the_offer_of_the_step_and_skips_the_guide(
     )
     pipeline = ChatPipeline.__new__(ChatPipeline)
     pipeline.chat_mode = IrisChatMode.EXERCISE
-    pipeline.solution_choice = SolutionChoiceTurn(mode=mode, choice="TRY_MYSELF")
+    pipeline.solution_choice = SolutionChoiceTurn(
+        mode=mode,
+        choice="TRY_MYSELF",
+        request_status="DETECTED" if mode == "offer" else None,
+    )
     pipeline.mcq_pipeline = MagicMock()
     pipeline._refine_response = MagicMock(return_value="Refined")
     pipeline._add_citations = lambda _state, result: result
@@ -417,10 +432,10 @@ def test_post_agent_hook_attaches_the_offer_of_the_step_and_skips_the_guide(
     pipeline.post_agent_hook(state)
     state.callback.fail.assert_not_called()
     assert pipeline._refine_response.called == (
-        mode in ("normal", "offer", "hint", "acknowledge", "explain")
+        mode in ("normal", "offer", "hint", "summarize", "acknowledge", "explain")
     )
     assert pipeline._generate_suggestions.called == (
-        mode in ("normal", "hint", "solution", "acknowledge", "explain")
+        mode in ("normal", "hint", "solution", "discuss", "acknowledge", "explain")
     )
     kwargs = state.callback.send_result.call_args.kwargs
     assert kwargs["solution_outcome"] == "TRY_MYSELF"
@@ -565,7 +580,7 @@ def test_both_groups_give_the_same_reasoning_and_differ_only_in_the_choice(
 ):
     assert not SolutionChoiceTurn(mode=mode).solution_unlocked
     rendered = render_turn_context(mode)
-    assert "Answer as you usually would under all your" in rendered
+    assert "Explain why just getting the solution" in rendered
     assert REASONING in " ".join(rendered.split())
     assert ("you can still show it" in rendered) == offers
     assert ("you do not write the solution for them" in rendered) == (not offers)
@@ -583,7 +598,8 @@ def test_the_control_group_refuses_a_solution_request_with_the_same_reasoning(
     assert (turn.mode, turn.choice) == (mode, None)
     assert turn.suggests_follow_ups
     marker = solution_choice.solution_request(data, turn)
-    assert (marker.entity_id if marker else None) == (42 if mode == "refuse" else None)
+    assert marker.entity_id == 42
+    assert marker.status == ("DETECTED" if mode == "refuse" else "NOT_DETECTED")
 
 
 @pytest.mark.parametrize(("probability", "mode"), [(0.9, "refuse"), (0.1, "normal")])
@@ -602,9 +618,9 @@ def test_the_control_group_never_gets_the_solution_from_a_click(
     assert solution_choice.context_offer(data, turn.mode) is None
 
 
-# A click on "Show the solution" in a text exercise, as Artemis serializes PyrisChatPipelineExecutionDTO.
+# A click on "Show the solution" in a programming exercise, as Artemis serializes PyrisChatPipelineExecutionDTO.
 ARTEMIS_CLICK_RUN = {
-    "chatMode": "TEXT_EXERCISE_CHAT",
+    "chatMode": "PROGRAMMING_EXERCISE_CHAT",
     "chatHistory": [
         {
             "sentAt": "2026-12-21T10:00:00Z",
@@ -620,10 +636,10 @@ ARTEMIS_CLICK_RUN = {
     "settings": {"authenticationToken": "token", "artemisBaseUrl": "http://artemis"},
     "user": {"id": 7, "langKey": "en"},
     "course": {"id": 1, "name": "Course"},
-    "textExercise": {"id": 42, "title": "Essay", "exampleSolution": "The answer"},
+    "programmingExercise": {"id": 42, "title": "Sort"},
     "answeredOffer": {
         "type": "solution-offer",
-        "chatMode": "TEXT_EXERCISE_CHAT",
+        "chatMode": "PROGRAMMING_EXERCISE_CHAT",
         "entityId": 42,
         "choices": ["TRY_MYSELF", "SHOW_SOLUTION"],
         "response": {
@@ -649,19 +665,23 @@ def test_an_artemis_request_is_read_and_the_answer_is_written_for_artemis():
         solution_outcome=turn.choice,
     ).model_dump(by_alias=True)
     assert update["solutionOutcome"] == "SHOW_SOLUTION"
-    assert update["solutionOffer"] == {
-        "type": "solution-offer",
-        "chatMode": "TEXT_EXERCISE_CHAT",
-        "entityId": 42,
-        "choices": SUMMARY_OFFER,
-        "reflectedSolutionMessageId": None,
-    }
+    assert update["solutionOffer"] is None
 
 
-def test_a_text_solution_offers_the_summary_right_away():
+def test_text_exercises_never_enter_the_study():
     data = dto([], mode=IrisChatMode.TEXT_EXERCISE)
-    assert solution_choice.context_offer(data, "solution").choices == SUMMARY_OFFER
-    assert solution_choice.context_offer(dto([]), "solution") is None
+    assert plan(data, SolutionChoiceSettings()).mode == "normal"
+    assert solution_choice.context_offer(data, "offer") is None
+
+
+def test_only_the_offer_group_can_discuss_a_delivered_solution():
+    data = dto([message("Explain the loop")])
+    data.delivered_solution_message_id = 7
+    turn = plan(data, SolutionChoiceSettings())
+    assert turn.mode == "discuss" and turn.solution_unlocked
+    assert not SolutionChoiceTurn(mode="summarize").solution_unlocked
+    data.solution_group = "CONTROL"
+    assert not plan(data, SolutionChoiceSettings()).solution_unlocked
 
 
 def test_the_run_after_an_applied_solution_acknowledges_it():
@@ -837,3 +857,71 @@ def test_applied_check_usage_survives_agent_initialization_failure(monkeypatch):
     )
 
     assert callback.fail.call_args.kwargs["tokens"] == [usage]
+
+
+@pytest.mark.parametrize("group", ["OFFER", "CONTROL"])
+def test_failed_and_unconfigured_request_checks_are_distinct_from_no(classifier, group):
+    data = dto([message("Show the solution")])
+    data.solution_group = group
+    classifier.decide_many.side_effect = TimeoutError()
+    for config, status in [
+        (CONFIG, "FAILED"),
+        (SolutionChoiceSettings(), "NOT_CONFIGURED"),
+    ]:
+        turn = plan(data, config)
+        assert turn.mode == "normal"
+        marker = solution_choice.solution_request(data, turn)
+        assert marker.model_dump(by_alias=True)["status"] == status
+    data.solution_group = None
+    assert solution_choice.solution_request(data, plan(data)) is None
+
+
+@pytest.mark.parametrize(
+    "mode,click,fetch",
+    [
+        ("solution", None, True),
+        ("solution", "SHOW_SOLUTION", False),
+        ("hint", None, False),
+        ("normal", None, False),
+    ],
+)
+def test_only_confirmed_typed_acceptance_fetches_the_reference(
+    monkeypatch, mode, click, fetch
+):
+    pipeline = ChatPipeline.__new__(ChatPipeline)
+    pipeline.chat_mode = IrisChatMode.EXERCISE
+    pipeline.event = None
+    state = MagicMock()
+    state.dto.solution_choice = click
+    state.callback.confirm_solution_choice.return_value = {"Main.java": "solution"}
+    turn = SolutionChoiceTurn(
+        mode=mode, choice="SHOW_SOLUTION" if mode == "solution" else None
+    )
+    monkeypatch.setattr(
+        "iris.pipeline.chat.chat_pipeline.plan_turn", lambda *args, **kwargs: turn
+    )
+    for check in ("should_allow_lecture_tool", "should_allow_faq_tool"):
+        monkeypatch.setattr(
+            "iris.pipeline.chat.chat_pipeline." + check, lambda *args: False
+        )
+    pipeline.prepare_state(state)
+    assert state.callback.confirm_solution_choice.call_count == int(fetch)
+    if fetch:
+        assert state.dto.programming_exercise.solution_repository == {
+            "Main.java": "solution"
+        }
+
+
+def test_decision_turns_do_not_inherit_the_general_refusal():
+    rendered = (
+        prompt_environment()
+        .get_template("chat_system_prompt.j2")
+        .render(
+            solution_decision=True,
+            solution_unlocked=False,
+            chat_mode="PROGRAMMING_EXERCISE_CHAT",
+        )
+    )
+    assert "I won't write the solution" not in rendered
+    assert "without revealing the solution in this reply" in rendered
+    assert "Explain, repeat or adapt" in render_turn_context("discuss")
