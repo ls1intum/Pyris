@@ -434,7 +434,8 @@ only the latest one; earlier messages only resolve references such as
 "show it to me anyway". If the call fails, Iris tutors as usual.
 
 Artemis decides per request whether the workflow runs (`solutionChoiceEnabled`) and which study group
-applies (`solutionArm`); see the Artemis feature toggles **Iris Solution Choice** and **Iris Solution Choice: Offer Group**.
+applies (`solutionArm`): the workflow runs only in the exercises an instructor added to the solution study in the
+exercise's settings, and Artemis assigns each student to a group by their login.
 When the probability is above 0.5 in the control group, Iris explains why trying it yourself is worthwhile
 and refuses without an offer. In the offer group, Iris writes the offer itself and the client shows two buttons. Artemis
 validates a click against the open offer and tells Iris which step follows:
