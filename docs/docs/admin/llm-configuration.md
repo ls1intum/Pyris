@@ -451,7 +451,7 @@ only the latest one; earlier messages only resolve references such as
 "show it to me anyway". If the call fails, Iris tutors as usual.
 
 Artemis sends the study group (`solutionGroup`) only for the exercises an instructor added to the solution study
-in the exercise's settings, and assigns each student to a group by their login. Without a group, Iris tutors as
+in the exercise's settings, and only for students a tutor has started, who are assigned to a group at the start. Without a group, Iris tutors as
 usual. While Iris offers or refuses the solution or follows up on it, it does not switch the chat to another
 exercise or lecture, so the workflow stays in the study exercise.
 When the probability is above 0.5 in the control group, Iris explains why trying it yourself is worthwhile
