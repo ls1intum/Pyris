@@ -14,13 +14,11 @@ This guide covers deploying Iris using Docker in both development and production
 
 ## Docker Image
 
-The production profiles under `compose/` still pull the published Pyris image from EduTelligence:
+The production profiles under `compose/` pull from `ghcr.io/ls1intum/pyris` by default. Set `PYRIS_DOCKER_TAG` to an exact published tag. Release tags use `pyris-v<VERSION>`, main builds use `pyris-main-<FULL_SHA>` and test builds use `pyris-pr<NUMBER>-<FULL_SHA>`. Check the [compatibility matrix](https://github.com/ls1intum/Pyris#artemis-compatibility) before selecting a release.
 
-```
-ghcr.io/ls1intum/edutelligence/iris:3.9
-```
-
-Choose the tag from the [Pyris compatibility matrix](https://github.com/ls1intum/Pyris#artemis-compatibility). The image is based on `python:3.13.3-slim` and runs a uvicorn server on port **8000**.
+:::warning Existing deployments
+Before updating these profiles, check your current image. If it comes from EduTelligence, set `PYRIS_IMAGE_REPOSITORY=ghcr.io/ls1intum/edutelligence/iris` in `docker.env` and pin the corresponding release tag. Do not reuse `latest` across repositories. Keep the old image and its configuration together until you have tested the replacement.
+:::
 
 ## Docker Compose Files
 
@@ -82,9 +80,10 @@ cp llm_config.example.yml llm_config.yml
 
 Edit `application.yml` with your API keys (one per Artemis installation, each with its `allowed_base_urls`) and Weaviate connection details. For the bundled database, set `weaviate.host` to `weaviate`. Run a separate Iris for every environment that holds real data and keep it in a private network, see [Network Layout](./network-layout.md). Edit `llm_config.yml` with your LLM model definitions. See [LLM Configuration](./llm-configuration.md) for model setup details and [Weaviate Setup](./weaviate-setup.md) for database options.
 
-Create a protected `docker.env` file with the variables shared by every production profile. Use absolute host paths:
+Create a protected `docker.env` file. Use absolute host paths. This example keeps EduTelligence 3.9 for Artemis 10.9.x. For a standalone build, remove the repository override and set the matching Pyris tag.
 
 ```dotenv
+PYRIS_IMAGE_REPOSITORY=ghcr.io/ls1intum/edutelligence/iris
 PYRIS_DOCKER_TAG=3.9
 PYRIS_APPLICATION_YML_FILE=/opt/Pyris/application.yml
 PYRIS_LLM_CONFIG_YML_FILE=/opt/Pyris/llm_config.yml
@@ -200,7 +199,8 @@ docker compose --env-file docker.env -f compose/pyris-production.yml down
 
 | Variable                               | Default                        | Description                                                      |
 | -------------------------------------- | ------------------------------ | ---------------------------------------------------------------- |
-| `PYRIS_DOCKER_TAG`                     | `latest`                       | Pin a published EduTelligence tag such as `3.9`                  |
+| `PYRIS_IMAGE_REPOSITORY`               | `ghcr.io/ls1intum/pyris`       | Override for an existing EduTelligence deployment                |
+| `PYRIS_DOCKER_TAG`                     | --                             | **Required.** Published tag from the selected repository         |
 | `PYRIS_APPLICATION_YML_FILE`           | --                             | **Required.** Absolute path to `application.yml` on the host     |
 | `PYRIS_LLM_CONFIG_YML_FILE`            | --                             | **Required.** Absolute path to `llm_config.yml` on the host      |
 | `PYRIS_PORT`                           | `8000`                         | Host port for Iris (production-internal compose only)            |
@@ -267,29 +267,35 @@ Monitor Weaviate's disk usage in production. Above 90% (Weaviate's default `DISK
 **Stop all services:**
 
 ```bash
-docker compose -f <compose-file> down
+docker compose --env-file docker.env -f <compose-file> down
 ```
 
 **View logs:**
 
 ```bash
-docker compose -f <compose-file> logs -f pyris-app
+docker compose --env-file docker.env -f <compose-file> logs -f pyris-app
 ```
 
-**Rebuild after code or config changes:**
+**Apply configuration changes with the published image**
+
+Pyris reads the model configuration at startup. After editing a mounted configuration file, recreate only the application. For profiles with Nginx, reload it once Pyris is healthy so it resolves the new container address.
 
 ```bash
-docker compose -f <compose-file> up --build
+unset PYRIS_DOCKER_TAG PYRIS_IMAGE_REPOSITORY
+docker compose --env-file docker.env -f <compose-file> up -d --no-build --no-deps --force-recreate pyris-app
+# Only with Nginx, after Pyris has started:
+docker compose --env-file docker.env -f <compose-file> exec -T nginx nginx -s reload
 ```
 
 ## Updating Iris
 
 To update a production deployment:
 
-1. Pull the new image tag:
+1. Update `PYRIS_DOCKER_TAG` in `docker.env`. When switching to a standalone image, remove the EduTelligence repository override. Clear any previously exported values in the same shell so Compose reads the file. Verify the resolved repository and tag before restarting.
 
 ```bash
-export PYRIS_DOCKER_TAG=<new-tag>
+unset PYRIS_DOCKER_TAG PYRIS_IMAGE_REPOSITORY
+docker compose --env-file docker.env -f compose/pyris-production.yml config --images
 ```
 
 2. Recreate the containers:

@@ -17,9 +17,9 @@ documents the shared releases. It includes EduTelligence 3.9.x for Artemis 10.9.
 
 ## Choosing an Image Tag
 
-The production profiles under `compose/` use the published Pyris images from
-`ghcr.io/ls1intum/edutelligence/iris`. Set `PYRIS_DOCKER_TAG` to an explicit
-compatible tag. See [Deployment](../admin/deployment.md) for the setup and rollback steps.
+Set `PYRIS_DOCKER_TAG` to a published tag from `ghcr.io/ls1intum/pyris` for standalone builds.
+For historical releases, set `PYRIS_IMAGE_REPOSITORY=ghcr.io/ls1intum/edutelligence/iris`
+and use the matching EduTelligence tag. See [Deployment](../admin/deployment.md#docker-image).
 
 ## Requirements
 
