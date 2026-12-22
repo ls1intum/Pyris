@@ -25,6 +25,7 @@ from iris.domain.chat.solution_choice_dto import (
 )
 from iris.domain.data.text_message_content_dto import TextMessageContentDTO
 from iris.llm.completion_arguments import CompletionArguments
+from iris.llm.errors import IncompleteModelResponse
 from iris.llm.iris_chat_model import message_text
 from iris.llm.request_handler.llm_request_handler import LlmRequestHandler
 from iris.pipeline.chat.iris_chat_mode import IrisChatMode
@@ -280,7 +281,7 @@ def _classify(dto, config, questions, local, tokens) -> dict[str, bool] | None:
     conversation = [
         {
             "role": m.sender.value,
-            "text": message_text(m)[:_MESSAGE_CHARS],
+            "text": _clip(message_text(m)),
             "isTarget": m is history[-1],
         }
         for m in history
@@ -294,6 +295,16 @@ def _classify(dto, config, questions, local, tokens) -> dict[str, bool] | None:
             "Solution classification failed; tutoring as usual", exc_info=True
         )
         return None
+
+
+def _clip(text: str) -> str:
+    """Shortens a long message to its start and end, where a question around pasted code sits."""
+    if len(text) <= _MESSAGE_CHARS:
+        return text
+    marker = "\n[...]\n"
+    head = (_MESSAGE_CHARS - len(marker)) // 2
+    tail = _MESSAGE_CHARS - len(marker) - head
+    return f"{text[:head]}{marker}{text[-tail:]}"
 
 
 def _decision_instructions(question: str) -> str:
@@ -342,17 +353,23 @@ def _classify_state(
     answers = {}
     for name, question in questions.items():
         prompt = _chat_instructions(question)
-        response = handler.chat(
-            [
-                PyrisMessage(
-                    sender=IrisMessageRole.SYSTEM,
-                    contents=[TextMessageContentDTO(textContent=prompt)],
-                ),
-                record,
-            ],
-            arguments,
-            tools=None,
-        )
+        try:
+            response = handler.chat(
+                [
+                    PyrisMessage(
+                        sender=IrisMessageRole.SYSTEM,
+                        contents=[TextMessageContentDTO(textContent=prompt)],
+                    ),
+                    record,
+                ],
+                arguments,
+                tools=None,
+            )
+        except IncompleteModelResponse as error:
+            # The truncated call is still billed; the caller's fallback handles the error.
+            if error.token_usage is not None:
+                tokens.append(error.token_usage)
+            raise
         tokens.append(response.token_usage)
         answers[name] = _chat_decision(response)
     return answers
@@ -389,6 +406,8 @@ def solution_applied(
     """
     tokens: list[TokenUsageDTO] = []
     model_id = _model_id(config, local)
+    if dto.delivered_solution_message_id is None:
+        return False, tokens
     delivered = next(
         (m for m in dto.chat_history if m.id == dto.delivered_solution_message_id),
         None,

@@ -468,6 +468,10 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
             )
             state.allow_lecture_tool = lecture_tool_future.result()
             state.allow_faq_tool = faq_tool_future.result()
+        # Tracked first, so a failing confirmation still reports the classifier usage.
+        for usage in self.solution_choice.tokens:
+            usage.pipeline = self.get_token_pipeline(state)
+            self._track_tokens(state, usage)
         if (
             self.solution_choice.choice == "SHOW_SOLUTION"
             and dto.solution_choice is None
@@ -475,9 +479,6 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
             dto.programming_exercise.solution_repository = (
                 state.callback.confirm_solution_choice()
             )
-        for usage in self.solution_choice.tokens:
-            usage.pipeline = self.get_token_pipeline(state)
-            self._track_tokens(state, usage)
 
         # Extract lecture contexts from DTO and store in state
         lecture_contexts = self._parse_lecture_context(dto)

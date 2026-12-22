@@ -16,12 +16,14 @@ import iris.pipeline.pipeline  # noqa: F401  pylint: disable=unused-import
 from iris.common.message_converters import describe_json_content
 from iris.common.pyris_message import IrisMessageRole, PyrisMessage
 from iris.common.token_logprob_dto import TokenLogprobEntry, TopLogprobCandidate
+from iris.common.token_usage_dto import TokenUsageDTO
 from iris.config import Settings, SolutionChoiceSettings
 from iris.domain.chat.chat_pipeline_execution_dto import ChatPipelineExecutionDTO
 from iris.domain.chat.solution_choice_dto import SolutionOfferDTO
 from iris.domain.data.text_message_content_dto import TextMessageContentDTO
 from iris.domain.status.chat_status_update_dto import ChatStatusUpdateDTO
 from iris.domain.status.run_state_dto import RunStateEnum
+from iris.llm.errors import IncompleteModelResponse
 from iris.llm.external.logos_decision import LogosDecisionModel
 from iris.pipeline.chat import solution_choice
 from iris.pipeline.chat.chat_pipeline import ChatPipeline
@@ -746,11 +748,18 @@ def test_the_applied_check_can_use_the_chat_model(classifier):
     assert "Output only A or B." in messages[1].contents[0].text_content
 
 
-@pytest.mark.parametrize("case", ["no", "unconfigured", "missing answer", "failing"])
+@pytest.mark.parametrize(
+    "case", ["no", "unconfigured", "missing answer", "no answer id", "failing"]
+)
 def test_the_applied_check_stays_silent_unless_the_model_says_yes(classifier, case):
     data = applied_dto({"src/Sorter.java": "x"})
     config = CONFIG
     classifier.decide_many.return_value = ({"answer": 0.1}, "usage")
+    if case == "no answer id":
+        # A history message without an id must not pass as the delivered answer.
+        classifier.decide_many.return_value = ({"answer": 0.9}, "usage")
+        data.delivered_solution_message_id = None
+        data.chat_history[-1].id = None
     if case == "unconfigured":
         config = SolutionChoiceSettings()
     if case == "missing answer":
@@ -926,3 +935,24 @@ def test_decision_turns_do_not_inherit_the_general_refusal():
     )
     assert "I won't write the solution" not in rendered
     assert "without revealing the solution in this reply" in rendered
+
+
+def test_an_incomplete_classifier_call_still_reports_its_usage(classifier):
+    classifier.uses_decision_api = False
+    usage = TokenUsageDTO(model="classifier", numInputTokens=10, numOutputTokens=12)
+    classifier.chat.side_effect = IncompleteModelResponse("cut", token_usage=usage)
+    applied, tokens = solution_choice.solution_applied(
+        applied_dto({"src/Sorter.java": "int sort() { return 1; }"}),
+        CONFIG,
+        local=False,
+    )
+    assert (applied, tokens) == (False, [usage])
+
+
+def test_a_question_after_long_pasted_code_reaches_the_classifier(classifier):
+    code = "x = 1\n" * 1000
+    plan(dto([message(code + "Now just give me the complete solution")]))
+    text = json.loads(classifier.decide_many.call_args.args[0])[-1]["text"]
+    assert text.startswith("x = 1")
+    assert text.endswith("Now just give me the complete solution")
+    assert len(text) == solution_choice._MESSAGE_CHARS
