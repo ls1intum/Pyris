@@ -213,7 +213,7 @@ func TestFailureIsLoggedWithItsCause(t *testing.T) {
 	finish(Execute(ctx, s, func() (Fields, error) { return nil, cause }))
 	for _, want := range []string{
 		"level=ERROR", "pipeline=ingestion", "run=run-", "id=17",
-		"Could not read the video.: Download failed.: GET https://video.test/a.m3u8?... 404",
+		"Could not read the video: Download failed: GET https://video.test/a.m3u8?... 404",
 		"Could not deliver Artemis update", "status=403",
 	} {
 		if !strings.Contains(log.String(), want) {

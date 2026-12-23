@@ -135,8 +135,8 @@ func (s *Service) Competencies(ctx context.Context, dto api.CompetencyExtraction
 	if competencies := api.Value(dto.CurrentCompetencies); len(competencies) > 0 {
 		lines := make([]string, len(competencies))
 		for i, competency := range competencies {
-			data, _ := json.MarshalIndent(competency, "", "    ")
-			lines[i] = string(data)
+			lines[i] = fmt.Sprintf("{\n    \"title\": %s,\n    \"description\": %s,\n    \"taxonomy\": %s\n}",
+				jsonText(competency.Title), jsonText(competency.Description), jsonText(competency.Taxonomy))
 		}
 		current = "\nHere are the current competencies in the course:\n" + strings.Join(lines, "\n\n") +
 			"\nDo not repeat these competencies.\n"

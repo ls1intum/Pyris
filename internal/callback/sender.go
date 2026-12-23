@@ -406,7 +406,7 @@ func describe(err error) string {
 	var f *failure
 	for errors.As(err, &f) && f.cause != nil {
 		err = f.cause
-		text += ": " + err.Error()
+		text = strings.TrimSuffix(text, ".") + ": " + err.Error()
 	}
 	return urlQuery.ReplaceAllString(text, "$1?...")
 }
