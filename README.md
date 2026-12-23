@@ -9,31 +9,9 @@ their programming exercises on Artemis in a pedagogically meaningful way.
 
 [Documentation](https://ls1intum.github.io/Pyris/) · [Installation](docs/docs/admin/deployment.md) · [Issues](https://github.com/ls1intum/Pyris/issues)
 
-## Table of Contents
+## Development
 
-- [Pyris](#pyris)
-  - [Artemis compatibility](#artemis-compatibility)
-  - [Features](#features)
-  - [Global Search instance ownership](#global-search-instance-ownership)
-  - [Setup](#setup)
-    - [Prerequisites](#prerequisites)
-    - [Local Development Setup](#local-development-setup)
-      - [Steps](#steps)
-      - [Testing](#testing)
-      - [Linting](#linting)
-      - [Detect Secrets](#detect-secrets)
-    - [Docker Setup](#docker-setup)
-      - [Prerequisites](#prerequisites-1)
-      - [Docker Compose Files](#docker-compose-files)
-      - [Running the Containers](#running-the-containers)
-        - [**Development Environment**](#development-environment)
-        - [**Production Environment**](#production-environment)
-          - [**Option 1: With Nginx**](#option-1-with-nginx)
-          - [**Option 2: Without Nginx**](#option-2-without-nginx)
-          - [External Weaviate](#external-weaviate)
-      - [Managing the Containers](#managing-the-containers)
-      - [Customizing Configuration](#customizing-configuration)
-  - [Troubleshooting](#troubleshooting)
+The service is written in Go. The Docker image includes the native search classifier and the media tools. See [local setup](docs/docs/developer/local-setup.md), [testing](docs/docs/developer/testing.md) and the [project structure](docs/docs/developer/project-structure.md).
 
 ## Artemis compatibility
 
@@ -90,8 +68,7 @@ For paths and commands used before the repository split, see the [EduTelligence 
 
 - **MCQ Generation**: The course and lecture chat pipelines can generate interactive multiple-choice questions when
   prompted by students. The LLM responds with a structured JSON object (`"type": "mcq"`) that Artemis renders as an
-  interactive quiz widget in the chat. This requires the corresponding Artemis client changes from the
-  `feature/iris/quiz-questions` branch.
+  interactive quiz widget in the chat.
 
 ## Global Search instance ownership
 
@@ -101,267 +78,44 @@ Artemis supplies its configured `server.url`; this is a trusted server identity,
 not a value from the student's search input. Blank or missing identity is rejected.
 Deploy callers that send this field before enabling the secured Iris endpoint.
 
-Iris API keys are not bound to an Artemis instance. A valid key is a trusted service
-credential: it can already ingest, delete and retrieve for the `base_url` it sends.
-This check restricts results to the exact URL supplied by a trusted caller. It does
-not isolate instances from a holder of a valid key or a malicious Artemis operator.
-Binding keys to instances would be a separate change to the authentication contract.
-
-Search compares this identity byte-for-byte with the existing `base_url` tags before
-processing lecture content. Weaviate's word-tokenized URL filters only narrow the
-query; they do not establish ownership. URLs are not normalized or aliased, and
-missing tags have no fallback. This change does not modify schemas, stored objects,
-IDs or vectors. Before rollout, verify each caller's actual `server.url` against its
-owned stored tags and confirm a known-owned search result. An unknown or mismatched
-identity blocks rollout and needs investigation, rather than a tag rewrite.
-
-Token-matching foreign rows can consume the configured lane-depth, metadata-join
-and expansion caps. Search expands saturated lanes within those bounds, but does
-not promise complete recall beyond them. Foreign-instance drops are logged, including
-an empty final result; that observation alone does not prove a configuration mismatch.
-Expansion visits the surviving anchors in their existing order under one raw-row
-budget per collection. The first anchor can use that budget; each lane performs at
-most the configured number of selected-anchor reads, with query counts and time logged.
+Give each installation a separate key and set its `allowed_base_urls` in the application configuration. A key with no list may act for any installation. The authorization check accepts equivalent host names, default ports and trailing slashes. The vector index uses the exact stored URL, so keep the original `server.url` when upgrading.
 
 ## Setup
 
-### Prerequisites
+### Local development
 
-- **Python 3.13**: Ensure that Python 3.13 is installed.
-
-  ```bash
-  python --version
-  ```
-
-- **Docker and Docker Compose**: Required for containerized deployment.
-
----
-
-### Local Development Setup
-
-> **Note:** If you need to modify the local Weaviate vector database setup, please refer to
-> the [Weaviate Documentation](https://weaviate.io/developers/weaviate/quickstart).
-
-#### Steps
-
-1. **Clone Pyris**
-
-   ```bash
-   git clone https://github.com/ls1intum/Pyris.git
-   cd Pyris
-   ```
-
-   Run the following commands from the repository root.
-
-2. **Install Dependencies**
-
-   Iris uses [Poetry](https://python-poetry.org/) to manage the dependencies and virtual environment.
-   To setup the virtual environment and install the dependencies, run the following command:
-
-   ```bash
-   poetry install
-   ```
-
-3. **Setup pre-commit**
-
-   The repository also uses [pre-commit](https://pre-commit.com/) to enforce code style and quality using a variety of
-   tools.
-   pre-commit is not part of the Poetry environment. Install it once as a tool, for example with
-   `pipx install pre-commit` or `brew install pre-commit`.
-   To install the pre-commit hooks, run the following command from the repository root:
-
-   ```bash
-   pre-commit install
-   ```
-
-4. **Setup your IDE**
-
-   If you use an IDE like PyCharm, you'll want to setup your interpreter to use the Poetry environment.
-   For PyCharm you can do this by following these steps:
-   1. Open the repository root as a new PyCharm project
-   2. Go to `File > Settings > Project > Python Interpreter`
-   3. Click the gear icon and select `Add...`
-   4. Select `Poetry Environment` and choose the `poetry` executable
-   5. Click `OK` and `Apply`
-   6. PyCharm should now use the Poetry environment for the project
-
-   You should also configure the IDE to use the correct source directories.
-   Not doing this may mess up the imports your IDE automatically adds in the code.
-   In PyCharm, you can do this like this:
-   1. Right-click on the `src` folder in the project view
-   2. Select `Mark Directory as > Sources Root`
-   3. This will tell PyCharm to use the `src` folder as the source root
-   4. Right-click on the `tests` folder in the project view
-   5. Select `Mark Directory as > Test Sources Root`
-   6. This will tell PyCharm to use the `tests` folder as the test source root
-   7. Now select `File > Invalidate Caches...` and click `Invalidate and Restart`
-
-5. **Create Configuration Files**
-   - **Create an Application Configuration File**
-
-     Create an `application.local.yml` file in the root directory. You can use the provided `application.example.yml`
-     as a base.
-
-     ```bash
-     cp application.example.yml application.local.yml
-     ```
-
-     **Example `application.local.yml`:**
-
-     ```yaml
-     api_keys:
-       - token: "your-secret-token"
-
-     weaviate:
-       host: "localhost"
-       port: "8001"
-       grpc_port: "50051"
-
-     env_vars:
-     ```
-
-     - **Create an LLM Config File**
-
-       Create an `llm_config.local.yml` file in the root directory. You can use the provided `llm_config.example.yml` as
-       a base.
-
-       ```bash
-       cp llm_config.example.yml llm_config.local.yml
-       ```
-
-       **Example OpenAI Configuration:**
-
-       ```yaml
-       - id: "oai-gpt-41-mini"
-         name: "GPT 4.1 Mini"
-         description: "GPT 4.1 Mini on OpenAI"
-         type: "openai_chat"
-         model: "gpt-4.1-mini"
-         api_key: "<your_openai_api_key>"
-         tools: []
-         cost_per_million_input_token: 0.4
-         cost_per_million_output_token: 1.6
-       ```
-
-       **Example Azure OpenAI Configuration:**
-
-       ```yaml
-       - id: "azure-gpt-4-omni"
-         name: "GPT 4 Omni"
-         description: "GPT 4 Omni on Azure"
-         type: "azure_chat"
-         endpoint: "<your_azure_model_endpoint>"
-         api_version: "2024-02-15-preview"
-         azure_deployment: "gpt4o"
-         model: "gpt4o"
-         api_key: "<your_azure_api_key>"
-         tools: []
-         cost_per_million_input_token: 0.4
-         cost_per_million_output_token: 1.6
-       ```
-
-       **Explanation of Configuration Parameters**
-
-       The configuration parameters are used by Pyris's capability system to select the appropriate model for a task.
-
-       **Parameter Descriptions:**
-       - `api_key`: The API key for the model.
-       - `description`: Additional information about the model.
-       - `id`: Unique identifier for the model across all models.
-       - `model`: The official name of the model as used by the vendor (e.g., "gpt-4.1", "gpt-4.1-mini").
-       - `name`: A custom, human-readable name for the model.
-       - `type`: The model type, used to select the appropriate client (e.g., `openai_chat`, `azure_chat`, `ollama`).
-       - `endpoint`: The URL to connect to the model.
-       - `api_version`: The API version to use with the model.
-       - `azure_deployment`: The deployment name of the model on Azure.
-       - `tools`: The tools supported by the model.
-       - `cost_per_million_input_token`: The cost per million input tokens for the model.
-       - `cost_per_million_output_token`: The cost per million output tokens for the model.
-
-     Iris forwards `usage.cost` as `totalCostUsd` only when
-     `usage.cost_currency` is explicitly `USD`. This includes the final usage
-     frame from Chat Completions and Responses API streams. A valid provider
-     amount, including zero, takes precedence over a configured estimate.
-
-     If the provider supplies no usable USD amount, Iris can estimate it from
-     `cost_per_million_input_token_usd`, `cost_per_million_output_token_usd`,
-     `cost_per_million_cached_input_token_usd` and
-     `cost_per_million_cache_write_input_token_usd`. Every used token class
-     needs its own rate. Cache reads and writes are subtracted from the normal
-     input count, and the existing long-context multipliers apply to these USD
-     rates. Missing prices stay unpriced.
-
-     Upgrade Pyris together with Artemis. Pyris still sends the older rate
-     fields for compatibility with previous Artemis releases.
-
-     > **Note:** Most existing pipelines in Pyris currently require the full GPT-4.1 model family to be configured.
-     > Some features require special models. Watch the logs for any warnings regarding missing models.
-
-6. **Run the Server**
-
-   Start the Pyris server:
-
-   ```bash
-   APPLICATION_YML_PATH=./application.local.yml \
-   LLM_CONFIG_PATH=./llm_config.local.yml \
-   poetry run uvicorn iris.main:app --reload
-   ```
-
-7. **Access API Documentation**
-
-   Open your browser and navigate to [http://localhost:8000/docs](http://localhost:8000/docs) to access the interactive
-   API documentation. It is served when `api_docs_enabled: true` is set in `application.local.yml`.
-
-#### Testing
-
-To run the tests, run the following command from the repository root:
+Copy `application.example.yml` and `llm_config.example.yml` to `application.local.yml` and `llm_config.local.yml`. Set an installation key and configure the provider IDs and credentials. See [model configuration](docs/docs/admin/llm-configuration.md). Check the assignments without contacting a model or database.
 
 ```bash
-poetry run pytest
+export APPLICATION_YML_PATH="$PWD/application.local.yml"
+export LLM_CONFIG_PATH="$PWD/llm_config.local.yml"
+go run ./cmd/pyris -check-config
 ```
 
-To run the tests with coverage:
+For the host build, use the Go version in `go.mod` and a local Weaviate instance. Run `go run ./cmd/pyris -host 127.0.0.1`. The host build without `-tags=intent_onnx` uses the fallback that allows global search answers for every query. For the native classifier and media processing, use the Docker profile below.
+
+### API changes
+
+Edit [the OpenAPI contract](api/openapi.json) and run `go generate ./internal/api`. Commit the document and generated bindings together. Artemis uses the same document to generate its Spring HTTP interface. See [domain models](docs/docs/developer/domain-models.md) for the update procedure.
+
+### Tests
 
 ```bash
-poetry run coverage run -m pytest # Run the tests
-poetry run coverage html # Generate the coverage report in HTML
-```
-
-#### Updating dependencies
-
-Regenerate `poetry.lock` with Poetry and `docs/package-lock.json` with npm.
-The docs pin every entry in `overrides` to an exact version because Renovate
-updates an overridden package's lock entry through an explicit npm install. npm
-rejects a range override when the temporary direct dependency has a different
-spec, even if that version satisfies the range (`EOVERRIDE`). Keep every
-override exact when updating it; do not remove the security overrides or bypass
-npm validation. Dependabot does not update overrides, so Renovate moves them.
-
-#### Linting
-
-To lint the code, you can use pre-commit. Run the following command from the repository root:
-
-```bash
+go test -race -cover ./...
+go vet ./...
 pre-commit run --all-files
 ```
 
-This will run all the pre-commit hooks on all files in the repository.
-
-#### Detect Secrets
-
-To manually scan all Iris files in the repository for secrets, run the following command from the repository root:
+The following tests use synthetic data, the pinned Python reference and disposable Weaviate databases. They need no provider credentials.
 
 ```bash
-git ls-files -z | xargs -0 detect-secrets-hook --baseline .secrets.baseline
+export COMPOSE_FILE=integration/compose.yml
+export COMPOSE_PROJECT_NAME=pyris-compat
+docker compose run --build --rm --use-aliases parity
+docker compose run --build --rm checks
+docker compose --profile checks down -v
+unset COMPOSE_FILE COMPOSE_PROJECT_NAME
 ```
-
-To add all current secrets to the `.secrets.baseline` file, run the following command from the repository root:
-
-```bash
-git ls-files -z | xargs -0 detect-secrets scan --baseline .secrets.baseline
-```
-
----
 
 ### Docker Setup
 
@@ -519,43 +273,7 @@ See [external Weaviate setup](docs/docs/admin/weaviate-setup.md#mode-2-external-
   Modify configuration files as needed:
   - **Pyris Configuration**: Update `application.yml` and `llm_config.yml`.
     - `application.yml` must include an `llm_configuration` section that maps pipeline `implementation_id`s to variant IDs and roles with `local`/`cloud` LLM IDs (matching `llm_config.yml` `id`). Use `application.example.yml` as a template.
-    - Bulk-replace an LLM ID across all `llm_configuration` entries:
-
-      ```bash
-      # adjust these three values
-      export APP_YML=application.yml
-      export OLD_MODEL=gpt-4.1-mini
-      export NEW_MODEL=gpt-4o-mini
-
-      python - <<'PY'
-      import os
-      import pathlib
-      import yaml
-
-      path = pathlib.Path(os.environ["APP_YML"])
-      old = os.environ["OLD_MODEL"]
-      new = os.environ["NEW_MODEL"]
-
-      data = yaml.safe_load(path.read_text(encoding="utf-8"))
-      llm_cfg = data.get("llm_configuration", {})
-
-      def walk(node):
-          if isinstance(node, dict):
-              return {k: walk(v) for k, v in node.items()}
-          if isinstance(node, list):
-              return [walk(v) for v in node]
-          if isinstance(node, str) and node == old:
-              return new
-          return node
-
-      data["llm_configuration"] = walk(llm_cfg)
-      path.write_text(
-          yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
-          encoding="utf-8",
-      )
-      print(f"Replaced {old} -> {new} in {path}")
-      PY
-      ```
+    - After changing a model ID, update every role that points to it and run `go run ./cmd/pyris -check-config` with both configuration paths set.
 
   - **Weaviate Configuration**: Adjust settings in `compose/weaviate.yml`.
   - **Nginx Configuration**: Modify Nginx settings in `compose/nginx.yml` and related config files.

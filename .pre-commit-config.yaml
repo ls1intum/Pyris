@@ -6,6 +6,8 @@ repos:
     rev: v5.0.0
     hooks:
       - id: check-added-large-files
+        # The compressed language profiles are embedded in the binary.
+        exclude: ^internal/language/profiles\.json\.gz$
       - id: check-ast
       - id: check-case-conflict
       - id: check-merge-conflict
@@ -26,17 +28,12 @@ repos:
     rev: 8.0.1
     hooks:
       - id: isort
+        args: ["--profile", "black"]
 
   - repo: https://github.com/pycqa/flake8
     rev: 7.3.0
     hooks:
       - id: flake8
-
-  - repo: https://github.com/PyCQA/bandit
-    rev: 1.9.4
-    hooks:
-      - id: bandit
-        args: [-c, pyproject.toml]
 
   - repo: https://github.com/Yelp/detect-secrets
     rev: v1.5.0
@@ -48,22 +45,13 @@ repos:
     rev: v3.6.2
     hooks:
       - id: prettier
-        exclude: "^docker/"
+        # Prompt and reference fixtures preserve exact text. go generate owns the server.
+        exclude: "^(docker/|internal/|api/openapi.json|models/global_search_intent/onnx/)"
 
   - repo: local
     hooks:
-      - id: pylint
-        name: pylint
-        entry: poetry run pylint
+      - id: gofmt
+        name: gofmt
+        entry: gofmt -w
         language: system
-        types: [python]
-        args: [
-            "-rn", # Only display messages
-            "-sn", # Don't display the score
-          ]
-
-      # - id: mypy
-      #   name: mypy
-      #   entry: poetry run mypy
-      #   language: system
-      #   types: [python]
+        types: [go]

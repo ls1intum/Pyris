@@ -1,22 +1,18 @@
 version: 2
 updates:
-  - package-ecosystem: "pip"
+  - package-ecosystem: "gomod"
     directory: "/"
     schedule:
       interval: "weekly"
-    # Langfuse SDK 4+ drops
-    # update_current_trace and SDK 5 needs a newer Langfuse server, and
-    # weaviate-client 4.x requires protobuf below 7.
-    ignore:
-      - dependency-name: "langfuse"
-        versions: [">=4"]
-      - dependency-name: "protobuf"
-        versions: [">=7"]
     groups:
-      iris-python-dependencies:
+      pyris-go-dependencies:
         applies-to: version-updates
         patterns:
           - "*"
+  - package-ecosystem: "pip"
+    directory: "/models/global_search_intent"
+    schedule:
+      interval: "weekly"
   - package-ecosystem: "npm"
     directory: "/docs"
     schedule:

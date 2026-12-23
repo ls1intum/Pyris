@@ -1,0 +1,616 @@
+[
+  {
+    "template": "chat_system_prompt",
+    "name": "course without retrieval",
+    "data": {
+      "chat_mode": "COURSE_CHAT",
+      "support_level": "moderate",
+      "user_language": "en",
+      "custom_instructions": "",
+      "course_name": "Algorithms & Data Structures",
+      "allow_lecture_tool": false,
+      "allow_faq_tool": false,
+      "has_exercises": false,
+      "lecture_name": "",
+      "can_point_out_in_combined_view": false,
+      "exercise_title": "",
+      "problem_statement": "",
+      "programming_language": "",
+      "exercise_id": 0,
+      "start_date": "",
+      "end_date": "",
+      "local_model": false
+    },
+    "sha256": "f4890fedd76aa7c2ce23f95b4a1b35dbed1c747bfa42b8a829804604d9d948d0"
+  },
+  {
+    "template": "chat_system_prompt",
+    "name": "course with all material",
+    "data": {
+      "chat_mode": "COURSE_CHAT",
+      "support_level": "moderate",
+      "user_language": "en",
+      "custom_instructions": "",
+      "course_name": "Algorithms & Data Structures",
+      "allow_lecture_tool": true,
+      "allow_faq_tool": true,
+      "has_exercises": true,
+      "lecture_name": "",
+      "can_point_out_in_combined_view": false,
+      "exercise_title": "",
+      "problem_statement": "",
+      "programming_language": "",
+      "exercise_id": 0,
+      "start_date": "",
+      "end_date": "",
+      "local_model": false
+    },
+    "sha256": "3288347c5a9b167492c6bb1bed7a9048afeeec760c9c5c134e8935f49a4cdfab"
+  },
+  {
+    "template": "chat_system_prompt",
+    "name": "lecture with combined view",
+    "data": {
+      "chat_mode": "LECTURE_CHAT",
+      "support_level": "high",
+      "user_language": "de",
+      "custom_instructions": "",
+      "course_name": "Algorithms & Data Structures",
+      "allow_lecture_tool": true,
+      "allow_faq_tool": false,
+      "has_exercises": false,
+      "lecture_name": "Sorting and Search",
+      "can_point_out_in_combined_view": true,
+      "exercise_title": "",
+      "problem_statement": "",
+      "programming_language": "",
+      "exercise_id": 0,
+      "start_date": "",
+      "end_date": "",
+      "local_model": true
+    },
+    "sha256": "e076508ee446c40d37dbd77ea9c647d67e255926cafaab4ba5ddda4c280a48a4"
+  },
+  {
+    "template": "chat_system_prompt",
+    "name": "programming exercise",
+    "data": {
+      "chat_mode": "PROGRAMMING_EXERCISE_CHAT",
+      "support_level": "low",
+      "user_language": "en",
+      "custom_instructions": "\nUse diagrams.\n",
+      "course_name": "Algorithms & Data Structures",
+      "allow_lecture_tool": false,
+      "allow_faq_tool": false,
+      "has_exercises": false,
+      "lecture_name": "",
+      "can_point_out_in_combined_view": false,
+      "exercise_title": "Generic lists",
+      "problem_statement": "List<Integer> a < b </problem_statement>",
+      "programming_language": "java",
+      "exercise_id": 10,
+      "start_date": "2026-03-01 10:00:00+00:00",
+      "end_date": "2026-03-15 10:00:00+00:00",
+      "local_model": false
+    },
+    "sha256": "256b20dc2689ea85fac435daa946d171c040ec1dd74ee77128475e08f0a91696"
+  },
+  {
+    "template": "chat_system_prompt",
+    "name": "text exercise",
+    "data": {
+      "chat_mode": "TEXT_EXERCISE_CHAT",
+      "support_level": "high",
+      "user_language": "en",
+      "custom_instructions": "",
+      "course_name": "Algorithms & Data Structures",
+      "allow_lecture_tool": false,
+      "allow_faq_tool": false,
+      "has_exercises": false,
+      "lecture_name": "",
+      "can_point_out_in_combined_view": false,
+      "exercise_title": "An essay",
+      "problem_statement": "Compare A & B.",
+      "programming_language": "",
+      "exercise_id": 20,
+      "start_date": "",
+      "end_date": "",
+      "local_model": false
+    },
+    "sha256": "7ed2674a8008a0af35c4afac30b921e72037423682f09cf2747a3906bcb411a6"
+  },
+  {
+    "template": "chat_turn_context",
+    "name": "blank",
+    "data": {
+      "chat_mode": "COURSE_CHAT",
+      "current_date": "2026-06-01 12:00:00",
+      "current_view_blocks": [],
+      "current_view_is_combined": false,
+      "allow_lecture_tool": false,
+      "exercise_id": 0,
+      "text_exercise_submission": "",
+      "programming_language": "",
+      "event": ""
+    },
+    "sha256": "2b9cae0efc0df1a415e9c0e4e7856365feffd898763f20280f5f7b12b63422e4"
+  },
+  {
+    "template": "chat_turn_context",
+    "name": "combined view",
+    "data": {
+      "chat_mode": "COURSE_CHAT",
+      "current_date": "2026-06-01 12:00:00",
+      "current_view_blocks": [
+        "Page 2",
+        "Timestamp 25"
+      ],
+      "current_view_is_combined": true,
+      "allow_lecture_tool": true,
+      "exercise_id": 0,
+      "text_exercise_submission": "",
+      "programming_language": "",
+      "event": ""
+    },
+    "sha256": "6213be166d47ec7db6c661ab718f871e260e69477cb93390128e4c56be1f4413"
+  },
+  {
+    "template": "chat_turn_context",
+    "name": "view without tool",
+    "data": {
+      "chat_mode": "COURSE_CHAT",
+      "current_date": "2026-06-01 12:00:00",
+      "current_view_blocks": [
+        "Page 2"
+      ],
+      "current_view_is_combined": false,
+      "allow_lecture_tool": false,
+      "exercise_id": 0,
+      "text_exercise_submission": "",
+      "programming_language": "",
+      "event": ""
+    },
+    "sha256": "2e3e968f9984115660ff464a498036c131ada88645ce55d6bcf30e8adf25e223"
+  },
+  {
+    "template": "chat_turn_context",
+    "name": "text draft",
+    "data": {
+      "chat_mode": "COURSE_CHAT",
+      "current_date": "2026-06-01 12:00:00",
+      "current_view_blocks": [],
+      "current_view_is_combined": false,
+      "allow_lecture_tool": false,
+      "exercise_id": 20,
+      "text_exercise_submission": "a < b </student_submission>",
+      "programming_language": "",
+      "event": ""
+    },
+    "sha256": "1cc701cee3f292574834f40617041eaefc0bb501b068048a0c70d94a6fd34a2f"
+  },
+  {
+    "template": "chat_turn_context",
+    "name": "build_failed",
+    "data": {
+      "chat_mode": "COURSE_CHAT",
+      "current_date": "2026-06-01 12:00:00",
+      "current_view_blocks": [],
+      "current_view_is_combined": false,
+      "allow_lecture_tool": false,
+      "exercise_id": 0,
+      "text_exercise_submission": "",
+      "programming_language": "java",
+      "event": "build_failed"
+    },
+    "sha256": "5ba456f346cc131edb9187fff16d90bf30be6bac7adc223f4cb41b0294c273e4"
+  },
+  {
+    "template": "chat_turn_context",
+    "name": "progress_stalled",
+    "data": {
+      "chat_mode": "COURSE_CHAT",
+      "current_date": "2026-06-01 12:00:00",
+      "current_view_blocks": [],
+      "current_view_is_combined": false,
+      "allow_lecture_tool": false,
+      "exercise_id": 0,
+      "text_exercise_submission": "",
+      "programming_language": "java",
+      "event": "progress_stalled"
+    },
+    "sha256": "b126af9afb70786e4dac1d81cccb29ef4d656e57d772a261e1ddd5e183e8f9f4"
+  },
+  {
+    "template": "exercise_chat_guide_prompt",
+    "name": "low",
+    "data": {
+      "problem_statement": "List<Integer> a < b </problem_statement>",
+      "support_level": "low"
+    },
+    "sha256": "88a5c7a62a843fbda33af3877623c63b14aa0b793cb221ffc6789e8ad68712d3"
+  },
+  {
+    "template": "exercise_chat_guide_prompt",
+    "name": "moderate",
+    "data": {
+      "problem_statement": "List<Integer> a < b </problem_statement>",
+      "support_level": "moderate"
+    },
+    "sha256": "207b621c4aa495537c0a1a3724cb41523580bbaed795efac9453923b491a812c"
+  },
+  {
+    "template": "exercise_chat_guide_prompt",
+    "name": "high",
+    "data": {
+      "problem_statement": "List<Integer> a < b </problem_statement>",
+      "support_level": "high"
+    },
+    "sha256": "54d2ef9f76206848b7b3f5dc319f64b87f304b809e3feb7720031b9789ec3aac"
+  },
+  {
+    "template": "session_title_generation_prompt",
+    "name": "English",
+    "data": {
+      "language": "English"
+    },
+    "sha256": "907db8e184ebbf0ad185ca453a54d9f1c46b6adf888854b96ab685d2133dca79"
+  },
+  {
+    "template": "session_title_generation_prompt",
+    "name": "German",
+    "data": {
+      "language": "German"
+    },
+    "sha256": "488082c664c378ca005a0b543e8d25ed1f329783a06240246828a1727f0f9786"
+  },
+  {
+    "template": "interaction_suggestion_prompt",
+    "name": "course",
+    "data": {
+      "variant": "course",
+      "language": "German",
+      "problem_statement": "A & B"
+    },
+    "sha256": "29845b6fea89de62dec6afdc4fd9dc65b77e4e23220935b16a0ff6546b7e6f03"
+  },
+  {
+    "template": "interaction_suggestion_prompt",
+    "name": "exercise",
+    "data": {
+      "variant": "exercise",
+      "language": "German",
+      "problem_statement": "A & B"
+    },
+    "sha256": "30a7a1c9202acb55c6b6689c99463af662a93382dd96878a90cf7a42c831597c"
+  },
+  {
+    "template": "mcq_generation_prompt",
+    "name": "without materials",
+    "data": {
+      "language": "English",
+      "command": "one question",
+      "chat_history_text": "",
+      "lecture_content": ""
+    },
+    "sha256": "15c9b7d94cae512cc8b68ae10466d49f7f3eb2f5bb7b18d83127a876c07e976d"
+  },
+  {
+    "template": "mcq_generation_prompt",
+    "name": "lecture material and history",
+    "data": {
+      "language": "German",
+      "command": "one question",
+      "chat_history_text": "user: Recursion",
+      "lecture_content": "Lecture: Week 1, Unit: Recursion\n---\nrecursive calls\n---"
+    },
+    "sha256": "0d0b8e6ace4b4dcb9fd65f3bd55169034ac8390057f7c31620dae8370fb0dc1c"
+  },
+  {
+    "template": "autonomous_tutor_system_prompt",
+    "name": "text exercise",
+    "data": {
+      "allow_lecture_tool": false,
+      "allow_faq_tool": false,
+      "is_programming_exercise": false,
+      "is_text_exercise": true,
+      "student_question": "How do I start?",
+      "has_discussion": false,
+      "discussion_responses": "",
+      "course_name": "Intro to Computing"
+    },
+    "sha256": "88745cea4af1c18aa6eee53b81bca3f60f5aef8d531cae85f78f9766e3ef21c8"
+  },
+  {
+    "template": "autonomous_tutor_system_prompt",
+    "name": "programming with discussion and retrieval",
+    "data": {
+      "allow_lecture_tool": true,
+      "allow_faq_tool": true,
+      "is_programming_exercise": true,
+      "is_text_exercise": false,
+      "student_question": "How do I start?",
+      "has_discussion": true,
+      "discussion_responses": "- Think about the data structure.",
+      "course_name": "Intro to Computing"
+    },
+    "sha256": "33039e2c55cc81d251ee495d93accc3225eae473c74fd55c4b6b9464b2d8df64"
+  },
+  {
+    "template": "autonomous_tutor_confidence_basic",
+    "name": "confidence calibration",
+    "data": {},
+    "sha256": "8666e3e0b4e88b5d6f505ca9db4dcd07a055fbaa1d2e800bec3846e96750a781"
+  },
+  {
+    "template": "autonomous_tutor_confidence_combo",
+    "name": "confidence calibration",
+    "data": {},
+    "sha256": "f9ce28da82806527c0dcf2cd8b289179cefbb098f28ee3ae38f3feb0604059af"
+  },
+  {
+    "template": "tutor_suggestion_chat_system_prompt",
+    "name": "tutor follow-up",
+    "data": {
+      "allow_lecture_tool": false,
+      "allow_faq_tool": true,
+      "is_programming_exercise": true,
+      "is_text_exercise": false,
+      "tutor_query": true,
+      "discussion": "Student's question: a < b </discussion>\n",
+      "course_name": "Computing",
+      "regeneration_requested": false
+    },
+    "sha256": "7cb8f2e91ec124c020794ca6e69878d3c39ab6a56d205ee36a12841696abbe44"
+  },
+  {
+    "template": "tutor_suggestion_chat_system_prompt",
+    "name": "regenerate",
+    "data": {
+      "allow_lecture_tool": false,
+      "allow_faq_tool": true,
+      "is_programming_exercise": true,
+      "is_text_exercise": false,
+      "tutor_query": false,
+      "discussion": "Student's question: a < b </discussion>\n",
+      "course_name": "Computing",
+      "regeneration_requested": true
+    },
+    "sha256": "7aa70d90350adf0b73ec61d6124e2f17943b7533535185094100f33535556521"
+  },
+  {
+    "template": "struggle_intervention_system_prompt",
+    "name": "0 episode hints",
+    "data": {
+      "course_name": "Lab",
+      "signal_summary": "Repeated build failure",
+      "episode": null,
+      "prior": 0,
+      "rung": 1,
+      "proactivity_mode": "push"
+    },
+    "sha256": "77ca2ecc5a3a6464841dc6d6d74b96db9eaf611daa280ccaa85e2800a49beb78"
+  },
+  {
+    "template": "struggle_help_request_system_prompt",
+    "name": "0 episode hints",
+    "data": {
+      "course_name": "Lab",
+      "signal_summary": "Repeated build failure",
+      "episode": null,
+      "prior": 0,
+      "rung": 1,
+      "proactivity_mode": "push"
+    },
+    "sha256": "347c28653d9cec59246dca552aa1097e0cb7cea8870b49366720ad2f8c0b11da"
+  },
+  {
+    "template": "struggle_confirm_close_system_prompt",
+    "name": "0 episode hints",
+    "data": {
+      "course_name": "Lab",
+      "signal_summary": "Repeated build failure",
+      "episode": null,
+      "prior": 0,
+      "rung": 1,
+      "proactivity_mode": "push"
+    },
+    "sha256": "ccea39ae9ea7a3c59402a1505e8d63675f2d0ea85503a3263fb00b271830085b"
+  },
+  {
+    "template": "struggle_intervention_system_prompt",
+    "name": "1 episode hints",
+    "data": {
+      "course_name": "Lab",
+      "signal_summary": "Repeated build failure",
+      "episode": {
+        "hints": [
+          {
+            "level": "C",
+            "at_session_s": 34.5,
+            "text": "Compare the two cases."
+          }
+        ]
+      },
+      "prior": 1,
+      "rung": 2,
+      "proactivity_mode": "pull"
+    },
+    "sha256": "48fe7a85419df4e49f236ba2ad35cf7b122e8455c04b93f8a2bedcaf30d097c1"
+  },
+  {
+    "template": "struggle_help_request_system_prompt",
+    "name": "1 episode hints",
+    "data": {
+      "course_name": "Lab",
+      "signal_summary": "Repeated build failure",
+      "episode": {
+        "hints": [
+          {
+            "level": "C",
+            "at_session_s": 34.5,
+            "text": "Compare the two cases."
+          }
+        ]
+      },
+      "prior": 1,
+      "rung": 2,
+      "proactivity_mode": "pull"
+    },
+    "sha256": "9faac69ae4484b8e822054f7c2ffb3a6a28fa806db24d2926d060c3a3b69806d"
+  },
+  {
+    "template": "struggle_confirm_close_system_prompt",
+    "name": "1 episode hints",
+    "data": {
+      "course_name": "Lab",
+      "signal_summary": "Repeated build failure",
+      "episode": {
+        "hints": [
+          {
+            "level": "C",
+            "at_session_s": 34.5,
+            "text": "Compare the two cases."
+          }
+        ]
+      },
+      "prior": 1,
+      "rung": 2,
+      "proactivity_mode": "pull"
+    },
+    "sha256": "c8f2733f4ab68b2ec6c7cec3924ae2393c8e6713f6fff23c5ed9b840d08265d0"
+  },
+  {
+    "template": "struggle_intervention_system_prompt",
+    "name": "2 episode hints",
+    "data": {
+      "course_name": "Lab",
+      "signal_summary": "Repeated build failure",
+      "episode": {
+        "hints": [
+          {
+            "level": "C",
+            "at_session_s": 34.5,
+            "text": "Compare the two cases."
+          },
+          {
+            "level": "F",
+            "at_session_s": 50.25,
+            "text": "Trace the loop from the last item."
+          }
+        ]
+      },
+      "prior": 2,
+      "rung": 2,
+      "proactivity_mode": "push"
+    },
+    "sha256": "8cba2fe3d7610273948ac9fbc497993deee0c6800e6fb6ccfe93b1b07e811ae8"
+  },
+  {
+    "template": "struggle_help_request_system_prompt",
+    "name": "2 episode hints",
+    "data": {
+      "course_name": "Lab",
+      "signal_summary": "Repeated build failure",
+      "episode": {
+        "hints": [
+          {
+            "level": "C",
+            "at_session_s": 34.5,
+            "text": "Compare the two cases."
+          },
+          {
+            "level": "F",
+            "at_session_s": 50.25,
+            "text": "Trace the loop from the last item."
+          }
+        ]
+      },
+      "prior": 2,
+      "rung": 3,
+      "proactivity_mode": "push"
+    },
+    "sha256": "2bc31feaa0352eae992ea2f3afa2978a838340f3931527d42bffe0736f08edae"
+  },
+  {
+    "template": "struggle_confirm_close_system_prompt",
+    "name": "2 episode hints",
+    "data": {
+      "course_name": "Lab",
+      "signal_summary": "Repeated build failure",
+      "episode": {
+        "hints": [
+          {
+            "level": "C",
+            "at_session_s": 34.5,
+            "text": "Compare the two cases."
+          },
+          {
+            "level": "F",
+            "at_session_s": 50.25,
+            "text": "Trace the loop from the last item."
+          }
+        ]
+      },
+      "prior": 2,
+      "rung": 2,
+      "proactivity_mode": "push"
+    },
+    "sha256": "451a561cdeaee36dfc8ac74daf9d679b12ef26f920805bf70fa8fa34c036d64c"
+  },
+  {
+    "template": "rewriting_faq",
+    "name": "format arguments",
+    "data": {
+      "rewritten_text": "Where is the lab? {here}"
+    },
+    "sha256": "6d96925306992f9275f377280d7889963a9ed9889a20150a652e59bda3e1ea17"
+  },
+  {
+    "template": "rewriting_problem_statement",
+    "name": "format arguments",
+    "data": {
+      "rewritten_text": "List<T> < comparison"
+    },
+    "sha256": "aba2ef9151b0ed396e1a3cc21f072173a3f4445d6a8bc998f8f6a4f7a3e102f4"
+  },
+  {
+    "template": "rewriting_consistency",
+    "name": "format arguments",
+    "data": {
+      "faqs": "[]",
+      "final_result": "Answer."
+    },
+    "sha256": "6a238dcf0b083ec51381c3db8f45727dadc15ff582d2e4e19801997f365cc127"
+  },
+  {
+    "template": "inconsistency_solver",
+    "name": "format arguments",
+    "data": {
+      "problem_statement": "Sort a list",
+      "file_path": "Lists.java",
+      "template_file": "// TODO",
+      "solution_file": "return sorted;"
+    },
+    "sha256": "206cc8c09d1f94be8aa5f9b88a462377921b7024626dd144a1cc7e11a5a93b7b"
+  },
+  {
+    "template": "inconsistency_prettify",
+    "name": "format arguments",
+    "data": {
+      "problem_statement": "Sort a list",
+      "consistency_issues": "Missing empty list case."
+    },
+    "sha256": "c13af1fb51ab6510e094f1860708de4a7befa013fc2fd3c10b772c70a4ca63fa"
+  },
+  {
+    "template": "competency_extraction",
+    "name": "format arguments",
+    "data": {
+      "taxonomy_list": "APPLY, ANALYZE",
+      "course_description": "Algorithms",
+      "max_n": 4,
+      "current_competencies": ""
+    },
+    "sha256": "9a82c1ccf6f08694bbc569ac6c06fd6958e09024fe87bbdba07138ae80c56e94"
+  }
+]

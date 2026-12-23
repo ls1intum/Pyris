@@ -1,0 +1,38 @@
+- &chat
+  id: chat
+  type: openai_chat
+  model: chat
+  base_url: http://parity:19091/v1
+  api_key: fixture # pragma: allowlist secret
+  request_timeout_seconds: 10
+  cost_per_million_input_token: 2
+  cost_per_million_output_token: 4
+  cost_per_million_cached_input_token: 1
+- &responses
+  <<: *chat
+  id: chat-responses
+  model: chat-responses
+  use_responses_api: true
+  supports_reasoning_effort: true
+  reasoning_effort: low
+- { <<: *chat, id: tutor, model: tutor }
+- { <<: *responses, id: tutor-responses, model: tutor-responses }
+- { <<: *chat, id: autonomous, model: autonomous }
+- { <<: *chat, id: struggle, model: struggle }
+- { <<: *chat, id: competencies, model: competencies }
+- { <<: *chat, id: rewrite, model: rewrite }
+- { <<: *chat, id: check, model: check }
+- { <<: *chat, id: slides, model: slides }
+- { <<: *chat, id: questions, model: questions }
+- { <<: *chat, id: title, model: title }
+- { <<: *chat, id: search, model: search }
+- id: embed
+  type: openai_embedding
+  model: embed
+  base_url: http://parity:19091/v1
+  api_key: fixture # pragma: allowlist secret
+- id: rank
+  type: vllm_rerank
+  model: rank
+  base_url: http://parity:19091/v1
+  api_key: fixture # pragma: allowlist secret

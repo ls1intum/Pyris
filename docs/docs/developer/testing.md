@@ -4,176 +4,43 @@ title: Testing
 
 # Testing
 
-This page covers how to run tests, check code quality, and work with the existing test infrastructure in Iris.
+## Go tests
 
-## Running Tests
-
-Iris uses [pytest](https://docs.pytest.org/) for testing. Run the full test suite from the `iris/` directory:
+From the repository root, run the unit tests and static checks.
 
 ```bash
-poetry run pytest
-```
-
-To run with verbose output:
-
-```bash
-poetry run pytest -v
-```
-
-To run a specific test file:
-
-```bash
-poetry run pytest tests/test_session_title_generation_pipeline.py -v
-```
-
-### Code Coverage
-
-Generate a coverage report:
-
-```bash
-poetry run coverage run -m pytest     # Run tests with coverage tracking
-poetry run coverage html              # Generate HTML report in htmlcov/
-poetry run coverage report            # Print summary to terminal
-```
-
-Coverage is configured in `pyproject.toml`:
-
-```toml
-[tool.coverage.run]
-branch = true
-source = ["src"]
-dynamic_context = "test_function"
-
-[tool.coverage.report]
-show_missing = true
-```
-
-## Test Structure
-
-The test directory currently has minimal coverage:
-
-```
-tests/
-├── __init__.py
-├── test_dummy.py                              # Basic smoke test
-└── test_session_title_generation_pipeline.py  # Session title pipeline tests
-```
-
-:::note
-Test coverage is an area for improvement. When adding new features, please add corresponding tests.
-:::
-
-## Linting and Code Quality
-
-Iris uses several tools for code quality, configured in `pyproject.toml` and enforced via pre-commit hooks.
-
-### Black (Code Formatter)
-
-[Black](https://black.readthedocs.io/) enforces consistent code formatting:
-
-```bash
-poetry run black src/ tests/
-```
-
-To check without modifying files:
-
-```bash
-poetry run black --check src/ tests/
-```
-
-### isort (Import Sorter)
-
-[isort](https://pycqa.github.io/isort/) sorts and organizes imports:
-
-```bash
-poetry run isort src/ tests/
-```
-
-Configuration in `pyproject.toml`:
-
-```toml
-[tool.isort]
-profile = "black"
-multi_line_output = 3
-```
-
-The `profile = "black"` setting ensures isort's output is compatible with Black's formatting.
-
-### Pylint (Static Analysis)
-
-[Pylint](https://pylint.readthedocs.io/) catches bugs, enforces coding standards, and detects code smells:
-
-```bash
-poetry run pylint src/iris/
-```
-
-### Additional Tools
-
-| Tool               | Purpose                              | Command                               |
-| ------------------ | ------------------------------------ | ------------------------------------- |
-| **mypy**           | Static type checking                 | `poetry run mypy src/`                |
-| **bandit**         | Security linting                     | `poetry run bandit -r src/ -x tests/` |
-| **yamllint**       | YAML file linting                    | `poetry run yamllint *.yml`           |
-| **autoflake**      | Remove unused imports                | `poetry run autoflake --check src/`   |
-| **detect-secrets** | Prevent secrets from being committed | See below                             |
-
-### Detect Secrets
-
-Scan all tracked files for accidentally committed secrets:
-
-```bash
-git ls-files -z | xargs -0 detect-secrets-hook --baseline .secrets.baseline
-```
-
-To update the baseline with current (known/accepted) secrets:
-
-```bash
-git ls-files -z | xargs -0 detect-secrets scan --baseline .secrets.baseline
-```
-
-## Pre-commit Hooks
-
-The pre-commit framework runs all quality checks automatically before each commit. Install the hooks from the repository root.
-
-```bash
-pre-commit install
-```
-
-To run all hooks manually on all files:
-
-```bash
+go test -race -cover ./...
+go vet ./...
+go mod tidy -diff
+go generate ./internal/api
+git diff --exit-code -- internal/api/api.gen.go
 pre-commit run --all-files
 ```
 
-This executes Black, isort, Pylint, detect-secrets, and other configured hooks. Pre-commit configuration is defined in `.pre-commit-config.yaml` at the repository root.
+Tests live beside the package they exercise. Use `go test -run TestClaim -v ./internal/worker` to run the matching worker cases. Tests that need disposable databases or native model files run in the Docker stack below.
 
-## Writing New Tests
+## Compatibility tests
 
-When adding tests:
+The compatibility suite runs the Go image and a Python release pinned by digest against a shared Weaviate index. A local HTTP server supplies synthetic model responses, receives signed run callbacks and answers worker requests. The test network has no route to a live provider. Building the images requires access to the registries and model archives.
 
-1. Place test files in the `tests/` directory.
-2. Name test files with the `test_` prefix (e.g., `test_my_pipeline.py`).
-3. Name test functions with the `test_` prefix.
-4. Use pytest fixtures for shared setup.
+Run these commands from the repository root. The `--use-aliases` flag lets both services reach the test process by its Compose service name.
 
-### Example Test
-
-```python
-from iris.pipeline.session_title_generation_pipeline import (
-    SessionTitleGenerationPipeline,
-)
-
-def test_session_title_generation():
-    """Test that session title generation produces a non-empty result."""
-    pipeline = SessionTitleGenerationPipeline()
-    result = pipeline(
-        current_session_title="",
-        recent_messages=["User: How do I use sorting?", "Assistant: Here's how..."],
-        user_language="en",
-    )
-    assert result is not None
+```bash
+export COMPOSE_FILE=integration/compose.yml
+export COMPOSE_PROJECT_NAME=pyris-compat
+docker compose run --build --rm --use-aliases parity
+docker compose run --build --rm checks
+docker compose --profile checks down -v
 ```
 
-:::tip
-Since Iris relies heavily on external services (LLMs, Weaviate), consider mocking these dependencies in unit tests. Use `unittest.mock.patch` or pytest's `monkeypatch` fixture to replace LLM calls and database operations.
-:::
+Use the last command after a failure too. It removes the test containers and prediction fixtures. The tests publish no host ports.
+
+The `parity` run compares the route surface, authentication, error locations, variants, final pipeline results, token charges and the requests that both services send to chat models. The model server in the test rejects message parts that OpenAI rejects, for both provider protocols. It checks ordered streaming updates and verifies lecture and FAQ records in both directions. It also checks deliberate differences, including the FAQ state endpoint and tutor requests without a chat mode.
+
+The `checks` run compares token IDs, attention masks, numeric scores and decisions for the training corpus and additional Unicode cases. It runs the native Go tests with the race detector in the service image. Its separate disposable database is the only one used by the schema migration tests, which delete collections.
+
+## Performance
+
+Measure request decoding and variant discovery with `go test -bench=. -benchmem ./internal/api ./internal/server`. Compare repeated runs on the same hardware with the same workload.
+
+To measure a census, start a separate, empty local Weaviate and point `APPLICATION_YML_PATH` at its configuration. Run `go run ./cmd/measure-census -help` to inspect the dataset and parallelism options. The command creates synthetic rows and compares the sequential and parallel results. It removes those rows unless you use `-keep`. Do not run it against an index you want to keep.

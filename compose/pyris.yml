@@ -19,21 +19,12 @@ services:
     expose:
       - "8000"
     # An out-of-memory kill then hits only Iris (Docker restarts it), not the host's agents.
+    # Allow HTTP runs to drain and deliver a final callback before SIGKILL.
+    stop_grace_period: 45s
     mem_limit: ${PYRIS_MEMORY_LIMIT:-6g}
     memswap_limit: ${PYRIS_MEMORY_LIMIT:-6g}
     networks:
       - pyris
-    command:
-      [
-        "poetry",
-        "run",
-        "uvicorn",
-        "iris.main:app",
-        "--host",
-        "0.0.0.0",
-        "--port",
-        "8000",
-      ]
 
 networks:
   pyris:
