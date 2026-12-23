@@ -97,7 +97,8 @@ func merge(n *yaml.Node) error {
 		if source.Kind != yaml.MappingNode {
 			return fmt.Errorf("line %d: << needs a mapping", source.Line)
 		}
-		for i := 0; i < len(source.Content); i += 2 {
+		// Backwards, because the last of two equal keys applies.
+		for i := len(source.Content) - 2; i >= 0; i -= 2 {
 			if key := source.Content[i]; !present[key.Value] {
 				present[key.Value] = true
 				content = append(content, key, source.Content[i+1])

@@ -122,7 +122,7 @@ unknown_setting: {enabled: "?"}
 
 func TestMergedConfiguration(t *testing.T) {
 	cfg, err := loadTest(t, minimal+`
-shared: &shared {token: shared, allowed_base_urls: ["https://shared.example"]}
+shared: &shared {token: shared, allowed_base_urls: ["https://old.example"], allowed_base_urls: ["https://shared.example"]}
 other: &other {token: other, allowed_base_urls: ["https://other.example"]}
 api_keys: [{<<: *shared, token: own}, {<<: [*other, *shared]}]
 number: &number "7"
