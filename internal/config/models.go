@@ -162,10 +162,8 @@ func (m *Model) UnmarshalYAML(n *yaml.Node) error {
 	if err := n.Decode((*plain)(m)); err != nil {
 		return err
 	}
-	if word, ok := m.Think.(string); ok {
-		if value, ok := booleanWord(word); ok {
-			m.Think = value
-		}
+	if value, ok := booleanWord(fmt.Sprint(m.Think)); ok {
+		m.Think = value
 	}
 	return nil
 }
@@ -181,7 +179,9 @@ func (m Model) validate() error {
 		if m.Host == "" {
 			return errors.New("missing ollama host")
 		}
-		if effort, ok := m.Think.(string); ok && !slices.Contains([]string{"low", "medium", "high"}, effort) {
+		switch m.Think {
+		case nil, true, false, "low", "medium", "high":
+		default:
 			return errors.New("think must be true, false, low, medium or high")
 		}
 	case "passthrough_reranker":

@@ -26,6 +26,9 @@ func decode(data []byte, target any) error {
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return fmt.Errorf("invalid YAML%s, check indentation and quotes", errorLines(err))
 	}
+	if err := expand(&doc, nil); err != nil {
+		return err
+	}
 	if err := normalize(&doc, reflect.TypeOf(target), ""); err != nil {
 		return err
 	}
@@ -41,6 +44,68 @@ func errorLines(err error) string {
 		return ""
 	}
 	return " at " + strings.Join(lines, ", ")
+}
+
+// expand replaces aliases and "<<" keys with their content. The same content
+// can stand at places with different types, so every place gets its own copy.
+func expand(n *yaml.Node, open []*yaml.Node) error {
+	if n.Kind == yaml.AliasNode {
+		if slices.Contains(open, n.Alias) {
+			return fmt.Errorf("line %d: an anchor contains itself", n.Line)
+		}
+		open = append(slices.Clone(open), n.Alias)
+		*n = *copyNode(n.Alias)
+	}
+	for _, child := range n.Content {
+		if err := expand(child, open); err != nil {
+			return err
+		}
+	}
+	if n.Kind == yaml.MappingNode {
+		return merge(n)
+	}
+	return nil
+}
+
+func copyNode(n *yaml.Node) *yaml.Node {
+	c := *n
+	c.Anchor, c.Content = "", nil
+	for _, child := range n.Content {
+		c.Content = append(c.Content, copyNode(child))
+	}
+	return &c
+}
+
+// merge inserts the content of "<<" keys. The own keys of a mapping win, then
+// the keys of the first merged mapping.
+func merge(n *yaml.Node) error {
+	present := make(map[string]bool)
+	var content, sources []*yaml.Node
+	for i := 0; i < len(n.Content); i += 2 {
+		key, value := n.Content[i], n.Content[i+1]
+		switch {
+		case key.ShortTag() != "!!merge":
+			present[key.Value] = true
+			content = append(content, key, value)
+		case value.Kind == yaml.SequenceNode:
+			sources = append(sources, value.Content...)
+		default:
+			sources = append(sources, value)
+		}
+	}
+	for _, source := range sources {
+		if source.Kind != yaml.MappingNode {
+			return fmt.Errorf("line %d: << needs a mapping", source.Line)
+		}
+		for i := 0; i < len(source.Content); i += 2 {
+			if key := source.Content[i]; !present[key.Value] {
+				present[key.Value] = true
+				content = append(content, key, source.Content[i+1])
+			}
+		}
+	}
+	n.Content = content
+	return nil
 }
 
 // normalize prepares a node for the Go type it is decoded into. The type is
@@ -80,9 +145,6 @@ func normalize(n *yaml.Node, t reflect.Type, path string) error {
 }
 
 func listsValues(n *yaml.Node) bool {
-	if n.Kind == yaml.AliasNode {
-		n = n.Alias
-	}
 	return n.Kind == yaml.SequenceNode && !slices.ContainsFunc(n.Content, func(item *yaml.Node) bool { return item.ShortTag() == "!!null" })
 }
 

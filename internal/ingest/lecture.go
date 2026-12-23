@@ -120,26 +120,10 @@ func (s *Service) storeSource(ctx context.Context, key identity, collection stri
 		}
 		setVisibility(source.objects, snapshot)
 	}
-	// Without a unit, nothing tells how many chunks a page has. One chunk stays
-	// without its slide number until all are verified, so that neither this
-	// service nor the Python service takes an interrupted write for the deck.
-	var last vector.Object
-	if pdf != nil && len(units) == 0 && len(source.objects) > 0 {
-		last = source.objects[len(source.objects)-1]
-	}
-	number := last.Properties["display_page_number"]
-	delete(last.Properties, "display_page_number")
-	mutation := lectureMutation{collection, source}
-	if err := s.write(ctx, key, mutation); err != nil {
+	if err := s.replaceRows(ctx, key, lectureMutation{collection, source}); err != nil {
 		return err
 	}
-	if err := s.removeOther(ctx, key, mutation); err != nil {
-		return err
-	}
-	if last.ID != "" {
-		last.Properties["display_page_number"] = number
-		err = s.db.Patch(ctx, collection, last.ID, map[string]any{"display_page_number": number})
-	} else if pdf != nil && len(units) > 0 {
+	if pdf != nil && len(units) > 0 {
 		// The old page counts would make the next attempt reject these pages.
 		quality := make(map[string]any)
 		if err = pdf.describe(quality); err == nil {
@@ -150,6 +134,35 @@ func (s *Service) storeSource(ctx context.Context, key identity, collection stri
 		return stableFailure(ctx, writeFailed, "Could not store the prepared lecture content.", err)
 	}
 	return ctx.Err()
+}
+
+// replaceRows keeps one row marked as unfinished until all rows are verified.
+// Neither this service nor the Python service then takes an interrupted write
+// for the complete pages or the complete transcript.
+func (s *Service) replaceRows(ctx context.Context, key identity, mutation lectureMutation) error {
+	objects := mutation.plan.objects
+	if len(objects) == 0 {
+		return s.removeOther(ctx, key, mutation)
+	}
+	field, unfinished := "display_page_number", any(nil)
+	if mutation.collection == vector.LectureTranscriptions {
+		field, unfinished = "content_fingerprint", "unfinished"
+	}
+	final := objects[0].Properties[field]
+	objects[0].Properties[field] = unfinished
+	for _, part := range [][]vector.Object{objects[:1], objects[1:]} {
+		if err := s.write(ctx, key, lectureMutation{mutation.collection, sourcePlan{objects: part}}); err != nil {
+			return err
+		}
+	}
+	if err := s.removeOther(ctx, key, mutation); err != nil {
+		return err
+	}
+	objects[0].Properties[field] = final
+	if err := s.db.Patch(ctx, mutation.collection, objects[0].ID, map[string]any{field: final}); err != nil {
+		return stableFailure(ctx, writeFailed, "Could not store the prepared lecture content.", err)
+	}
+	return nil
 }
 
 // outdateSummaries marks the stored summaries before their source changes. A

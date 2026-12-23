@@ -54,7 +54,7 @@ Each stage uses this order.
 3. purge every row of the unit that does not belong to this generation: the previous generation, rows written before generations existed, leftovers of crashed runs, and rows left behind by store corruption; and
 4. check that exactly one generation remains.
 
-Before a stage replaces its rows, it removes the fingerprint from the unit row. The census then reports the unit as different until the run has finished, and no later run reuses the old summaries. In the first run of a unit, one page chunk stays without a slide number until all chunks are verified. An interrupted write is therefore never taken for a complete deck.
+Before a stage replaces its rows, it removes the fingerprint from the unit row. The census then reports the unit as different until the run has finished, and no later run reuses the old summaries. The first row of a stage is written alone and stays marked until all rows are verified: a page chunk without its slide number, or a transcript row with another fingerprint. An interrupted write is therefore never taken for the complete source, neither by Pyris nor by the Python service after a rollback.
 
 The worker verifies the new objects and their indexed values before it removes older rows. The pages of a new attachment version can be searchable for some minutes before their summaries are. A crash between writing and cleanup can leave multiple generations. The next run detects mixed generations and prepares a replacement.
 

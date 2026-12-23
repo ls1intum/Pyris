@@ -120,6 +120,38 @@ unknown_setting: {enabled: "?"}
 	}
 }
 
+func TestMergedConfiguration(t *testing.T) {
+	cfg, err := loadTest(t, minimal+`
+shared: &shared {token: shared, allowed_base_urls: ["https://shared.example"]}
+other: &other {token: other, allowed_base_urls: ["https://other.example"]}
+api_keys: [{<<: *shared, token: own}, {<<: [*other, *shared]}]
+number: &number "7"
+ingestion_worker: {capacity: *number}
+`, `
+- &base {id: a, type: ollama, model: test, host: "http://localhost", request_timeout_seconds: "20", extra_body: {x: {y: 1}}}
+- {<<: *base, id: b, request_timeout_seconds: "30"}
+- {<<: *base, id: c, think: 1}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, other := cfg.Authenticate("own"), cfg.Authenticate("other")
+	if own == nil || !own.Permits("https://shared.example") || own.Permits("https://other.example") ||
+		other == nil || !other.Permits("https://other.example") || other.Permits("https://shared.example") {
+		t.Errorf("merged keys: %+v", cfg.APIKeys)
+	}
+	if cfg.IngestionWorker.Capacity != 7 {
+		t.Errorf("capacity %d", cfg.IngestionWorker.Capacity)
+	}
+	a, b, c := cfg.Models["a"], cfg.Models["b"], cfg.Models["c"]
+	if a.RequestTimeoutSeconds != 20 || b.RequestTimeoutSeconds != 30 || c.RequestTimeoutSeconds != 20 {
+		t.Errorf("merged timeouts: %+v", cfg.Models)
+	}
+	if a.Think != nil || c.Think != true || c.ExtraBody == nil || !reflect.DeepEqual(a.ExtraBody, c.ExtraBody) {
+		t.Errorf("merged options: %+v", cfg.Models)
+	}
+}
+
 func TestConfigurationErrorsNameTheSetting(t *testing.T) {
 	for _, tc := range []struct{ app, models, want string }{
 		{"ingestion_worker:\n  capacity: secret", "[]", "APPLICATION_YML_PATH: line 9: ingestion_worker.capacity must be a whole number"},
@@ -127,6 +159,12 @@ func TestConfigurationErrorsNameTheSetting(t *testing.T) {
 		{"ingestion_worker: {allowed_upstream_hosts: }", "[]", "ingestion_worker.allowed_upstream_hosts must be a list of values"},
 		{"api_keys: [{token: test, allowed_base_urls: }]", "[]", "api_keys[0].allowed_base_urls must be a list of values"},
 		{"api_keys: [{token: test, allowed_base_urls: [null]}]", "[]", "api_keys[0].allowed_base_urls must be a list of values"},
+		{"x: &scope {allowed_base_urls: [null]}\napi_keys: [{token: test, <<: *scope}]", "[]", "api_keys[0].allowed_base_urls must be a list of values"},
+		{"x: &scope {allowed_base_urls: }\napi_keys: [{token: test, <<: [*scope]}]", "[]", "api_keys[0].allowed_base_urls must be a list of values"},
+		{"x: &scope [null]\napi_keys: [{token: test, allowed_base_urls: *scope}]", "[]", "api_keys[0].allowed_base_urls must be a list of values"},
+		{"x: &loop [*loop]", "[]", "an anchor contains itself"},
+		{"x: &loop {<<: *loop}", "[]", "an anchor contains itself"},
+		{"x: {<<: secret}", "[]", "<< needs a mapping"},
 		{"langfuse: {enabled: secret}", "[]", "langfuse.enabled must be true or false"},
 		{"langfuse: secret", "[]", "APPLICATION_YML_PATH: unexpected type at line 8, check fields and indentation"},
 		{"", "- id: test\n  request_timeout_seconds: secret", "LLM_CONFIG_PATH: line 2: [0].request_timeout_seconds must be a number"},

@@ -533,6 +533,76 @@ func TestDockerInterruptedReplacement(t *testing.T) {
 	assertCensus(t, svc, key.baseURL, key.courseID, "v2")
 }
 
+// The process can stop between two write batches. Every slide then has rows, but
+// a slide with many chunks is incomplete.
+func TestDockerInterruptedBatches(t *testing.T) {
+	cfg := dockerConfig(t)
+	requireCommand(t, "mutool")
+	tr := &rejectingWriteTransport{delegate: http.DefaultTransport}
+	db := vector.New(cfg.Weaviate, &http.Client{Transport: tr})
+	t.Cleanup(func() { _ = db.Close() })
+	svc := &Service{cfg: &cfg, db: db, models: &fakeModels{chat: func(ctx context.Context, request llm.ChatRequest) (llm.ChatResult, error) {
+		if request.Role.Pipeline == pdfPipeline && request.ResponseFormat == nil && request.Role.Name != "vision_chat" {
+			return llm.ChatResult{Text: strings.Repeat("Type systems ensure values have predictable behavior. ", 1200)}, nil
+		}
+		return (&fakeModels{}).Chat(ctx, request)
+	}}}
+	segments := make([]api.TranscriptionSegmentDTO, 150)
+	for i := range segments {
+		segments[i] = api.TranscriptionSegmentDTO{StartTime: float64(i), EndTime: float64(i + 1), Text: fmt.Sprintf("Part %d.", i), SlideNumber: api.Ptr(i)}
+	}
+	for _, tc := range []struct {
+		collection, class, marker string
+		unfinished                any
+	}{
+		{vector.Lectures, `"class":"Lectures"`, "display_page_number", nil},
+		{vector.LectureTranscriptions, `"class":"LectureTranscriptions"`, "content_fingerprint", "unfinished"},
+	} {
+		t.Run(tc.collection, func(t *testing.T) {
+			unit := api.LectureUnitPageDTO{
+				CourseId: 1, LectureId: 2, LectureUnitId: 3, AttachmentVersion: api.Ptr(1), CourseLanguage: api.Ptr("en"),
+				ContentFingerprint: api.Ptr("v1"), PdfFile: api.Ptr(fixturePDF([]string{"Types"})),
+				Transcription: &api.TranscriptionDTO{Language: api.Ptr("en"), Segments: &segments},
+			}
+			req := api.IngestionPipelineExecutionDto{
+				Settings:         api.PipelineExecutionSettingsDTO{ArtemisBaseUrl: "https://batches-" + uuid.NewString() + ".invalid"},
+				PyrisLectureUnit: unit,
+			}
+			key := lectureIdentity(req.Settings.ArtemisBaseUrl, unit)
+			rows := func() (rows []vector.Hit, unfinished int) {
+				t.Helper()
+				rows, err := svc.mutationRows(t.Context(), tc.collection, key, vector.Filter{}, []string{"page_number", tc.marker})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, row := range rows {
+					if row.Properties[tc.marker] == tc.unfinished {
+						unfinished++
+					}
+				}
+				return rows, unfinished
+			}
+
+			// The first batch holds one row, the second 100 rows.
+			tr.class, tr.accept = tc.class, 2
+			if _, err := svc.Lecture(t.Context(), req, &recordedProgress{}); err == nil {
+				t.Fatal("the rejected batch was not noticed")
+			}
+			tr.class = ""
+			partial, unfinished := rows()
+			if len(partial) != 101 || unfinished != 1 {
+				t.Fatalf("%d rows, %d marked as unfinished", len(partial), unfinished)
+			}
+			if _, err := svc.Lecture(t.Context(), req, &recordedProgress{}); err != nil {
+				t.Fatalf("%v (%v)", err, errors.Unwrap(err))
+			}
+			if complete, unfinished := rows(); len(complete) <= len(partial) || unfinished != 0 {
+				t.Errorf("the retry left %d rows, %d marked as unfinished", len(complete), unfinished)
+			}
+		})
+	}
+}
+
 func TestDockerEmptySummaryKeepsTheUnit(t *testing.T) {
 	cfg := dockerConfig(t)
 	requireCommand(t, "mutool")
@@ -587,14 +657,23 @@ type rejectingWriteTransport struct {
 	rejectUnits atomic.Bool
 	damagePages atomic.Bool
 	dropPage    atomic.Bool
+
+	// Batches with this text are rejected after some are accepted.
+	class  string
+	accept int
 }
 
 func (tr *rejectingWriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if (tr.rejectUnits.Load() || tr.damagePages.Load() || tr.dropPage.Load()) && req.Method == http.MethodPost && req.URL.Path == "/v1/batch/objects" {
+	if (tr.class != "" || tr.rejectUnits.Load() || tr.damagePages.Load() || tr.dropPage.Load()) && req.Method == http.MethodPost && req.URL.Path == "/v1/batch/objects" {
 		body, err := io.ReadAll(req.Body)
 		req.Body.Close()
 		if err != nil {
 			return nil, err
+		}
+		if tr.class != "" && bytes.Contains(body, []byte(tr.class)) {
+			if tr.accept--; tr.accept < 0 {
+				return &http.Response{StatusCode: 422, Body: io.NopCloser(strings.NewReader(`{"error":"rejected batch"}`))}, nil
+			}
 		}
 		if tr.rejectUnits.Load() && bytes.Contains(body, []byte(`"class":"LectureUnits"`)) {
 			return &http.Response{StatusCode: 422, Body: io.NopCloser(strings.NewReader(`{"error":"rejected lecture unit" }`))}, nil
@@ -607,7 +686,9 @@ func (tr *rejectingWriteTransport) RoundTrip(req *http.Request) (*http.Response,
 				return nil, err
 			}
 			if tr.dropPage.Load() {
-				payload.Objects = payload.Objects[1:]
+				if n := len(payload.Objects); n > 1 {
+					payload.Objects = payload.Objects[:n-1]
+				}
 			} else {
 				payload.Objects[0].Properties["page_text_content"] = "mismatched content"
 			}
