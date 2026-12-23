@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net"
 	"net/url"
@@ -13,8 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-
-	"go.yaml.in/yaml/v3"
 )
 
 type Config struct {
@@ -47,27 +46,6 @@ type Weaviate struct {
 	HTTPSecure bool   `yaml:"http_secure"`
 	GRPCSecure bool   `yaml:"grpc_secure"`
 	APIKey     string `yaml:"api_key"`
-}
-
-// Older setup examples quoted both ports. Coerce just those numeric
-// values without changing how YAML interprets hostnames or credentials.
-func (w *Weaviate) UnmarshalYAML(n *yaml.Node) error {
-	if n.Kind == yaml.MappingNode {
-		for i := 0; i < len(n.Content); i += 2 {
-			key, value := n.Content[i].Value, n.Content[i+1]
-			if (key == "port" || key == "grpc_port") && value.ShortTag() == "!!str" {
-				port, err := strconv.Atoi(strings.TrimSpace(value.Value))
-				if err != nil {
-					return errors.New("invalid weaviate port")
-				}
-				if err := value.Encode(port); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	type plain Weaviate
-	return n.Decode((*plain)(w))
 }
 
 func (w Weaviate) URL() string {
@@ -146,7 +124,6 @@ func Application() (*Config, error) {
 }
 
 // Load applies environment overrides before resolving the model file.
-// YAML parser errors can quote a credential, so report only the file or field.
 func Load() (*Config, error) {
 	cfg, err := Application()
 	if err != nil {
@@ -161,12 +138,18 @@ func Load() (*Config, error) {
 	if err := read("LLM_CONFIG_PATH", &entries); err != nil {
 		return nil, err
 	}
+	assigned := cfg.assignedModels()
 	for i, entry := range entries {
-		if err := entry.validate(); err != nil {
-			return nil, fmt.Errorf("LLM_CONFIG_PATH entry %d: %w", i, err)
-		}
 		if _, found := cfg.Models[entry.ID]; found {
-			return nil, fmt.Errorf("LLM_CONFIG_PATH entry %d repeats a model id", i)
+			slog.Warn("Model id is configured twice, the first entry applies", "entry", i, "id", entry.ID)
+			continue
+		}
+		if err := entry.validate(); err != nil {
+			if assigned[entry.ID] {
+				return nil, fmt.Errorf("LLM_CONFIG_PATH entry %d (%s): %w", i, entry.ID, err)
+			}
+			slog.Warn("Ignoring a model entry that no role uses", "entry", i, "id", entry.ID, "problem", err)
+			continue
 		}
 		cfg.Models[entry.ID] = entry
 	}
@@ -185,10 +168,26 @@ func read(name string, target any) error {
 	if err != nil {
 		return fmt.Errorf("cannot read %s: %w", name, err)
 	}
-	if err := yaml.Unmarshal(data, target); err != nil {
-		return fmt.Errorf("cannot parse YAML in %s, check field types and indentation", name)
+	if err := decode(data, target); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
 	}
 	return nil
+}
+
+func (c *Config) assignedModels() map[string]bool {
+	ids := make(map[string]bool)
+	for _, variants := range c.LLMConfiguration {
+		for _, roles := range variants {
+			for _, models := range roles {
+				ids[models.Cloud] = true
+				ids[models.Local] = ids[models.Local] || c.LocalLLMEnabled
+			}
+		}
+	}
+	if c.Transcription.Enabled {
+		ids[c.Transcription.WhisperModel] = true
+	}
+	return ids
 }
 
 func validSeconds(v float64) bool {
@@ -210,7 +209,7 @@ func (c *Config) validate() error {
 		}
 		for _, previous := range c.APIKeys[:i] {
 			if k.Token == previous.Token {
-				return fmt.Errorf("api_keys[%d] repeats an installation key", i)
+				slog.Warn("An installation key is configured twice, the first entry applies", "entry", i)
 			}
 		}
 	}

@@ -47,8 +47,8 @@ func (c *Config) Resolve(pipeline, variant, role string, local bool) (Model, err
 }
 
 // Artemis indexes shared material without a user selection. A local query
-// must use a compatible local embedding or search by keyword. A single query
-// vector is reused across collections, which can include several variants.
+// must use a compatible local embedding or search by keyword. Searches expect
+// the default variants to have filled the index, for cloud queries too.
 func (c *Config) localKeywordOnly(queryPipeline string, indexes ...string) bool {
 	if !c.LocalLLMEnabled {
 		return false
@@ -58,11 +58,9 @@ func (c *Config) localKeywordOnly(queryPipeline string, indexes ...string) bool 
 		return false // Resolution errors are reported by the normal model checks.
 	}
 	for _, pipeline := range indexes {
-		for variant := range c.LLMConfiguration[pipeline] {
-			model, err := c.Resolve(pipeline, variant, "embedding", false)
-			if err == nil && model.Model != query.Model {
-				return true
-			}
+		model, err := c.Resolve(pipeline, "default", "embedding", false)
+		if err == nil && model.Model != query.Model {
+			return true
 		}
 	}
 	return false
@@ -133,15 +131,15 @@ type Model struct {
 	OutputUSD                       *float64       `yaml:"cost_per_million_output_token_usd"`
 	CachedUSD                       *float64       `yaml:"cost_per_million_cached_input_token_usd"`
 	WriteUSD                        *float64       `yaml:"cost_per_million_cache_write_input_token_usd"`
+	RequestRate                     *float64       `yaml:"cost_per_1k_requests"`
 }
 
 func (m *Model) UnmarshalYAML(n *yaml.Node) error {
 	var defaults struct {
-		OllamaStrict bool     `yaml:"effective_strict_tools"`
-		RerankCost   *float64 `yaml:"cost_per_1k_requests"`
-		Key          *string  `yaml:"api_key"`
-		Type         string   `yaml:"type"`
-		Responses    bool     `yaml:"use_responses_api"`
+		OllamaStrict bool    `yaml:"effective_strict_tools"`
+		Key          *string `yaml:"api_key"`
+		Type         string  `yaml:"type"`
+		Responses    bool    `yaml:"use_responses_api"`
 	}
 	if err := n.Decode(&defaults); err != nil {
 		return err
@@ -149,10 +147,6 @@ func (m *Model) UnmarshalYAML(n *yaml.Node) error {
 	*m = Model{apiKeyProvided: defaults.Key != nil, RequestTimeoutSeconds: 300, RequestTimeout: 10, RerankPath: "/rerank", SupportsTemperature: true,
 		SupportsToolChoice: defaults.Type != "ollama", SupportsStructuredOutput: true, StrictTools: defaults.Responses,
 		ReplayReasoningItems: true, LongContextInputCostMultiplier: 1, LongContextOutputCostMultiplier: 1}
-	// Cohere requires a rate even when the operator explicitly sets zero.
-	if defaults.Type == "cohere_azure" && defaults.RerankCost == nil {
-		return errors.New("missing cost_per_1k_requests for Cohere")
-	}
 	if defaults.Type == "ollama" {
 		m.StrictTools = defaults.OllamaStrict
 		m.Options = map[string]any{}
@@ -193,11 +187,24 @@ func (m Model) validate() error {
 		if m.Type == "vllm_rerank" && m.BaseURL == "" || m.Type == "cohere_azure" && m.Endpoint == "" {
 			return errors.New("missing rerank endpoint")
 		}
+		// Cohere requires a rate even when the operator explicitly sets zero.
+		if m.Type == "cohere_azure" && m.RequestRate == nil {
+			return errors.New("missing cost_per_1k_requests")
+		}
+		if (m.Type == "cohere_azure" || m.Type == "vllm_rerank") && !validSeconds(m.RequestTimeout) {
+			return errors.New("request_timeout must be positive")
+		}
 	default:
 		return errors.New("unknown model type")
 	}
-	if !validSeconds(m.RequestTimeoutSeconds) || !validSeconds(m.RequestTimeout) || m.ReasoningTokenAllowance < 0 {
-		return errors.New("invalid model timeout or reasoning token allowance")
+	if !validSeconds(m.RequestTimeoutSeconds) {
+		return errors.New("request_timeout_seconds must be positive")
+	}
+	if m.Type != "openai_chat" && m.Type != "azure_chat" {
+		return nil // The other types ignore the settings below.
+	}
+	if m.ReasoningTokenAllowance < 0 {
+		return errors.New("reasoning_token_allowance must not be negative")
 	}
 	if m.SupportsLogprobs && m.UseResponsesAPI || m.SupportsTopLogprobs && !m.SupportsLogprobs {
 		return errors.New("invalid logprobs capabilities")

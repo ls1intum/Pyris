@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ const (
 	transcriptionPipeline = "lecture_transcriptions_retrieval_pipeline"
 	lectureBatch          = 10
 	lectureTop            = 7
+	lectureTranscriptRows = 25
 	retrievalCeiling      = 10_000
 )
 
@@ -147,6 +149,9 @@ func (s *Service) RetrieveLecture(ctx context.Context, scope Scope, query string
 }
 
 func (s *Service) checkLectureEmbeddings(role llm.Role) error {
+	if role.Local {
+		return nil // LocalLectureKeywordOnly has compared the model with the index.
+	}
 	shared, err := s.models.Resolve(role)
 	if err != nil {
 		return err
@@ -158,7 +163,7 @@ func (s *Service) checkLectureEmbeddings(role llm.Role) error {
 		if err != nil {
 			return err
 		}
-		if model.ID != shared.ID {
+		if model.Model != shared.Model {
 			return fmt.Errorf("%s embedding %q differs from shared lecture embedding %q", pipeline, model.ID, shared.ID)
 		}
 	}
@@ -301,6 +306,15 @@ func (c *lectureMetadata) visiblePassage(hit vector.Hit, collection string, now 
 }
 
 func (s *Service) rerankPassages(ctx context.Context, pipeline string, local bool, query string, docs []Passage, summary bool) []Passage {
+	text := func(doc Passage) string {
+		if summary {
+			return doc.Summary
+		}
+		return doc.Text
+	}
+	// A row without text tells the model nothing, but it could take one of the
+	// few places in the result.
+	docs = slices.DeleteFunc(docs, func(doc Passage) bool { return text(doc) == "" })
 	limit := min(lectureTop, len(docs))
 	if limit == 0 {
 		return docs
@@ -319,10 +333,7 @@ func (s *Service) rerankPassages(ctx context.Context, pipeline string, local boo
 
 	texts := make([]string, len(docs))
 	for i, doc := range docs {
-		texts[i] = doc.Text
-		if summary {
-			texts[i] = doc.Summary
-		}
+		texts[i] = text(doc)
 	}
 	ranks, err := s.models.Rerank(ctx, role, query, texts, limit)
 	if err != nil {

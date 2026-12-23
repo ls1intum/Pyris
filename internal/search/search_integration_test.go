@@ -314,6 +314,45 @@ func TestSearchWeaviate(t *testing.T) {
 		}
 	})
 
+	t.Run("a long recording without slides sends a bounded list to the reranker", func(t *testing.T) {
+		key := unitKey{owner, searchCourse + 20, searchLecture, searchUnit + 200}
+		rows := func(count int, properties func(i int) map[string]any) []vector.Object {
+			objects := make([]vector.Object, count)
+			for i := range objects {
+				fields := properties(i)
+				fields["base_url"], fields["base_url_exact"] = key.baseURL, key.baseURL
+				fields["course_id"], fields["lecture_id"], fields["lecture_unit_id"] = key.courseID, key.lectureID, key.unitID
+				objects[i] = vector.Object{ID: uuid.NewString(), Vector: []float32{1, 0, 0}, Properties: fields}
+			}
+			return objects
+		}
+		for collection, objects := range map[string][]vector.Object{
+			vector.LectureUnits: rows(1, func(int) map[string]any { return map[string]any{"lecture_unit_name": "Recording"} }),
+			vector.LectureTranscriptions: rows(60, func(i int) map[string]any {
+				return map[string]any{"page_number": -1, "segment_start_time": float64(i), "segment_end_time": float64(i + 1), "segment_text": fmt.Sprint("Recording part ", i)}
+			}),
+			vector.LectureUnitSegments: rows(3, func(i int) map[string]any {
+				fields := map[string]any{"page_number": -1}
+				if i > 0 {
+					fields["segment_summary"] = fmt.Sprint("Recording summary ", i)
+				}
+				return fields
+			}),
+		} {
+			if err := db.Write(t.Context(), collection, objects); err != nil {
+				t.Fatal(err)
+			}
+		}
+		provider.documents.Store(0)
+		content, err := s.RetrieveLecture(t.Context(), Scope{BaseURL: owner, CourseID: key.courseID}, "recording", false)
+		if err != nil || len(content.Segments) != 2 || len(content.Transcriptions) != lectureTop {
+			t.Fatalf("segments %d, transcripts %d, %v", len(content.Segments), len(content.Transcriptions), err)
+		}
+		if n := provider.documents.Load(); n < lectureTranscriptRows || n > lectureTranscriptRows+lectureTop || provider.blankDocument.Load() {
+			t.Fatalf("the reranker read up to %d documents, one without text: %t", n, provider.blankDocument.Load())
+		}
+	})
+
 	t.Run("a healthy slide lane does not mask a saturated hidden video lane", func(t *testing.T) {
 		course := searchCourse + 10
 		const query = "graph"
@@ -501,7 +540,9 @@ func configureSearchTestModels(cfg *config.Config, endpoint string) {
 type searchProvider struct {
 	t                        *testing.T
 	embeds, chats, reranks   atomic.Int32
+	documents                atomic.Int32 // The most documents in one rerank request.
 	sawLocal, sawInstruction atomic.Bool
+	blankDocument            atomic.Bool
 	partial                  chan struct{}
 }
 
@@ -535,6 +576,12 @@ func (p *searchProvider) handle(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"data":[{"index":0,"embedding":[1,0,0]}]}`)
 	case "/rerank":
 		p.reranks.Add(1)
+		for n := int32(len(body.Documents)); n > p.documents.Load(); {
+			p.documents.CompareAndSwap(p.documents.Load(), n)
+		}
+		if slices.Contains(body.Documents, "") {
+			p.blankDocument.Store(true)
+		}
 		type rank struct {
 			Index int     `json:"index"`
 			Score float64 `json:"relevance_score"`

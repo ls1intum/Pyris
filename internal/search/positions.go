@@ -162,6 +162,11 @@ func (c *lectureMetadata) visiblePositions(hits []vector.Hit, collection string,
 		if passage, ok := c.visiblePassage(row, collection, now); ok && passage.PageNumber != nil {
 			unit, _ := unitFor(row)
 			key := pageKey{unit, *passage.PageNumber}
+			// A video without slides has all its rows on one page. The reranker
+			// need not read an entire recording to add to the best matches.
+			if collection == vector.LectureTranscriptions && len(byPage[key]) == lectureTranscriptRows {
+				continue
+			}
 			byPage[key] = append(byPage[key], passage)
 		}
 	}

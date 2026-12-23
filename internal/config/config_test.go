@@ -1,8 +1,11 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -70,9 +73,70 @@ llm_configuration:
 	}
 }
 
+const usesTest = "llm_configuration: {conversation: {default: {chat: test}}}\n"
+
+// Files that started the Python service must start this one.
+func TestAcceptsFormerConfiguration(t *testing.T) {
+	cfg, err := loadTest(t, `
+api_keys: [{token: test, allowed_base_urls: ["https://first.example"]}, {token: test}]
+env_vars: {}
+weaviate: {host: localhost, port: " 8001 ", grpc_port: "50051", http_secure: "yes"}
+watchdog_enabled: No
+global_search_rerank_floor: "0.2"
+global_search_expand_units: true
+global_search_expand_units: "false"
+unknown_setting: {enabled: "?"}
+`+usesTest, `
+- {id: test, type: openai_chat, model: first, api_key: fixture, supports_temperature: "false", max_input_tokens: "4096",
+   cost_per_million_input_token: "0.4", model: last, extra_body: {chat_template_kwargs: {enable_thinking: no, mode: "no", level: On}, stop: [off, x]}}
+- {id: test, type: openai_embedding, model: second, api_key: fixture}
+- {id: ollama, type: ollama, model: test, host: "http://localhost", reasoning_effort: low}
+- {id: embedding, type: openai_embedding, model: test, api_key: fixture, reasoning_effort: low}
+- {id: unfinished, type: azure_chat, model: test, api_key: fixture, endpoint: "", api_version: "", azure_deployment: ""}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Weaviate.Port != 8001 || cfg.Weaviate.GRPCPort != 50051 || !cfg.Weaviate.HTTPSecure || cfg.WatchdogEnabled ||
+		cfg.GlobalSearchRerankFloor != .2 || cfg.GlobalSearchExpandUnits {
+		t.Errorf("quoted or repeated settings: %+v", cfg)
+	}
+	if cfg.Authenticate("test").Permits("https://second.example") {
+		t.Error("the first of two equal keys must keep its limits")
+	}
+	model := cfg.Models["test"]
+	if model.Model != "last" || model.SupportsTemperature || model.MaxInputTokens != 4096 || model.InputRate != .4 {
+		t.Errorf("quoted model settings: %+v", model)
+	}
+	want := map[string]any{"chat_template_kwargs": map[string]any{"enable_thinking": false, "mode": "no", "level": true}, "stop": []any{false, "x"}}
+	if !reflect.DeepEqual(model.ExtraBody, want) {
+		t.Errorf("extra_body: %v", model.ExtraBody)
+	}
+	if _, found := cfg.Models["unfinished"]; found || len(cfg.Models) != 3 {
+		t.Errorf("models: %v", slices.Collect(maps.Keys(cfg.Models)))
+	}
+}
+
+func TestConfigurationErrorsNameTheSetting(t *testing.T) {
+	for _, tc := range []struct{ app, models, want string }{
+		{"ingestion_worker:\n  capacity: secret", "[]", "APPLICATION_YML_PATH: line 9: ingestion_worker.capacity must be a whole number"},
+		{"langfuse: {enabled: secret}", "[]", "langfuse.enabled must be true or false"},
+		{"langfuse: secret", "[]", "APPLICATION_YML_PATH: unexpected type at line 8, check fields and indentation"},
+		{"", "- id: test\n  request_timeout_seconds: secret", "LLM_CONFIG_PATH: line 2: [0].request_timeout_seconds must be a number"},
+		{"", "- id: test\n  api_key: *secret", "LLM_CONFIG_PATH: invalid YAML, check indentation and quotes"},
+		{"", "- id: test\n  api_key: secret: secret", "LLM_CONFIG_PATH: invalid YAML at line 2, check indentation and quotes"},
+		{usesTest, "- {id: test, type: openai_chat, model: test}", "LLM_CONFIG_PATH entry 0 (test): missing api_key"},
+	} {
+		_, err := loadTest(t, minimal+tc.app, tc.models)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("got %v, want %s", err, tc.want)
+		}
+	}
+}
+
 func TestInvalidConfig(t *testing.T) {
 	for _, extra := range []string{
-		"ingestion_worker: {capacity: 0}", "ingestion_worker: {poll_interval_seconds: 0}",
+		"ingestion_worker: {capacity: 0}", "ingestion_worker: {poll_interval_seconds: 0}", "ingestion_worker: {capacity: two}",
 		"ingestion_worker: {heartbeat_timeout_seconds: 31}", "ingestion_worker: {heartbeat_interval_seconds: -1}",
 		"lecture_ingestion: {language_detection_max_chars: 50}", "lecture_ingestion: {vision_concurrency: 0}",
 		"langfuse: {enabled: true}", "global_search_lane_depth_max: 0",
@@ -91,7 +155,7 @@ func TestInvalidConfig(t *testing.T) {
 		"uses_a_broken_value: [",
 	} {
 		input := "- {type: openai_chat, model: test, id: test, api_key: must-never-appear, " + extra + "}"
-		if _, err := loadTest(t, minimal, input); err == nil || strings.Contains(err.Error(), "must-never-appear") {
+		if _, err := loadTest(t, minimal+usesTest, input); err == nil || strings.Contains(err.Error(), "must-never-appear") {
 			t.Errorf("validation %s: %v", extra, err)
 		}
 	}
@@ -181,23 +245,15 @@ func TestSelfHostedModelCanExplicitlyOmitAuthentication(t *testing.T) {
 		if _, err := loadTest(t, minimal, entry+`, api_key: ""}`); err != nil {
 			t.Errorf("%s: %v", model, err)
 		}
-		if _, err := loadTest(t, minimal, entry+"}"); err == nil {
+		if _, err := loadTest(t, minimal+usesTest, entry+"}"); err == nil {
 			t.Errorf("accepted missing key for %s", model)
 		}
 	}
 }
 
-func TestQuotedWeaviatePorts(t *testing.T) {
-	app := strings.ReplaceAll(strings.ReplaceAll(minimal, "8001", `"8001"`), "50051", `"50051"`)
-	cfg, err := loadTest(t, app, "[]")
-	if err != nil || cfg.Weaviate.Port != 8001 || cfg.Weaviate.GRPCPort != 50051 {
-		t.Errorf("the documented quoted Weaviate ports must remain valid: %v", err)
-	}
-}
-
 func TestProviderSpecificConfiguration(t *testing.T) {
 	cohere := "- {id: rank, model: test, type: cohere_azure, endpoint: http://localhost:9001, api_key: fixture"
-	if _, err := loadTest(t, minimal, cohere+"}"); err == nil {
+	if _, err := loadTest(t, minimal+strings.ReplaceAll(usesTest, "chat: test", "chat: rank"), cohere+"}"); err == nil {
 		t.Error("Cohere requires an explicit rate")
 	}
 	cfg, err := loadTest(t, minimal, cohere+", cost_per_1k_requests: 0}\n- {id: chat, model: test, type: ollama, host: http://localhost:9001, effective_strict_tools: true}")
@@ -210,7 +266,7 @@ func TestProviderSpecificConfiguration(t *testing.T) {
 	}
 }
 
-func TestLocalSearchChecksAllIndexedVariants(t *testing.T) {
+func TestLocalSearchComparesTheIndexedModels(t *testing.T) {
 	cfg := Defaults()
 	cfg.Models["one"] = Model{ID: "one", Model: "shared"}
 	cfg.Models["campus"] = Model{ID: "campus", Model: "shared"}
@@ -225,10 +281,13 @@ func TestLocalSearchChecksAllIndexedVariants(t *testing.T) {
 	}
 	pages := cfg.LLMConfiguration["lecture_unit_page_ingestion_pipeline"]
 	pages["advanced"] = map[string]RoleModels{"embedding": {Cloud: "two", Local: "campus"}}
+	if cfg.LocalLectureKeywordOnly() {
+		t.Fatal("no search mode expects the embedding of another variant")
+	}
+	pages["default"] = pages["advanced"]
 	if cfg.LocalGlobalKeywordOnly() || !cfg.LocalLectureKeywordOnly() {
 		t.Fatal("a different page embedding affects only lecture chat")
 	}
-	delete(pages, "advanced")
 	cfg.LLMConfiguration["lecture_unit_segment_summary_pipeline"]["default"]["embedding"] = RoleModels{Cloud: "two", Local: "campus"}
 	if !cfg.LocalGlobalKeywordOnly() || !cfg.LocalLectureKeywordOnly() {
 		t.Fatal("a different segment embedding affects both search paths")
