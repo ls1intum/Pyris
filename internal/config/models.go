@@ -159,7 +159,15 @@ func (m *Model) UnmarshalYAML(n *yaml.Node) error {
 		m.AzureDeployment = "whisper"
 	}
 	type plain Model
-	return n.Decode((*plain)(m))
+	if err := n.Decode((*plain)(m)); err != nil {
+		return err
+	}
+	if word, ok := m.Think.(string); ok {
+		if value, ok := booleanWord(word); ok {
+			m.Think = value
+		}
+	}
+	return nil
 }
 
 var Efforts = []string{"none", "minimal", "low", "medium", "high", "xhigh"}
@@ -172,6 +180,9 @@ func (m Model) validate() error {
 	case "ollama":
 		if m.Host == "" {
 			return errors.New("missing ollama host")
+		}
+		if effort, ok := m.Think.(string); ok && !slices.Contains([]string{"low", "medium", "high"}, effort) {
+			return errors.New("think must be true, false, low, medium or high")
 		}
 	case "passthrough_reranker":
 	case "openai_chat", "openai_embedding", "openai_completion", "openai_whisper", "azure_chat", "azure_completion", "azure_embedding", "azure_whisper", "cohere_azure", "vllm_rerank":

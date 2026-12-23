@@ -26,7 +26,7 @@ Use the image entry point with the same two configuration mounts. Remove any ove
 
 Configuration files of the Python service stay valid. Read the warnings of the check: Pyris names repeated settings, repeated model IDs and incomplete model entries that no role uses. An incomplete model that a role uses, and a reranker with `request_timeout: 0`, stop the start.
 
-If you maintain your own Compose file, set `stop_grace_period: 45s` for the service. After a stop signal, Pyris claims no new lectures and gives running requests 30 seconds to finish.
+If you maintain your own Compose file, set `stop_grace_period: 45s` for the service. After a stop signal, Pyris claims no new lectures and gives running requests, such as chats, 30 seconds to finish. A lecture job that is running stops at once. Artemis starts it again, and Pyris reuses the pages and the transcript that are already stored.
 
 Keep the installation URL, embedding model and vector dimensions unchanged when reusing an existing index. The ingestion version stays at 1, so the upgrade does not make Artemis process existing lectures again. Back up the index before a rollout and verify an owned lecture and FAQ after switching. Keep the previous image and configuration together for rollback.
 

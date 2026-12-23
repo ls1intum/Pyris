@@ -64,11 +64,11 @@ type Langfuse struct {
 }
 
 type Worker struct {
-	Capacity                 int      `yaml:"capacity"`
-	PollIntervalSeconds      float64  `yaml:"poll_interval_seconds"`
-	HeartbeatIntervalSeconds float64  `yaml:"heartbeat_interval_seconds"`
-	HeartbeatTimeoutSeconds  float64  `yaml:"heartbeat_timeout_seconds"`
-	AllowedUpstreamHosts     []string `yaml:"allowed_upstream_hosts"`
+	Capacity                 int       `yaml:"capacity"`
+	PollIntervalSeconds      float64   `yaml:"poll_interval_seconds"`
+	HeartbeatIntervalSeconds float64   `yaml:"heartbeat_interval_seconds"`
+	HeartbeatTimeoutSeconds  float64   `yaml:"heartbeat_timeout_seconds"`
+	AllowedUpstreamHosts     allowlist `yaml:"allowed_upstream_hosts"`
 }
 
 type LectureIngestion struct {
@@ -250,9 +250,13 @@ func (c *Config) validate() error {
 	return nil
 }
 
+// allowlist restricts nothing when it is empty. The configuration reader
+// therefore rejects a list without values that the file only announces.
+type allowlist []string
+
 type APIKey struct {
-	Token           string   `yaml:"token"`
-	AllowedBaseURLs []string `yaml:"allowed_base_urls"`
+	Token           string    `yaml:"token"`
+	AllowedBaseURLs allowlist `yaml:"allowed_base_urls"`
 }
 
 func (c *Config) Authenticate(token string) *APIKey {

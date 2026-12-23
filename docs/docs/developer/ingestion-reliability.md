@@ -54,6 +54,8 @@ Each stage uses this order.
 3. purge every row of the unit that does not belong to this generation: the previous generation, rows written before generations existed, leftovers of crashed runs, and rows left behind by store corruption; and
 4. check that exactly one generation remains.
 
+Before a stage replaces its rows, it removes the fingerprint from the unit row. The census then reports the unit as different until the run has finished, and no later run reuses the old summaries. In the first run of a unit, one page chunk stays without a slide number until all chunks are verified. An interrupted write is therefore never taken for a complete deck.
+
 The worker verifies the new objects and their indexed values before it removes older rows. The pages of a new attachment version can be searchable for some minutes before their summaries are. A crash between writing and cleanup can leave multiple generations. The next run detects mixed generations and prepares a replacement.
 
 `lecture_ingestion.convergence_max_escalations` controls additional cleanup attempts when stale page rows survive the first sweep. The default of `0` fails the audit so Artemis can retry. Cleanup preserves the verified replacement.
@@ -84,7 +86,7 @@ A crash-damaged unit therefore never passes as current, and an unchanged one is 
 
 `FINISHED` is a verified claim. Before the terminal callback, `audit` in `internal/ingest/lecture.go` reads back what Weaviate holds for the unit and compares it with a manifest derived only from the request: the PDF's page count, the slide numbers of the transcript, the attachment version, and the content fingerprint that Artemis computed for the unit. A missing page, a chunk from an older attachment version, a transcript that should or should not exist, a gap in the segments, or a duplicated unit row fails the run instead of certifying a partial unit.
 
-The audit reads identity properties only, never content, and makes no LLM calls. It confirms the rows it reads against the object store, so its cost grows with the size of the unit.
+The audit makes no LLM calls. It confirms the rows it reads against the object store, so its cost grows with the size of the unit.
 
 ### Quality
 
@@ -126,7 +128,7 @@ The response also carries `currentPipelineVersion` and a course-level `truncated
 | `ingestion_worker.heartbeat_interval_seconds`   | `5.0`   | Interval between lease renewals.                                   |
 | `ingestion_worker.heartbeat_timeout_seconds`    | `10.0`  | Request timeout of a heartbeat, kept well below the Artemis lease. |
 | `ingestion_worker.allowed_upstream_hosts`       | `[]`    | Hosts accepted as upstreams; empty accepts every announced host.   |
-| `lecture_ingestion.convergence_max_escalations` | `0`     | Full rewrites a run may attempt when generations do not converge.  |
+| `lecture_ingestion.convergence_max_escalations` | `0`     | Repeated removals of older page rows when generations stay mixed.  |
 | `lecture_ingestion.census_confirm_concurrency`  | `16`    | Parallel object-store reads of the census.                         |
 
 The worker always runs and claims every job that Artemis queues; Iris has no switch to stop it. To stop ingestion for an Artemis instance, stop it on the Artemis side; see the [Artemis administration guide](https://docs.artemis.cit.tum.de/admin/artemis-intelligence).

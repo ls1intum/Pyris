@@ -449,6 +449,90 @@ func TestDockerRetryReusesFinishedWork(t *testing.T) {
 	}
 }
 
+// Every attempt here ends between two steps of the replacement. The next one
+// must not take what it finds for a finished unit.
+func TestDockerInterruptedReplacement(t *testing.T) {
+	cfg := dockerConfig(t)
+	requireCommand(t, "mutool")
+	tr := &rejectingWriteTransport{delegate: http.DefaultTransport}
+	db := vector.New(cfg.Weaviate, &http.Client{Transport: tr})
+	t.Cleanup(func() { _ = db.Close() })
+	m := &fakeModels{}
+	svc := &Service{cfg: &cfg, db: db, models: m}
+	segments := []api.TranscriptionSegmentDTO{{StartTime: 0, EndTime: 2, Text: "This explains types.", SlideNumber: api.Ptr(1)}}
+	req := api.IngestionPipelineExecutionDto{
+		Settings: api.PipelineExecutionSettingsDTO{ArtemisBaseUrl: "https://interrupted-" + uuid.NewString() + ".invalid"},
+		PyrisLectureUnit: api.LectureUnitPageDTO{
+			CourseId: 1, LectureId: 2, LectureUnitId: 3, AttachmentVersion: api.Ptr(1), CourseLanguage: api.Ptr("en"),
+			ContentFingerprint: api.Ptr("v1"), PdfFile: api.Ptr(fixturePDF([]string{"Types", "Programs"})),
+			Transcription: &api.TranscriptionDTO{Language: api.Ptr("en"), Segments: &segments},
+		},
+	}
+	key := lectureIdentity(req.Settings.ArtemisBaseUrl, req.PyrisLectureUnit)
+	pages := func() []vector.Hit {
+		t.Helper()
+		rows, err := svc.mutationRows(t.Context(), vector.Lectures, key, vector.Filter{}, chunkProperties)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	run := func(failing string) error {
+		m.chat = func(ctx context.Context, request llm.ChatRequest) (llm.ChatResult, error) {
+			if request.Role.Pipeline == failing {
+				return llm.ChatResult{}, errors.New("model outage")
+			}
+			return (&fakeModels{}).Chat(ctx, request)
+		}
+		_, err := svc.Lecture(t.Context(), req, &recordedProgress{})
+		return err
+	}
+
+	// A chunk is missing, but every page has another one.
+	tr.dropPage.Store(true)
+	if err := run(""); err == nil {
+		t.Fatal("a lost chunk was not noticed")
+	}
+	tr.dropPage.Store(false)
+	partial := len(pages())
+	if err := run(""); err != nil {
+		t.Fatalf("%v (%v)", err, errors.Unwrap(err))
+	}
+	if partial == 0 || len(pages()) != partial+1 {
+		t.Fatalf("the retry accepted %d stored chunks as the complete deck, now %d", partial, len(pages()))
+	}
+
+	// The forced run improves the pages of a finished unit and then fails.
+	const segmentPipeline = "lecture_unit_segment_summary_pipeline"
+	req.PyrisLectureUnit.ForceReingest = api.Ptr(true)
+	if run(segmentPipeline) == nil {
+		t.Fatal("ingestion hid a model outage")
+	}
+	req.PyrisLectureUnit.ForceReingest = nil
+	if got, err := svc.Census(t.Context(), key.baseURL, key.courseID); err != nil || got.Units[0].ContentFingerprint != nil {
+		t.Errorf("Artemis takes the unfinished unit for current: %+v, %v", got.Units, err)
+	}
+	if run(segmentPipeline) == nil {
+		t.Error("the retry kept summaries of the earlier pages")
+	}
+	if err := run(""); err != nil {
+		t.Fatalf("%v (%v)", err, errors.Unwrap(err))
+	}
+
+	// The instructor removed the PDF. It must disappear although the run fails.
+	req.PyrisLectureUnit.PdfFile, req.PyrisLectureUnit.ContentFingerprint = nil, api.Ptr("v2")
+	if run(segmentPipeline) == nil {
+		t.Fatal("ingestion hid a model outage")
+	}
+	if rows := pages(); len(rows) != 0 {
+		t.Errorf("%d chunks of the removed PDF are still searchable", len(rows))
+	}
+	if err := run(""); err != nil {
+		t.Fatalf("%v (%v)", err, errors.Unwrap(err))
+	}
+	assertCensus(t, svc, key.baseURL, key.courseID, "v2")
+}
+
 func TestDockerEmptySummaryKeepsTheUnit(t *testing.T) {
 	cfg := dockerConfig(t)
 	requireCommand(t, "mutool")
@@ -502,10 +586,11 @@ type rejectingWriteTransport struct {
 	delegate    http.RoundTripper
 	rejectUnits atomic.Bool
 	damagePages atomic.Bool
+	dropPage    atomic.Bool
 }
 
 func (tr *rejectingWriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if (tr.rejectUnits.Load() || tr.damagePages.Load()) && req.Method == http.MethodPost && req.URL.Path == "/v1/batch/objects" {
+	if (tr.rejectUnits.Load() || tr.damagePages.Load() || tr.dropPage.Load()) && req.Method == http.MethodPost && req.URL.Path == "/v1/batch/objects" {
 		body, err := io.ReadAll(req.Body)
 		req.Body.Close()
 		if err != nil {
@@ -514,14 +599,18 @@ func (tr *rejectingWriteTransport) RoundTrip(req *http.Request) (*http.Response,
 		if tr.rejectUnits.Load() && bytes.Contains(body, []byte(`"class":"LectureUnits"`)) {
 			return &http.Response{StatusCode: 422, Body: io.NopCloser(strings.NewReader(`{"error":"rejected lecture unit" }`))}, nil
 		}
-		if tr.damagePages.Load() && bytes.Contains(body, []byte(`"class":"Lectures"`)) {
+		if (tr.damagePages.Load() || tr.dropPage.Load()) && bytes.Contains(body, []byte(`"class":"Lectures"`)) {
 			var payload struct {
 				Objects []vector.Object `json:"objects"`
 			}
 			if err := json.Unmarshal(body, &payload); err != nil {
 				return nil, err
 			}
-			payload.Objects[0].Properties["page_text_content"] = "mismatched content"
+			if tr.dropPage.Load() {
+				payload.Objects = payload.Objects[1:]
+			} else {
+				payload.Objects[0].Properties["page_text_content"] = "mismatched content"
+			}
 			body, err = json.Marshal(payload)
 			if err != nil {
 				return nil, err

@@ -399,8 +399,11 @@ func Execute(ctx context.Context, s *Sender, run func() (Fields, error)) error {
 
 var urlQuery = regexp.MustCompile(`(https?://[^\s"'?]+)\?[^\s"']+`)
 
-// describe adds the causes that a failure hides from Artemis. Video links can
-// carry an access token in their query.
+// RedactURLs removes the query of every link. Video links can carry an access
+// token there.
+func RedactURLs(text string) string { return urlQuery.ReplaceAllString(text, "$1?...") }
+
+// describe adds the causes that a failure hides from Artemis.
 func describe(err error) string {
 	text := err.Error()
 	var f *failure
@@ -408,5 +411,5 @@ func describe(err error) string {
 		err = f.cause
 		text = strings.TrimSuffix(text, ".") + ": " + err.Error()
 	}
-	return urlQuery.ReplaceAllString(text, "$1?...")
+	return RedactURLs(text)
 }

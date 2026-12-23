@@ -24,6 +24,9 @@ func readEvent(reader *bufio.Reader) ([]byte, error) {
 			payload = append(payload, bytes.TrimPrefix(data, []byte(" "))...)
 			payload = append(payload, '\n')
 		}
+		if err != nil && err != io.EOF {
+			return nil, err // The event is incomplete.
+		}
 		if (len(line) == 0 || err != nil) && len(payload) > 0 {
 			return bytes.TrimSpace(payload), nil
 		}
@@ -53,14 +56,16 @@ func readStream(body io.Reader, r ChatRequest, responses bool) (answer, error) {
 	}
 	for {
 		raw, err := readEvent(reader)
-		if errors.Is(err, io.EOF) || string(raw) == "[DONE]" {
-			if responses || a.finish == "" {
-				return a, errors.New("model stream ended without a final event")
+		if err != nil || string(raw) == "[DONE]" {
+			// After its finish reason the answer is complete, even if the
+			// connection breaks before the last event.
+			if !responses && a.finish != "" {
+				break
 			}
-			break
-		}
-		if err != nil {
-			return a, err
+			if err != nil && err != io.EOF {
+				return a, err
+			}
+			return a, errors.New("model stream ended without a final event")
 		}
 		if responses {
 			var ev struct {

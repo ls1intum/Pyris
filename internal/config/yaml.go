@@ -1,11 +1,14 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -46,6 +49,9 @@ func normalize(n *yaml.Node, t reflect.Type, path string) error {
 	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
+	if t == reflect.TypeFor[allowlist]() && !listsValues(n) {
+		return fmt.Errorf("line %d: %s must be a list of values", n.Line, path)
+	}
 	switch n.Kind {
 	case yaml.DocumentNode:
 		return normalize(n.Content[0], t, path)
@@ -71,6 +77,13 @@ func normalize(n *yaml.Node, t reflect.Type, path string) error {
 		return normalizeScalar(n, t, path)
 	}
 	return nil
+}
+
+func listsValues(n *yaml.Node) bool {
+	if n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	return n.Kind == yaml.SequenceNode && !slices.ContainsFunc(n.Content, func(item *yaml.Node) bool { return item.ShortTag() == "!!null" })
 }
 
 func dropRepeatedKeys(n *yaml.Node, path string) {
@@ -115,27 +128,47 @@ func normalizeScalar(n *yaml.Node, t reflect.Type, path string) error {
 	switch kind {
 	case reflect.Bool:
 		want = "true or false"
+		if value, ok := booleanWord(n.Value); ok {
+			n.Tag, n.Style, n.Value = "!!bool", 0, strconv.FormatBool(value)
+		}
 	case reflect.Int:
 		want = "a whole number"
 	case reflect.Float64:
 		want = "a number"
 	case reflect.Interface:
+		if n.Style == 0 && n.ShortTag() == "!!str" && len(n.Value) > 1 {
+			if value, ok := booleanWord(n.Value); ok {
+				n.Tag, n.Value = "!!bool", strconv.FormatBool(value)
+			}
+		}
+		return nil
 	default:
 		return nil
 	}
-	if want != "" && n.ShortTag() == "!!str" {
+	if n.ShortTag() == "!!str" {
 		n.Tag, n.Style, n.Value = "", 0, strings.TrimSpace(n.Value)
 	}
-	if n.Style == 0 && n.ShortTag() == "!!str" {
-		switch n.Value {
-		case "yes", "Yes", "YES", "on", "On", "ON":
-			n.Tag, n.Value = "!!bool", "true"
-		case "no", "No", "NO", "off", "Off", "OFF":
-			n.Tag, n.Value = "!!bool", "false"
+	err := n.Decode(reflect.New(t).Interface())
+	if kind == reflect.Int && err == nil {
+		// The decoder would cut off the fraction.
+		var number float64
+		if err = n.Decode(&number); number != math.Trunc(number) {
+			err = errors.New("fraction")
 		}
 	}
-	if want != "" && n.Decode(reflect.New(t).Interface()) != nil {
+	if err != nil {
 		return fmt.Errorf("line %d: %s must be %s", n.Line, path, want)
 	}
 	return nil
+}
+
+// booleanWord knows the spellings that the former settings library accepted.
+func booleanWord(text string) (value, ok bool) {
+	switch strings.ToLower(text) {
+	case "true", "yes", "on", "1", "t", "y":
+		return true, true
+	case "false", "no", "off", "0", "f", "n":
+		return false, true
+	}
+	return false, false
 }

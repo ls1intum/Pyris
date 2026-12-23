@@ -43,7 +43,6 @@ type sourcePlan struct {
 	old      []vector.Hit
 	objects  []vector.Object
 	replaced bool
-	stored   bool // already in the index, see storeSource
 }
 
 func (p sourcePlan) inputs() []vector.Hit {
@@ -400,7 +399,7 @@ func parseSlide(response string) (slide, error) {
 	if len(value.Number) > 0 {
 		parsed, err := strconv.Atoi(strings.Trim(string(value.Number), "\""))
 		if err != nil {
-			return slide{}, fmt.Errorf("invalid display_page_number: %w", err)
+			return slide{}, errors.New("vision response has an invalid display_page_number")
 		}
 		number = parsed
 	}

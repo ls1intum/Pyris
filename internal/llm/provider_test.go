@@ -339,6 +339,38 @@ func TestLostConnectionIsRetried(t *testing.T) {
 	}
 }
 
+func TestStreamLosesConnection(t *testing.T) {
+	const answer = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+	for _, tc := range []struct {
+		name, first string
+		attempts    int32
+	}{
+		{"after the finish reason", answer, 1},
+		{"inside an event", answer[:20], 2},
+		{"between two events", answer[:len(answer)/2+1], 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if attempts.Add(1) == 1 {
+					_, _ = io.WriteString(w, tc.first)
+					w.(http.Flusher).Flush()
+					panic(http.ErrAbortHandler)
+				}
+				_, _ = io.WriteString(w, answer+"data: [DONE]\n\n")
+			}))
+			defer s.Close()
+			cfg := config.Defaults()
+			cfg.Models["m"] = Model{Type: "openai_chat", ID: "m", BaseURL: s.URL}
+			cfg.LLMConfiguration = map[string]map[string]map[string]config.RoleModels{role.Pipeline: {"default": {role.Name: {Cloud: "m"}}}}
+			result, err := New(&cfg, s.Client()).Chat(t.Context(), ChatRequest{Role: role, OnDelta: func(string) {}, OnReset: func() {}})
+			if err != nil || result.Text != "ok" || attempts.Load() != tc.attempts {
+				t.Fatalf("%q after %d attempts: %v", result.Text, attempts.Load(), err)
+			}
+		})
+	}
+}
+
 func TestTimeoutLimitsSilenceOnly(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var attempts int

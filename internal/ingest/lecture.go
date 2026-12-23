@@ -52,14 +52,14 @@ func (s *Service) Lecture(ctx context.Context, dto api.IngestionPipelineExecutio
 	if err != nil {
 		return fields, err
 	}
-	if err := s.storeSource(ctx, key, vector.Lectures, &plan.pdf.sourcePlan, &plan.pdf); err != nil {
+	if err := s.storeSource(ctx, key, vector.Lectures, plan.pdf.sourcePlan, &plan.pdf); err != nil {
 		return fields, err
 	}
 	plan.transcript, err = s.prepareTranscript(ctx, p, key, dto, plan.runID)
 	if err != nil {
 		return fields, err
 	}
-	if err := s.storeSource(ctx, key, vector.LectureTranscriptions, &plan.transcript.sourcePlan, nil); err != nil {
+	if err := s.storeSource(ctx, key, vector.LectureTranscriptions, plan.transcript.sourcePlan, nil); err != nil {
 		return fields, err
 	}
 	plan.summary, err = s.prepareSummaries(ctx, p, key, dto, plan.pdf, plan.transcript, plan.previous)
@@ -90,11 +90,11 @@ func (s *Service) readInitialUnit(ctx context.Context, key identity) (vector.Hit
 	return rows[0], err
 }
 
-// storeSource puts finished pages or transcripts into the index before the
-// next step starts. They cost most of the model calls of a run, and the next
+// storeSource replaces or removes the pages or the transcript before the next
+// step starts. They cost most of the model calls of a run, and the next
 // attempt reuses them if a later step fails.
-func (s *Service) storeSource(ctx context.Context, key identity, collection string, source *sourcePlan, pdf *pdfPlan) error {
-	if len(source.objects) == 0 {
+func (s *Service) storeSource(ctx context.Context, key identity, collection string, source sourcePlan, pdf *pdfPlan) error {
+	if !source.replaced {
 		return ctx.Err()
 	}
 	release, err := s.locks.acquire(ctx, key)
@@ -106,36 +106,77 @@ func (s *Service) storeSource(ctx context.Context, key identity, collection stri
 	if err != nil {
 		return stableFailure(ctx, auditFailed, "Could not refresh the lecture unit metadata.", err)
 	}
-	var latest map[string]any
-	if len(units) > 0 {
-		latest = units[0].Properties
+	if err := s.outdateSummaries(ctx, key, units, len(source.objects) == 0); err != nil {
+		return stableFailure(ctx, writeFailed, "Could not replace the lecture content.", err)
 	}
 	if pdf != nil {
+		var latest map[string]any
+		if len(units) > 0 {
+			latest = units[0].Properties
+		}
 		snapshot, err := s.latestVisibility(ctx, key, latest)
 		if err != nil {
 			return stableFailure(ctx, auditFailed, "Could not refresh the lecture slide visibility.", err)
 		}
 		setVisibility(source.objects, snapshot)
 	}
-	mutation := lectureMutation{collection, *source}
+	// Without a unit, nothing tells how many chunks a page has. One chunk stays
+	// without its slide number until all are verified, so that neither this
+	// service nor the Python service takes an interrupted write for the deck.
+	var last vector.Object
+	if pdf != nil && len(units) == 0 && len(source.objects) > 0 {
+		last = source.objects[len(source.objects)-1]
+	}
+	number := last.Properties["display_page_number"]
+	delete(last.Properties, "display_page_number")
+	mutation := lectureMutation{collection, source}
 	if err := s.write(ctx, key, mutation); err != nil {
 		return err
 	}
 	if err := s.removeOther(ctx, key, mutation); err != nil {
 		return err
 	}
-	if pdf != nil && len(units) > 0 {
+	if last.ID != "" {
+		last.Properties["display_page_number"] = number
+		err = s.db.Patch(ctx, collection, last.ID, map[string]any{"display_page_number": number})
+	} else if pdf != nil && len(units) > 0 {
 		// The old page counts would make the next attempt reject these pages.
 		quality := make(map[string]any)
-		if err := pdf.describe(quality); err != nil {
-			return stableFailure(ctx, writeFailed, "Could not prepare the lecture unit record.", err)
-		}
-		if err := s.db.Patch(ctx, vector.LectureUnits, units[0].ID, quality); err != nil {
-			return stableFailure(ctx, writeFailed, "Could not store the prepared lecture content.", err)
+		if err = pdf.describe(quality); err == nil {
+			err = s.db.Patch(ctx, vector.LectureUnits, units[0].ID, quality)
 		}
 	}
-	source.stored = true
+	if err != nil {
+		return stableFailure(ctx, writeFailed, "Could not store the prepared lecture content.", err)
+	}
 	return ctx.Err()
+}
+
+// outdateSummaries marks the stored summaries before their source changes. A
+// retry and Artemis then see that the unit is not finished, even if the source
+// is complete and the fingerprint of the request is the same.
+func (s *Service) outdateSummaries(ctx context.Context, key identity, units []vector.Hit, removed bool) error {
+	for _, unit := range units {
+		if err := s.db.Patch(ctx, vector.LectureUnits, unit.ID, map[string]any{"content_fingerprint": nil}); err != nil {
+			return err
+		}
+	}
+	if !removed {
+		return nil
+	}
+	// Nothing would connect summaries from before fingerprints existed with
+	// the source that is removed now.
+	segments, err := s.mutationRows(ctx, vector.LectureUnitSegments, key, vector.Filter{}, segmentProperties)
+	if err != nil {
+		return err
+	}
+	var stamped []string
+	for _, segment := range segments {
+		if segment.Properties["content_fingerprint"] != nil {
+			stamped = append(stamped, segment.ID)
+		}
+	}
+	return s.purge(ctx, vector.LectureUnitSegments, key, stamped)
 }
 
 // write makes every prepared row readable in the object store and searchable
@@ -196,14 +237,9 @@ func (s *Service) commitLecture(ctx context.Context, p *runProgress, input api.L
 	}
 	unit := vector.Object{ID: uuid.NewString(), Properties: properties, Vector: plan.summary.vector}
 	mutations := []lectureMutation{
-		{vector.Lectures, plan.pdf.sourcePlan},
-		{vector.LectureTranscriptions, plan.transcript.sourcePlan},
 		{vector.LectureUnitSegments, plan.summary.segments},
 		{vector.LectureUnits, sourcePlan{replaced: true, objects: []vector.Object{unit}}},
 	}
-
-	// Pages and transcripts are already stored, except when they were removed.
-	mutations = slices.DeleteFunc(mutations, func(mutation lectureMutation) bool { return mutation.plan.stored })
 	for _, mutation := range mutations {
 		if err := s.write(ctx, plan.id, mutation); err != nil {
 			return err

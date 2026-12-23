@@ -147,6 +147,17 @@ func TestPythonStringNonprintableCharacters(t *testing.T) {
 	}
 }
 
+func TestErrorsLeaveOutContent(t *testing.T) {
+	if _, err := parseSlide(`{"display_page_number":"Secret title","academic_description":"x"}`); err == nil || strings.Contains(err.Error(), "Secret") {
+		t.Errorf("slide number: %v", err)
+	}
+	long := strings.Repeat("x", 990)
+	_, err := commandOutput(t.Context(), "sh", "-c", "echo 'https://video.test/a.m3u8?token=secret"+long+"' >&2; exit 1")
+	if err == nil || strings.Contains(err.Error(), "xxx") || !strings.Contains(err.Error(), "https://video.test/a.m3u8?...") {
+		t.Errorf("command output: %v", err)
+	}
+}
+
 func TestSlideResponseFallbacks(t *testing.T) {
 	for _, tc := range []struct {
 		response string

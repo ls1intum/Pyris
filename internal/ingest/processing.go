@@ -177,7 +177,7 @@ func commandOutput(ctx context.Context, name string, args ...string) ([]byte, er
 	}
 	if err != nil {
 		// The last lines name the reason. FFmpeg can repeat a warning per frame.
-		message := strings.TrimSpace(stderr.String())
+		message := callback.RedactURLs(strings.TrimSpace(stderr.String()))
 		return output, fmt.Errorf("%s: %w: %s", name, err, message[max(0, len(message)-1000):])
 	}
 	return output, nil

@@ -80,8 +80,10 @@ func TestAcceptsFormerConfiguration(t *testing.T) {
 	cfg, err := loadTest(t, `
 api_keys: [{token: test, allowed_base_urls: ["https://first.example"]}, {token: test}]
 env_vars: {}
-weaviate: {host: localhost, port: " 8001 ", grpc_port: "50051", http_secure: "yes"}
+weaviate: {host: localhost, port: " 8001 ", grpc_port: "50051", http_secure: "yes", grpc_secure: 1}
 watchdog_enabled: No
+local_llm_enabled: 0
+ingestion_worker: {capacity: 3.0}
 global_search_rerank_floor: "0.2"
 global_search_expand_units: true
 global_search_expand_units: "false"
@@ -90,14 +92,15 @@ unknown_setting: {enabled: "?"}
 - {id: test, type: openai_chat, model: first, api_key: fixture, supports_temperature: "false", max_input_tokens: "4096",
    cost_per_million_input_token: "0.4", model: last, extra_body: {chat_template_kwargs: {enable_thinking: no, mode: "no", level: On}, stop: [off, x]}}
 - {id: test, type: openai_embedding, model: second, api_key: fixture}
-- {id: ollama, type: ollama, model: test, host: "http://localhost", reasoning_effort: low}
+- {id: ollama, type: ollama, model: test, host: "http://localhost", reasoning_effort: low, think: "false", supports_tool_choice: "1"}
 - {id: embedding, type: openai_embedding, model: test, api_key: fixture, reasoning_effort: low}
 - {id: unfinished, type: azure_chat, model: test, api_key: fixture, endpoint: "", api_version: "", azure_deployment: ""}
 `)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Weaviate.Port != 8001 || cfg.Weaviate.GRPCPort != 50051 || !cfg.Weaviate.HTTPSecure || cfg.WatchdogEnabled ||
+	if cfg.Weaviate.Port != 8001 || cfg.Weaviate.GRPCPort != 50051 || !cfg.Weaviate.HTTPSecure || !cfg.Weaviate.GRPCSecure || cfg.WatchdogEnabled ||
+		cfg.LocalLLMEnabled || cfg.IngestionWorker.Capacity != 3 || cfg.Models["ollama"].Think != false || !cfg.Models["ollama"].SupportsToolChoice ||
 		cfg.GlobalSearchRerankFloor != .2 || cfg.GlobalSearchExpandUnits {
 		t.Errorf("quoted or repeated settings: %+v", cfg)
 	}
@@ -120,6 +123,10 @@ unknown_setting: {enabled: "?"}
 func TestConfigurationErrorsNameTheSetting(t *testing.T) {
 	for _, tc := range []struct{ app, models, want string }{
 		{"ingestion_worker:\n  capacity: secret", "[]", "APPLICATION_YML_PATH: line 9: ingestion_worker.capacity must be a whole number"},
+		{"ingestion_worker: {capacity: 2.5}", "[]", "ingestion_worker.capacity must be a whole number"},
+		{"ingestion_worker: {allowed_upstream_hosts: }", "[]", "ingestion_worker.allowed_upstream_hosts must be a list of values"},
+		{"api_keys: [{token: test, allowed_base_urls: }]", "[]", "api_keys[0].allowed_base_urls must be a list of values"},
+		{"api_keys: [{token: test, allowed_base_urls: [null]}]", "[]", "api_keys[0].allowed_base_urls must be a list of values"},
 		{"langfuse: {enabled: secret}", "[]", "langfuse.enabled must be true or false"},
 		{"langfuse: secret", "[]", "APPLICATION_YML_PATH: unexpected type at line 8, check fields and indentation"},
 		{"", "- id: test\n  request_timeout_seconds: secret", "LLM_CONFIG_PATH: line 2: [0].request_timeout_seconds must be a number"},
