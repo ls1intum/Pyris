@@ -9,9 +9,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -245,7 +248,7 @@ func (e *exporter) send(batch []span) error {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(e.settings.Host, "/")+"/api/public/otel/v1/traces", bytes.NewReader(payload))
 	if err != nil {
-		return err
+		return errors.New("langfuse.host is not a valid URL")
 	}
 	req.SetBasicAuth(e.settings.PublicKey, e.settings.SecretKey)
 	req.Header.Set("Content-Type", "application/json")
@@ -253,6 +256,10 @@ func (e *exporter) send(batch []span) error {
 	req.Header.Set("X-Langfuse-Ingestion-Version", "4")
 	resp, err := e.client.Do(req)
 	if err != nil {
+		// The URL can contain credentials, its cause names the host.
+		if failure, ok := errors.AsType[*url.Error](err); ok {
+			err = failure.Err
+		}
 		return err
 	}
 	defer resp.Body.Close()
@@ -261,13 +268,15 @@ func (e *exporter) send(batch []span) error {
 	}
 	var result struct {
 		PartialSuccess struct {
-			RejectedSpans json.RawMessage `json:"rejectedSpans"`
+			RejectedSpans json.Number `json:"rejectedSpans"`
 		} `json:"partialSuccess"`
 	}
-	if json.NewDecoder(resp.Body).Decode(&result) == nil {
-		if n := strings.Trim(string(result.PartialSuccess.RejectedSpans), `"`); n != "" && n != "0" {
-			return fmt.Errorf("%s spans rejected", n)
-		}
+	// An empty reply is fine, the login page of a proxy is not.
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil && err != io.EOF {
+		return errors.New("the reply is not from Langfuse")
+	}
+	if n := result.PartialSuccess.RejectedSpans; n != "" && n != "0" {
+		return fmt.Errorf("%s spans rejected", n)
 	}
 	return nil
 }

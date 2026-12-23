@@ -87,6 +87,7 @@ func TestLangfuseOutageIsLoggedOnce(t *testing.T) {
 	replies := []func(http.ResponseWriter){
 		func(w http.ResponseWriter) { w.WriteHeader(401) },
 		func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"partialSuccess":{"rejectedSpans":"1"}}`) },
+		func(w http.ResponseWriter) { _, _ = io.WriteString(w, "<html>Sign in</html>") },
 		func(w http.ResponseWriter) {},
 		func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"partialSuccess":{"rejectedSpans":2}}`) },
 	}
@@ -96,7 +97,7 @@ func TestLangfuseOutageIsLoggedOnce(t *testing.T) {
 	}))
 	defer server.Close()
 	ctx, closeSink := Init(t.Context(), config.Langfuse{Enabled: true, Host: server.URL, PublicKey: "test-public", SecretKey: "test-secret"}, server.Client())
-	for range 4 {
+	for range len(replies) {
 		_, finish := Start(ctx, "chat", "run")
 		finish(nil)
 	}
@@ -105,6 +106,17 @@ func TestLangfuseOutageIsLoggedOnce(t *testing.T) {
 	if len(replies) != 0 || strings.Count(got, "level=WARN") != 2 || !strings.Contains(got, "HTTP 401") || !strings.Contains(got, "2 spans rejected") ||
 		strings.Count(got, "accepts traces again") != 1 || strings.Contains(got, "test-secret") {
 		t.Errorf("log:\n%s", got)
+	}
+}
+
+func TestUnreachableLangfuseHidesTheAddress(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close()
+	for _, host := range []string{server.URL + "?token=secret", "http://user:secret@[::1", server.URL + "/secret"} { // pragma: allowlist secret
+		e := &exporter{client: server.Client(), settings: config.Langfuse{Host: host}}
+		if err := e.send(nil); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: %v", host, err)
+		}
 	}
 }
 
