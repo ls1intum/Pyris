@@ -115,8 +115,8 @@ func TestPartialResetAndStop(t *testing.T) {
 			return nil
 		}
 	}
-	s.Delta("ab")
-	s.Delta("c")
+	s.Delta("ab", nil)
+	s.Delta("c", nil)
 	if frame := next(); frame["partialResult"] != "abc" || frame["partialSeq"] != float64(1) {
 		t.Fatalf("invalid draft %v", frame)
 	}
@@ -125,11 +125,32 @@ func TestPartialResetAndStop(t *testing.T) {
 		t.Fatalf("stale draft %v", frame)
 	}
 	s.Update(Fields{"result": "answer", "final": true})
-	s.Delta("late")
+	s.Delta("late", nil)
 	s.Finish(nil, nil)
 	if next()["result"] != "answer" || next()["runState"] != "FINISHED" || len(events) != 0 {
 		t.Fatal("partial overtook final answer")
 	}
+}
+
+// Cleaning reads the whole draft. Doing it for every token took seconds of
+// processor time for a long answer.
+func TestDraftIsCleanedOnlyWhenSent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		events := make(draftRecorder, 10)
+		s := New(t.Context(), &http.Client{Transport: events}, Chat, api.PipelineExecutionSettingsDTO{
+			ArtemisBaseUrl: "http://artemis.test", StreamResponse: api.Ptr(true),
+		}, nil)
+		cleaned := 0
+		for range 5000 {
+			s.Delta("a[src:1]", func(text string) string { cleaned++; return strings.ReplaceAll(text, "[src:1]", "") })
+		}
+		time.Sleep(50 * time.Millisecond)
+		synctest.Wait()
+		if draft := <-events; draft["partialResult"] != strings.Repeat("a", 5000) || cleaned != 1 {
+			t.Errorf("cleaned %d times: %.20v", cleaned, draft["partialResult"])
+		}
+		s.Finish(nil, nil)
+	})
 }
 
 func TestCommandAndLegacyCallback(t *testing.T) {
@@ -237,11 +258,11 @@ func TestDraftPacing(t *testing.T) {
 				}, nil)
 				// The provider can take seconds to start. Measure from the first text.
 				time.Sleep(2 * time.Second)
-				s.Delta("A")
-				s.Delta("B")
+				s.Delta("A", nil)
+				s.Delta("B", nil)
 				time.Sleep(50 * time.Millisecond)
 				requireDraft(1, "AB")
-				s.Delta("C")
+				s.Delta("C", nil)
 				time.Sleep(250 * time.Millisecond)
 				synctest.Wait()
 				if len(events) != 0 {

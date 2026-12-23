@@ -92,7 +92,7 @@ func (r *recordedProgress) Update(fields callback.Fields) bool {
 	r.checkpoints = append(r.checkpoints, fields)
 	return true
 }
-func (r *recordedProgress) Delta(string)                          {}
+func (r *recordedProgress) Delta(string, func(string) string)     {}
 func (r *recordedProgress) ResetDelta()                           {}
 func (r *recordedProgress) Flush()                                {}
 func (r *recordedProgress) Command(callback.Fields) (bool, error) { return false, nil }

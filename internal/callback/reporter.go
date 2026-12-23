@@ -9,7 +9,10 @@ type Fields = map[string]any
 type Reporter interface {
 	Update(Fields) bool
 	Progress(Fields)
-	Delta(string)
+	// Delta appends raw model text to the visible draft. A long answer has
+	// thousands of deltas, so clean runs on the whole draft only before it is
+	// sent. It may be nil.
+	Delta(text string, clean func(string) string)
 	ResetDelta()
 	Flush()
 	Command(Fields) (bool, error)

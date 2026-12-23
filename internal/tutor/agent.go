@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strconv"
@@ -58,22 +59,15 @@ func (a toolArguments) optionalNumber(name string) *float64 {
 }
 
 func (t tool) schema(strict bool) map[string]any {
-	properties := make(map[string]any, len(t.parameters))
-	required := make([]string, 0, len(t.parameters))
-	for _, parameter := range t.parameters {
+	fields := make([]property, len(t.parameters))
+	for i, parameter := range t.parameters {
 		var schema any = map[string]any{"type": parameter.kind}
 		if parameter.optional {
 			schema = map[string]any{"anyOf": []any{schema, map[string]any{"type": "null"}}}
 		}
-		properties[parameter.name] = schema
-		required = append(required, parameter.name)
+		fields[i] = property{parameter.name, schema}
 	}
-	function := map[string]any{
-		"name": t.name, "description": t.description,
-		"parameters": map[string]any{
-			"type": "object", "properties": properties, "required": required, "additionalProperties": false,
-		},
-	}
+	function := map[string]any{"name": t.name, "description": t.description, "parameters": jsonObject(fields...)}
 	if strict {
 		function["strict"] = true
 	}
@@ -303,6 +297,7 @@ func executeTool(ctx context.Context, call llm.ToolCall, known map[string]tool, 
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		slog.WarnContext(ctx, "Tool failed", "tool", call.Name, "error", err)
 		// Retrieval/model errors may contain requests or provider credentials.
 		message["content"] = "The tool could not complete its request."
 		return message, nil
@@ -439,40 +434,42 @@ func (b *toolOutputBudget) cap(text string) string {
 	return text[:limit] + "\n[Output shortened: it was too long.]"
 }
 
-type deltaBuffer struct {
-	reporter  callback.Reporter
-	transform func(string) string
-	raw       strings.Builder
-	sent      string
-	allowed   func() bool
+// properties keeps the declared order in the request. A model that has to
+// follow a schema writes its answer in that order, so the source of a citation
+// label must come before the keyword.
+type properties []property
+
+type property struct {
+	name   string
+	schema any
 }
 
-func (b *deltaBuffer) reset() {
-	b.raw.Reset()
-	if b.sent != "" {
-		b.reporter.ResetDelta()
+func (p properties) MarshalJSON() ([]byte, error) {
+	out := []byte{'{'}
+	for i, field := range p {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		name, err := json.Marshal(field.name)
+		if err != nil {
+			return nil, err
+		}
+		schema, err := json.Marshal(field.schema)
+		if err != nil {
+			return nil, err
+		}
+		out = append(append(append(out, name...), ':'), schema...)
 	}
-	b.sent = ""
+	return append(out, '}'), nil
 }
 
-func (b *deltaBuffer) emit(delta string) {
-	if b.allowed != nil && !b.allowed() {
-		return
+// jsonObject requires every property, as strict schemas do.
+func jsonObject(fields ...property) map[string]any {
+	required := make([]string, len(fields))
+	for i, field := range fields {
+		required[i] = field.name
 	}
-	b.raw.WriteString(delta)
-	text := b.raw.String()
-	if b.transform != nil {
-		text = strings.TrimRight(b.transform(text), " \t")
+	return map[string]any{
+		"type": "object", "properties": properties(fields), "required": required, "additionalProperties": false,
 	}
-	if text == b.sent {
-		return
-	}
-	if !strings.HasPrefix(text, b.sent) {
-		b.reporter.ResetDelta()
-		b.sent = ""
-	}
-	if len(text) > len(b.sent) {
-		b.reporter.Delta(text[len(b.sent):])
-	}
-	b.sent = text
 }

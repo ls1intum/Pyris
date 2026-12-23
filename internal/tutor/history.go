@@ -162,7 +162,9 @@ func historyMessage(message api.PyrisMessage, sanitize bool) llm.Message {
 			text = describeJSON(content.JSON)
 		}
 		if text != "" {
-			if sanitize {
+			// Only answers contain our markers. A student may paste code
+			// such as arr[src:dst].
+			if sanitize && role == "assistant" {
 				text = search.StripSourceMarkers(text)
 			}
 			texts = append(texts, text)

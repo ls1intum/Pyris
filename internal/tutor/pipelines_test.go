@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -62,6 +63,28 @@ func TestFAQRewriteRetrievesCourseMaterialAndBillsConsistency(t *testing.T) {
 	}
 }
 
+func TestConsistentFAQIgnoresUnusedFields(t *testing.T) {
+	for _, check := range []string{
+		`{"type":"consistent","suggestion":"","faqs":"none","improved version":null}`,
+		"```json\n{\"type\":\"consistent\",\"message\":\"ok\"}",
+	} {
+		model := scriptedModels{answer: func(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
+			if req.Role.Name == "consistency" {
+				return reply(req, check), nil
+			}
+			return reply(req, "Rewritten."), nil
+		}}
+		service := Service{models: model, retrieval: fakeMaterial{faq: func(search.Scope, string, int, float64, bool) []search.FAQ {
+			return []search.FAQ{{FAQID: 9, CourseID: 3}}
+		}}}
+		dto := apiJSON[api.RewritingPipelineExecutionDTO](t, `{"execution":{"settings":{"variant":"faq"}},"courseId":3,"toBeRewritten":"Text"}`)
+		fields, err := service.Rewrite(t.Context(), dto, &recordingReporter{})
+		if err != nil || fields["result"] != "Rewritten." || jsonText(fields["inconsistencies"]) != "[]" {
+			t.Errorf("%s: %v, %v", check, fields, err)
+		}
+	}
+}
+
 func TestProblemStatementRewriteMaintainsMarkdown(t *testing.T) {
 	model := scriptedModels{answer: func(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
 		if req.Role.Name != "rewriting" || req.Role.Variant != "problem_statement" {
@@ -85,7 +108,7 @@ func TestCompetencyExtractionKeepsValidObjectsAfterProse(t *testing.T) {
 		assertContains(t, jsonText(req.Messages), "Do not repeat these competencies.")
 		assertContains(t, jsonText(req.Messages), "APPLY, ANALYZE")
 		return reply(req, `You could use these competencies:
-{"title":"Does not fit taxonomy","description":"Understand code.","taxonomy":"REMEMBER"}
+{"title":"Another taxonomy","description":"Understand code.","taxonomy":"REMEMBER"}
 {"title":"A title has over four words","description":"Describe the task.","taxonomy":"ANALYZE"}
 {"title":"Analyze loops","description":"- Trace a for-loop {i}.","taxonomy":"ANALYZE"}
 {"title":"Apply recursion","description":"- Implement a base case.","taxonomy":"APPLY"}
@@ -93,7 +116,7 @@ func TestCompetencyExtractionKeepsValidObjectsAfterProse(t *testing.T) {
 	}}
 	service := Service{models: model}
 	dto := apiJSON[api.CompetencyExtractionPipelineExecutionDTO](t, `{
-		"execution":{"settings":{}},"courseDescription":"Algorithm design","maxN":2,"taxonomyOptions":["APPLY","ANALYZE"],
+		"execution":{"settings":{}},"courseDescription":"Algorithm design","maxN":4,"taxonomyOptions":["APPLY","ANALYZE"],
 		"currentCompetencies":[{"title":"Lists","description":"- Implement an array.","taxonomy":"APPLY"}]
 	}`)
 	fields, err := service.Competencies(context.Background(), dto, &recordingReporter{})
@@ -101,7 +124,7 @@ func TestCompetencyExtractionKeepsValidObjectsAfterProse(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fields["result"].([]api.Competency)
-	if len(got) != 2 || got[0].Title != "Analyze loops" || got[1].Title != "Apply recursion" || !strings.Contains(got[0].Description, "{i}") {
+	if len(got) != 4 || got[0].Title != "Another taxonomy" || got[1].Title != "A title has over four words" || got[3].Title != "Apply recursion" || !strings.Contains(got[2].Description, "{i}") {
 		t.Errorf("wrong competencies: %+v", got)
 	}
 }
@@ -420,7 +443,12 @@ Trailing text.`), nil
 		t.Errorf("generated %d questions, billed %d calls, fetched material %d times", len(c.quiz), len(c.usage), materialCalls)
 	}
 	quiz := insertQuiz("Try these. "+quizPlaceholder+quizPlaceholder, c.quiz, c.quizSet)
-	assertContains(t, quiz, `"type":"mcq-set"`)
+	// Artemis finds a quiz inside an answer with this expression. Another first
+	// key splits the quiz into raw JSON text and single questions.
+	embedded := regexp.MustCompile(`\{\s*"type"\s*:\s*"mcq(?:-set)?"\s*,`)
+	if at := embedded.FindStringIndex(quiz); at == nil || !strings.HasPrefix(quiz[at[0]:], `{"type":"mcq-set","questions":[{"type":"mcq",`) {
+		t.Errorf("Artemis cannot find the quiz in %q", quiz)
+	}
 	assertContains(t, quiz, `"correct":false`)
 	if strings.Contains(quiz, "[src:") || strings.Contains(quiz, `"source":`) || strings.Contains(quiz, quizPlaceholder) {
 		t.Errorf("internal marker in final quiz %q", quiz)

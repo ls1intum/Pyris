@@ -71,6 +71,7 @@ type recordingReporter struct {
 	progress  []callback.Fields
 	commands  []callback.Fields
 	drafts    []string
+	raw       string
 	current   string
 	reset     int
 	commandOK bool
@@ -87,11 +88,14 @@ func (r *recordingReporter) Update(fields callback.Fields) bool {
 func (r *recordingReporter) Progress(fields callback.Fields) {
 	r.progress = append(r.progress, fields)
 }
-func (r *recordingReporter) Delta(text string) {
-	r.current += text
-	r.drafts = append(r.drafts, r.current)
+func (r *recordingReporter) Delta(text string, clean func(string) string) {
+	r.raw += text
+	if draft := clean(r.raw); draft != r.current {
+		r.current = draft
+		r.drafts = append(r.drafts, draft)
+	}
 }
-func (r *recordingReporter) ResetDelta() { r.current = ""; r.reset++ }
+func (r *recordingReporter) ResetDelta() { r.raw, r.current = "", ""; r.reset++ }
 func (r *recordingReporter) Flush()      {}
 func (r *recordingReporter) Command(command callback.Fields) (bool, error) {
 	r.commands = append(r.commands, command)
@@ -199,7 +203,7 @@ func TestCourseChatRAGAndStreaming(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reporter.updates) != 4 || len(reporter.progress) != 4 || reporter.reset != 1 {
+	if len(reporter.updates) != 4 || len(reporter.progress) != 4 || reporter.reset != 2 {
 		t.Fatalf("unexpected callback ordering: updates %d, progress %d, resets %d", len(reporter.updates), len(reporter.progress), reporter.reset)
 	}
 	if text := reporter.updates[1]["result"]; text != "I will look at the course material." {

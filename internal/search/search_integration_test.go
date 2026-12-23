@@ -669,7 +669,7 @@ func (r *recordingReporter) Progress(fields callback.Fields) {
 		r.stages = append(r.stages, stage)
 	}
 }
-func (r *recordingReporter) Delta(s string)                        { r.deltas = append(r.deltas, s) }
+func (r *recordingReporter) Delta(s string, _ func(string) string) { r.deltas = append(r.deltas, s) }
 func (r *recordingReporter) ResetDelta()                           { r.resets++ }
 func (r *recordingReporter) Flush()                                {}
 func (r *recordingReporter) Command(callback.Fields) (bool, error) { return false, nil }

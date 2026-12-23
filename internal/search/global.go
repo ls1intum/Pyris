@@ -271,7 +271,7 @@ func (s *answerStream) delta(delta string) {
 		return
 	}
 	if s.started {
-		s.downstream.Delta(delta)
+		s.downstream.Delta(delta, nil)
 		return
 	}
 	s.buffer += delta
@@ -284,7 +284,7 @@ func (s *answerStream) delta(delta string) {
 	if strings.HasPrefix(noAnswer, text) {
 		return
 	}
-	s.downstream.Delta(s.buffer)
+	s.downstream.Delta(s.buffer, nil)
 	s.buffer = ""
 	s.started = true
 }

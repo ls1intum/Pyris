@@ -186,17 +186,17 @@ func discussionAnswer(answer api.AnswerPostDTO) string {
 func tutorSuggestionFields(text string) callback.Fields {
 	const unavailable = "No suggestions generated, please try again."
 	var response struct {
-		Reply       *string
+		Reply       any
 		Suggestions json.RawMessage
 	}
 	result := callback.Fields{"result": nil, "artifact": unavailable}
-	if err := json.Unmarshal([]byte(unwrapFence(text, "json")), &response); err != nil {
+	if err := json.Unmarshal([]byte(unwrapJSON(text)), &response); err != nil {
 		if strings.TrimSpace(text) != "" {
 			result["artifact"] = text
 		}
 		return result
 	}
-	if reply := api.Value(response.Reply); strings.TrimSpace(reply) != "" {
+	if reply, _ := response.Reply.(string); strings.TrimSpace(reply) != "" {
 		result["result"] = reply
 		// The pipeline prompt explicitly allows a reply without a new
 		// suggestion. Artemis displays any artifact as a new suggestion.

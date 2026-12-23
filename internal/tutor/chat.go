@@ -62,11 +62,13 @@ func (s *Service) Chat(ctx context.Context, dto api.ChatPipelineExecutionDTO, ev
 	req.Messages = promptHistory(system, summary, history, c.turnPrompt(event, positions), true)
 	tools := c.chatTools(visible)
 	if dto.ChatMode != api.PROGRAMMINGEXERCISECHAT && api.Value(dto.Settings.StreamResponse) {
-		draft := &deltaBuffer{reporter: cb, transform: chatDraft, allowed: func() bool {
-			return c.effectiveMode() != api.PROGRAMMINGEXERCISECHAT
-		}}
-		req.OnDelta = draft.emit
-		req.OnReset = draft.reset
+		req.OnDelta = func(delta string) {
+			// The guide checks answers about a programming exercise first.
+			if c.effectiveMode() != api.PROGRAMMINGEXERCISECHAT {
+				cb.Delta(delta, chatDraft)
+			}
+		}
+		req.OnReset = cb.ResetDelta
 	}
 
 	narrated := map[string]bool{}

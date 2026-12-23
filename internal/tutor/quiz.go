@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/ls1intum/Pyris/internal/api"
@@ -104,7 +105,9 @@ func (c *chatRun) generateQuestion(ctx context.Context, command, language, histo
 	result, err := c.svc.models.Chat(ctx, c.quizRequest(prompt))
 	out := questionResult{usage: result.Usage, err: err}
 	if err == nil {
-		out.question, out.err = parseQuizQuestion(result.Text)
+		if out.question, out.err = parseQuizQuestion(result.Text); out.err != nil {
+			slog.WarnContext(ctx, "Generated quiz question is unusable", "error", out.err)
+		}
 	}
 	return out
 }
@@ -322,7 +325,11 @@ func insertQuiz(answer string, questions []quizQuestion, set bool) string {
 	if len(cleaned) == 1 && !set {
 		widget = jsonText(cleaned[0])
 	} else {
-		widget = jsonText(map[string]any{"type": "mcq-set", "questions": cleaned})
+		// Artemis recognizes a quiz inside an answer by its leading type.
+		widget = jsonText(struct {
+			Type      string         `json:"type"`
+			Questions []quizQuestion `json:"questions"`
+		}{"mcq-set", cleaned})
 	}
 	before, after, found := strings.Cut(answer, quizPlaceholder)
 	if found {

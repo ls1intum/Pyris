@@ -44,6 +44,7 @@ type Sender struct {
 	draftTimer           *time.Timer
 	draftStarted         bool
 	text                 strings.Builder
+	clean                func(string) string
 	sticky               Fields
 	pending              Fields
 	billed               int
@@ -147,13 +148,14 @@ func (s *Sender) queue(d delivery) bool {
 	}
 }
 
-func (s *Sender) Delta(text string) {
+func (s *Sender) Delta(text string, clean func(string) string) {
 	if s.draftTimer == nil || text == "" {
 		return
 	}
 	s.mu.Lock()
 	if !s.closed {
 		s.text.WriteString(text)
+		s.clean = clean
 		if !s.draftStarted {
 			// Coalesce the first burst of tokens without waiting a full update interval.
 			s.draftStarted = true
@@ -198,8 +200,16 @@ func (s *Sender) loop() {
 		case <-tick:
 			s.draftTimer.Reset(350 * time.Millisecond)
 			s.mu.Lock()
-			text := s.text.String()
+			text, clean := s.text.String(), s.clean
 			s.mu.Unlock()
+			if clean != nil {
+				cleaned, err := guard.Call(s.ctx, func() (string, error) { return clean(text), nil })
+				if err != nil {
+					tick = nil
+					continue
+				}
+				text = cleaned
+			}
 			if text == last {
 				continue
 			}

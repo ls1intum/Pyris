@@ -39,7 +39,7 @@ func (s *Service) Rewrite(ctx context.Context, dto api.RewritingPipelineExecutio
 	if err != nil {
 		return r.failed(ctx, "Fatal error.", err)
 	}
-	answer := unwrapFence(rewritten.Text, "markdown")
+	answer := unwrapMarkdown(rewritten.Text)
 	fields := callback.Fields{
 		"result": answer, "inconsistencies": []string{}, "improvement": "", "suggestions": []string{},
 	}
@@ -55,8 +55,16 @@ func (s *Service) Rewrite(ctx context.Context, dto api.RewritingPipelineExecutio
 				return r.failed(ctx, "Fatal error.", err)
 			}
 			if strings.Contains(strings.ToLower(check.Type), "inconsistent") {
-				inconsistent := make([]string, len(check.FAQs))
-				for i, faq := range check.FAQs {
+				var conflicts []struct {
+					ID     json.RawMessage `json:"faq_id"`
+					Title  string          `json:"faq_question_title"`
+					Answer string          `json:"faq_question_answer"`
+				}
+				if err := json.Unmarshal(check.FAQs, &conflicts); err != nil {
+					return r.failed(ctx, "Fatal error.", fmt.Errorf("decode inconsistent FAQs: %w", err))
+				}
+				inconsistent := make([]string, len(conflicts))
+				for i, faq := range conflicts {
 					var id string
 					if err := json.Unmarshal(faq.ID, &id); err != nil {
 						id = string(faq.ID)
@@ -64,9 +72,12 @@ func (s *Service) Rewrite(ctx context.Context, dto api.RewritingPipelineExecutio
 					inconsistent[i] = fmt.Sprintf("FAQ ID: %s, Title: %s, Answer: %s", id, faq.Title, faq.Answer)
 				}
 				fields["inconsistencies"] = inconsistent
-				fields["improvement"] = check.Improved
-				if check.Suggestions != nil {
-					fields["suggestions"] = check.Suggestions
+				if improved, ok := check.Improved.(string); ok {
+					fields["improvement"] = improved
+				}
+				var suggestions []string
+				if json.Unmarshal(check.Suggestions, &suggestions) == nil && suggestions != nil {
+					fields["suggestions"] = suggestions
 				}
 			}
 		}
@@ -74,15 +85,13 @@ func (s *Service) Rewrite(ctx context.Context, dto api.RewritingPipelineExecutio
 	return r.complete(fields), nil
 }
 
+// The details matter only for an inconsistent answer. For a consistent one,
+// models fill them with "" or "none".
 type faqConsistency struct {
-	Type string `json:"type"`
-	FAQs []struct {
-		ID     json.RawMessage `json:"faq_id"`
-		Title  string          `json:"faq_question_title"`
-		Answer string          `json:"faq_question_answer"`
-	} `json:"faqs"`
-	Suggestions []string `json:"suggestion"`
-	Improved    string   `json:"improved version"`
+	Type        string          `json:"type"`
+	FAQs        json.RawMessage `json:"faqs"`
+	Suggestions json.RawMessage `json:"suggestion"`
+	Improved    any             `json:"improved version"`
 }
 
 func (r *run) checkFAQConsistency(ctx context.Context, faqs []search.FAQ, answer string) (faqConsistency, error) {
@@ -102,7 +111,7 @@ func (r *run) checkFAQConsistency(ctx context.Context, faqs []search.FAQ, answer
 	if err != nil {
 		return check, err
 	}
-	if err := json.Unmarshal([]byte(unwrapFence(result.Text, "json")), &check); err != nil {
+	if err := json.Unmarshal([]byte(unwrapJSON(result.Text)), &check); err != nil {
 		return check, fmt.Errorf("decode FAQ consistency: %w", err)
 	}
 	return check, nil
@@ -143,10 +152,10 @@ func (s *Service) Competencies(ctx context.Context, dto api.CompetencyExtraction
 	if err != nil {
 		return r.failed(ctx, "Fatal error.", err)
 	}
-	return r.complete(callback.Fields{"result": parseCompetencies(result.Text, options, maxN)}), nil
+	return r.complete(callback.Fields{"result": parseCompetencies(result.Text, maxN)}), nil
 }
 
-func parseCompetencies(text string, options []api.CompetencyTaxonomy, maxN int) []api.Competency {
+func parseCompetencies(text string, maxN int) []api.Competency {
 	results := []api.Competency{}
 	for len(results) < maxN {
 		start := strings.IndexByte(text, '{')
@@ -154,25 +163,57 @@ func parseCompetencies(text string, options []api.CompetencyTaxonomy, maxN int) 
 			break
 		}
 		text = text[start:]
-		decoder := json.NewDecoder(strings.NewReader(text))
+		object, rest := looseObject(text)
 		var competency struct {
 			Title       *string
 			Description *string
 			Taxonomy    api.CompetencyTaxonomy
 		}
-		if err := decoder.Decode(&competency); err != nil {
+		if json.Unmarshal(object, &competency) != nil {
 			text = text[1:]
 			continue
 		}
-		text = text[decoder.InputOffset():]
-		if competency.Title != nil && competency.Description != nil &&
-			len(strings.Fields(*competency.Title)) <= 4 && slices.Contains(options, competency.Taxonomy) {
+		text = rest
+		// The prompt asks for short titles and the chosen taxonomies. A result
+		// that misses this is still useful, because an instructor reviews it.
+		if competency.Title != nil && competency.Description != nil && competency.Taxonomy.Valid() {
 			results = append(results, api.Competency{
 				Title: *competency.Title, Description: *competency.Description, Taxonomy: competency.Taxonomy,
 			})
 		}
 	}
 	return results
+}
+
+// looseObject returns the JSON object at the start of text and the text after
+// it. Models write real line breaks inside a string, which JSON does not allow.
+func looseObject(text string) (object []byte, rest string) {
+	depth, quoted, escaped := 0, false, false
+	for i := range len(text) {
+		ch := text[i]
+		if quoted && ch < ' ' {
+			object = fmt.Appendf(object, `\u%04x`, ch)
+			continue
+		}
+		object = append(object, ch)
+		switch {
+		case escaped:
+			escaped = false
+		case quoted && ch == '\\':
+			escaped = true
+		case ch == '"':
+			quoted = !quoted
+		case quoted:
+		case ch == '{':
+			depth++
+		case ch == '}':
+			depth--
+			if depth == 0 {
+				return object, text[i+1:]
+			}
+		}
+	}
+	return nil, ""
 }
 
 func (s *Service) Inconsistency(ctx context.Context, dto api.InconsistencyCheckPipelineExecutionDTO, cb callback.Reporter) (callback.Fields, error) {
@@ -252,7 +293,7 @@ dispatch:
 	if err != nil {
 		return r.failed(ctx, "Fatal error.", err)
 	}
-	result := unwrapFence(summary.Text, "markdown")
+	result := unwrapMarkdown(summary.Text)
 	result = topHeading.ReplaceAllString(result, "")
 	result = summaryHeading.ReplaceAllString(result, "")
 	return r.complete(callback.Fields{"result": result}), nil
@@ -270,12 +311,22 @@ func exerciseFile(files map[string]string, path string) string {
 	return "no file found"
 }
 
-func unwrapFence(text, language string) string {
+const fence = "```"
+
+func unwrapMarkdown(text string) string {
 	text = strings.TrimSpace(text)
-	const fence = "```"
 	if len(text) >= 2*len(fence) && strings.HasPrefix(text, fence) && strings.HasSuffix(text, fence) {
 		text = strings.TrimSuffix(strings.TrimPrefix(text, fence), fence)
-		text = strings.TrimPrefix(text, language)
+		text = strings.TrimPrefix(text, "markdown")
+	}
+	return strings.TrimSpace(text)
+}
+
+// unwrapJSON also removes a fence that the model never closed.
+func unwrapJSON(text string) string {
+	text = strings.TrimSpace(text)
+	if inner, fenced := strings.CutPrefix(text, fence); fenced {
+		text = strings.TrimSuffix(strings.TrimPrefix(inner, "json"), fence)
 	}
 	return strings.TrimSpace(text)
 }

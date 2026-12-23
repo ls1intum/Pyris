@@ -15,10 +15,11 @@ func chatDraft(text string) string {
 	draft := strings.ReplaceAll(search.CitationFreeDraft(text), quizPlaceholder, "")
 	for size := min(len(quizPlaceholder)-1, len(draft)); size > 0; size-- {
 		if strings.HasSuffix(draft, quizPlaceholder[:size]) {
-			return draft[:len(draft)-size]
+			draft = draft[:len(draft)-size]
+			break
 		}
 	}
-	return draft
+	return strings.TrimRight(draft, " \t")
 }
 
 func (c *chatRun) guideProblemStatement() string {
@@ -44,14 +45,15 @@ func (c *chatRun) guide(ctx context.Context, draft string) string {
 	}
 	const ok = "!ok!"
 	if c.dto.ChatMode == api.PROGRAMMINGEXERCISECHAT && api.Value(c.settings.StreamResponse) {
-		stream := &deltaBuffer{reporter: c.reporter, transform: func(text string) string {
-			if strings.HasPrefix(ok, strings.TrimSpace(text)) {
-				return ""
-			}
-			return chatDraft(text)
-		}}
-		req.OnDelta = stream.emit
-		req.OnReset = stream.reset
+		req.OnDelta = func(delta string) {
+			c.reporter.Delta(delta, func(text string) string {
+				if strings.HasPrefix(ok, strings.TrimSpace(text)) {
+					return ""
+				}
+				return chatDraft(text)
+			})
+		}
+		req.OnReset = c.reporter.ResetDelta
 	}
 
 	checked, err := c.chat(ctx, req)
@@ -67,12 +69,6 @@ func (c *chatRun) guide(ctx context.Context, draft string) string {
 		return draft
 	}
 	return checked.Text
-}
-
-func jsonObject(properties map[string]any, required ...string) map[string]any {
-	return map[string]any{
-		"type": "object", "properties": properties, "required": required, "additionalProperties": false,
-	}
 }
 
 func jsonArray(items map[string]any) map[string]any {
@@ -106,11 +102,9 @@ func (c *chatRun) addCitations(ctx context.Context, answer, language string) str
 		req := llm.ChatRequest{
 			Role: c.sideRole("citation_pipeline", "default", "keyword_summary"), PipelineID: "IRIS_CITATION_PIPELINE",
 			Messages: []llm.Message{textMessage("user", prompt)}, Temperature: api.Ptr(0.0),
-			ResponseFormat: schemaResponse("CitationLabels", jsonObject(map[string]any{
-				"labels": jsonArray(jsonObject(map[string]any{
-					"source": map[string]any{"type": "integer"}, "keyword": plainString(), "summary": plainString(),
-				}, "source", "keyword", "summary")),
-			}, "labels")),
+			ResponseFormat: schemaResponse("CitationLabels", jsonObject(property{"labels", jsonArray(jsonObject(
+				property{"source", map[string]any{"type": "integer"}}, property{"keyword", plainString()}, property{"summary", plainString()},
+			))})),
 		}
 		result, err := c.chat(ctx, req)
 		var rendered struct {
@@ -120,7 +114,7 @@ func (c *chatRun) addCitations(ctx context.Context, answer, language string) str
 				Summary string `json:"summary"`
 			} `json:"labels"`
 		}
-		if err == nil && json.Unmarshal([]byte(unwrapFence(result.Text, "json")), &rendered) == nil {
+		if err == nil && json.Unmarshal([]byte(unwrapJSON(result.Text)), &rendered) == nil {
 			for _, label := range rendered.Labels {
 				labels[label.Source] = search.CitationLabel{
 					Keyword: cleanCitationLabel(label.Keyword), Summary: cleanCitationLabel(label.Summary),
@@ -170,18 +164,18 @@ func (c *chatRun) sessionTitle(ctx context.Context, current string, history []ap
 			textMessage("user", "Current title: "+strings.TrimSpace(current)+"\nRecent messages (oldest first, newest last):\n"+strings.Join(messages, "\n")),
 		},
 		Temperature: api.Ptr(0.0), MaxTokens: 16000,
-		ResponseFormat: schemaResponse("TitleDecision", jsonObject(map[string]any{
-			"decision": map[string]any{"type": "string", "enum": []string{"keep", "update"}},
-			"title": map[string]any{"anyOf": []any{plainString(), map[string]any{"type": "null"}},
-				"description": "The new title (2-5 words) when decision is update, else null"},
-		}, "decision", "title")),
+		ResponseFormat: schemaResponse("TitleDecision", jsonObject(
+			property{"decision", map[string]any{"type": "string", "enum": []string{"keep", "update"}}},
+			property{"title", map[string]any{"anyOf": []any{plainString(), map[string]any{"type": "null"}},
+				"description": "The new title (2-5 words) when decision is update, else null"}},
+		)),
 	}
 	result, err := c.chat(ctx, req)
 	var title struct {
 		Decision string
 		Title    string
 	}
-	if err == nil && json.Unmarshal([]byte(unwrapFence(result.Text, "json")), &title) == nil && title.Decision == "update" {
+	if err == nil && json.Unmarshal([]byte(unwrapJSON(result.Text)), &title) == nil && title.Decision == "update" {
 		return strings.TrimSpace(title.Title)
 	}
 	return ""
@@ -205,14 +199,14 @@ func (c *chatRun) suggestions(ctx context.Context, variant string, history []api
 	req := llm.ChatRequest{
 		Role: c.sideRole("interaction_suggestion_pipeline", variant, "chat"), PipelineID: "IRIS_INTERACTION_SUGGESTION",
 		Messages: messages, Temperature: api.Ptr(temperature),
-		ResponseFormat: schemaResponse("Questions", jsonObject(map[string]any{
-			"questions": map[string]any{"type": "array", "items": plainString(), "description": "questions that students may ask"},
-		}, "questions")),
+		ResponseFormat: schemaResponse("Questions", jsonObject(
+			property{"questions", map[string]any{"type": "array", "items": plainString(), "description": "questions that students may ask"}},
+		)),
 	}
 	result, err := c.chat(ctx, req)
 	questions := []string{}
 	var output struct{ Questions []string }
-	if err == nil && json.Unmarshal([]byte(unwrapFence(result.Text, "json")), &output) == nil {
+	if err == nil && json.Unmarshal([]byte(unwrapJSON(result.Text)), &output) == nil {
 		for _, question := range output.Questions {
 			if text := strings.TrimSpace(question); text != "" {
 				questions = append(questions, text)
