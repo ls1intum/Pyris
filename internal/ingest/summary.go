@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -157,7 +158,7 @@ func rowText(rows []vector.Hit, field string) string {
 
 func canReuseSummary(previous vector.Hit, pdf pdfPlan, transcript transcriptPlan, summary unitSummary, expected *string) bool {
 	if previous.ID == "" || expected == nil || *expected == "" ||
-		!completeSegments(summary.segments.old, summary, expected, pdf.display) {
+		!completeSegments(summary.segments.old, summary, expected, pdf.display) || slices.ContainsFunc(summary.segments.old, hasNoSummary) {
 		return false
 	}
 	stored := optionalProperty[string](previous.Properties, "content_fingerprint")
@@ -191,10 +192,6 @@ func completeSegments(rows []vector.Hit, summary unitSummary, stamp *string, dis
 		if !ok || page < summary.minPage || page > summary.maxPage || found[page] {
 			return false
 		}
-		text, _ := row.Properties["segment_summary"].(string)
-		if text == "" {
-			return false
-		}
 		if stored := optionalProperty[string](row.Properties, "content_fingerprint"); stored != nil && stamp != nil && *stored != *stamp {
 			return false
 		}
@@ -208,6 +205,11 @@ func completeSegments(rows []vector.Hit, summary unitSummary, stamp *string, dis
 		found[page] = true
 	}
 	return true
+}
+
+func hasNoSummary(row vector.Hit) bool {
+	text, _ := row.Properties["segment_summary"].(string)
+	return text == ""
 }
 
 func segmentUUID(key identity, page int) string {

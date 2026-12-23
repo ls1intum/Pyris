@@ -72,11 +72,15 @@ func (b *retryBudget) take(delay time.Duration) bool {
 }
 
 func transient(err error) bool {
-	// A database that accepts connections but does not answer already blocked
-	// the run for the whole request timeout. Another attempt would do it again.
-	var network net.Error
-	if status.Code(err) == codes.DeadlineExceeded || errors.As(err, &network) && network.Timeout() {
+	// A search that got no answer already blocked a chat for the whole request
+	// timeout. Another attempt would do it again. Writes use HTTP and can take
+	// long while Weaviate builds its index, so they get another chance.
+	if status.Code(err) == codes.DeadlineExceeded {
 		return false
+	}
+	var network net.Error
+	if errors.As(err, &network) && network.Timeout() {
+		return true
 	}
 	if statusIs(err, http.StatusTooManyRequests) || statusIs(err, http.StatusServiceUnavailable) ||
 		statusIs(err, http.StatusBadGateway) || statusIs(err, http.StatusGatewayTimeout) {

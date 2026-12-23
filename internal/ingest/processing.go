@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"slices"
 	"strings"
@@ -63,7 +64,9 @@ func (s *Service) summarize(ctx context.Context, p *runProgress, model llm.Role,
 		Messages: []llm.Message{{"role": "system", "content": prompt}},
 	})
 	if err == nil && text == "" {
-		err = fmt.Errorf("model returned an empty summary")
+		// A reasoning model can spend its whole output limit before it answers.
+		// The slide text itself stays searchable.
+		slog.WarnContext(ctx, "Model returned an empty summary", "pipeline_role", model.Pipeline)
 	}
 	return text, err
 }
@@ -173,7 +176,9 @@ func commandOutput(ctx context.Context, name string, args ...string) ([]byte, er
 		return nil, ctx.Err()
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(stderr.String()))
+		// The last lines name the reason. FFmpeg can repeat a warning per frame.
+		message := strings.TrimSpace(stderr.String())
+		return output, fmt.Errorf("%s: %w: %s", name, err, message[max(0, len(message)-1000):])
 	}
 	return output, nil
 }

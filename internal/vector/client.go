@@ -15,15 +15,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ls1intum/Pyris/internal/config"
 	weaviate "github.com/weaviate/weaviate/grpc/generated/protocol/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+
+	"github.com/ls1intum/Pyris/internal/config"
 )
 
-const requestTimeout = 30 * time.Second
+const (
+	requestTimeout = 30 * time.Second
+	writeTimeout   = 90 * time.Second
+)
 
 // Client shares a Weaviate connection across ingestion and retrieval.
 type Client struct {
@@ -114,7 +118,11 @@ func statusIs(err error, status int) bool {
 }
 
 func (c *Client) request(ctx context.Context, method, path string, body, result any) error {
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	timeout := requestTimeout
+	if method != http.MethodGet && method != http.MethodHead {
+		timeout = writeTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	var input io.Reader
@@ -151,20 +159,4 @@ func (c *Client) request(ctx context.Context, method, path string, body, result 
 	decoder := json.NewDecoder(response.Body)
 	decoder.UseNumber()
 	return decoder.Decode(result)
-}
-
-func (c *Client) GraphQL(ctx context.Context, query string, out any) error {
-	return retry(ctx, func() error {
-		var response struct {
-			Data   json.RawMessage
-			Errors []struct{ Message string }
-		}
-		if err := c.request(ctx, http.MethodPost, "/v1/graphql", map[string]string{"query": query}, &response); err != nil {
-			return err
-		}
-		if len(response.Errors) > 0 {
-			return fmt.Errorf("Weaviate GraphQL: %s", response.Errors[0].Message)
-		}
-		return json.Unmarshal(response.Data, out)
-	})
 }

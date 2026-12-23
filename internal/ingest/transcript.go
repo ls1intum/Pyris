@@ -151,14 +151,14 @@ func completeTranscript(rows []vector.Hit, groups []transcriptGroup, fingerprint
 	}
 	for _, group := range groups {
 		rows := byPage[group.page]
-		if len(rows) == 0 || (!known && len(rows) != 1) || !transcriptTextMatches(rows, group.segments) {
+		if len(rows) == 0 || (!known && len(rows) != 1) || !transcriptTextMatches(rows, group.segments, !known) {
 			return false
 		}
 	}
 	return true
 }
 
-func transcriptTextMatches(rows []vector.Hit, expected []api.TranscriptionSegmentDTO) bool {
+func transcriptTextMatches(rows []vector.Hit, expected []api.TranscriptionSegmentDTO, checkTimes bool) bool {
 	start, end := math.Inf(1), math.Inf(-1)
 	var source strings.Builder
 	for _, segment := range expected {
@@ -176,8 +176,10 @@ func transcriptTextMatches(rows []vector.Hit, expected []api.TranscriptionSegmen
 		start, end = min(start, a), max(end, b)
 		chunks[comparableText(text)]++
 	}
+	// The Python service stored inexact times for a slide with several chunks.
+	// A fingerprint already proves that such rows belong to this transcript.
 	// Legacy transcription times can differ by sub-millisecond codec rounding.
-	if math.Abs(start-expected[0].StartTime) > 0.0005 || math.Abs(end-expected[len(expected)-1].EndTime) > 0.0005 {
+	if checkTimes && math.Abs(start-expected[0].StartTime) > 0.0005 || checkTimes && math.Abs(end-expected[len(expected)-1].EndTime) > 0.0005 {
 		return false
 	}
 	// Equal time ranges are valid when a semantic split falls within one

@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,32 +19,6 @@ import (
 
 	"github.com/ls1intum/Pyris/internal/config"
 )
-
-func TestGraphQL(t *testing.T) {
-	httpTest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/graphql" || r.Header.Get("Authorization") != "Bearer local-test" {
-			t.Errorf("unexpected GraphQL request: %s %s", r.Method, r.URL.Path)
-		}
-		var req map[string]string
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Error(err)
-		}
-		if req["query"] == "broken" {
-			io.WriteString(w, `{"data":{"partial":true},"errors":[{"message":"invalid predicate"}]}`)
-			return
-		}
-		io.WriteString(w, `{"data":{"value":15}}`)
-	}))
-	defer httpTest.Close()
-	client := &Client{endpoint: httpTest.URL, apiKey: "local-test", http: httpTest.Client()}
-	var result struct{ Value int }
-	if err := client.GraphQL(t.Context(), "some query", &result); err != nil || result.Value != 15 {
-		t.Fatalf("GraphQL result = %#v, %v", result, err)
-	}
-	if err := client.GraphQL(t.Context(), "broken", &result); err == nil {
-		t.Fatal("GraphQL accepted a partial response with errors")
-	}
-}
 
 func TestBatchRetriesOnlyFailedObjects(t *testing.T) {
 	var mu sync.Mutex
@@ -93,32 +66,21 @@ func TestRetryCancellation(t *testing.T) {
 	}
 }
 
-// Weaviate can accept a connection and never answer. Six attempts of 30
-// seconds each would keep a student waiting for three minutes.
-func TestSilentDatabaseIsNotRetried(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		attempts := 0
-		client := New(config.Weaviate{Host: "weaviate.test", Port: 80}, &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-			attempts++
-			<-r.Context().Done()
-			return nil, r.Context().Err()
-		})})
-		defer client.Close()
-		start := time.Now()
-		var out any
-		err := client.GraphQL(t.Context(), "{}", &out)
-		if !errors.Is(err, context.DeadlineExceeded) || attempts != 1 || time.Since(start) != requestTimeout {
-			t.Errorf("%d attempts in %v: %v", attempts, time.Since(start), err)
-		}
+// Weaviate can accept a connection and never answer. Six search attempts of
+// 30 seconds each would keep a student waiting for three minutes.
+func TestSilentDatabaseIsNotSearchedAgain(t *testing.T) {
+	attempts := 0
+	err := retry(t.Context(), func() error {
+		attempts++
+		return status.Error(codes.DeadlineExceeded, "context deadline exceeded")
 	})
-	if transient(status.Error(codes.DeadlineExceeded, "context deadline exceeded")) || !transient(status.Error(codes.Unavailable, "connection refused")) {
-		t.Error("wrong classification of gRPC failures")
+	if status.Code(err) != codes.DeadlineExceeded || attempts != 1 {
+		t.Errorf("%d attempts: %v", attempts, err)
+	}
+	if !transient(status.Error(codes.Unavailable, "connection refused")) || !transient(context.DeadlineExceeded) {
+		t.Error("a short outage or a slow write is not retried")
 	}
 }
-
-type roundTrip func(*http.Request) (*http.Response, error)
-
-func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestTransientBudgetExhaustion(t *testing.T) {
 	ctx := context.WithValue(t.Context(), retryContextKey{}, &retryBudget{})

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/url"
 	"os"
@@ -107,9 +108,11 @@ func transcriptCheckpoint(ctx context.Context, p *runProgress, id int, transcrip
 		return err
 	}
 	if !p.callback.Update(fields) {
-		return stableFailure(ctx, videoFailed, "Could not save the transcription checkpoint in Artemis.", errors.New("transcription checkpoint was not acknowledged"))
+		// The next update carries the transcript again. Failing here would pay
+		// for the whole transcription a second time.
+		slog.WarnContext(ctx, "Artemis did not acknowledge the transcript checkpoint", "unit", id)
 	}
-	return nil
+	return ctx.Err()
 }
 
 func (s *Service) rawTranscript(ctx context.Context, p *runProgress, path, dir string) (api.TranscriptionDTO, error) {

@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	PipelineVersion = 2
+	PipelineVersion = 1
 	censusRowLimit  = 10000
 )
 

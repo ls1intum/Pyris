@@ -52,8 +52,14 @@ func (s *Service) Lecture(ctx context.Context, dto api.IngestionPipelineExecutio
 	if err != nil {
 		return fields, err
 	}
+	if err := s.storeSource(ctx, key, vector.Lectures, &plan.pdf.sourcePlan, &plan.pdf); err != nil {
+		return fields, err
+	}
 	plan.transcript, err = s.prepareTranscript(ctx, p, key, dto, plan.runID)
 	if err != nil {
+		return fields, err
+	}
+	if err := s.storeSource(ctx, key, vector.LectureTranscriptions, &plan.transcript.sourcePlan, nil); err != nil {
 		return fields, err
 	}
 	plan.summary, err = s.prepareSummaries(ctx, p, key, dto, plan.pdf, plan.transcript, plan.previous)
@@ -84,6 +90,79 @@ func (s *Service) readInitialUnit(ctx context.Context, key identity) (vector.Hit
 	return rows[0], err
 }
 
+// storeSource puts finished pages or transcripts into the index before the
+// next step starts. They cost most of the model calls of a run, and the next
+// attempt reuses them if a later step fails.
+func (s *Service) storeSource(ctx context.Context, key identity, collection string, source *sourcePlan, pdf *pdfPlan) error {
+	if len(source.objects) == 0 {
+		return ctx.Err()
+	}
+	release, err := s.locks.acquire(ctx, key)
+	if err != nil {
+		return err
+	}
+	defer release()
+	units, err := s.mutationRows(ctx, vector.LectureUnits, key, vector.Filter{}, unitProperties)
+	if err != nil {
+		return stableFailure(ctx, auditFailed, "Could not refresh the lecture unit metadata.", err)
+	}
+	var latest map[string]any
+	if len(units) > 0 {
+		latest = units[0].Properties
+	}
+	if pdf != nil {
+		snapshot, err := s.latestVisibility(ctx, key, latest)
+		if err != nil {
+			return stableFailure(ctx, auditFailed, "Could not refresh the lecture slide visibility.", err)
+		}
+		setVisibility(source.objects, snapshot)
+	}
+	mutation := lectureMutation{collection, *source}
+	if err := s.write(ctx, key, mutation); err != nil {
+		return err
+	}
+	if err := s.removeOther(ctx, key, mutation); err != nil {
+		return err
+	}
+	if pdf != nil && len(units) > 0 {
+		// The old page counts would make the next attempt reject these pages.
+		quality := make(map[string]any)
+		if err := pdf.describe(quality); err != nil {
+			return stableFailure(ctx, writeFailed, "Could not prepare the lecture unit record.", err)
+		}
+		if err := s.db.Patch(ctx, vector.LectureUnits, units[0].ID, quality); err != nil {
+			return stableFailure(ctx, writeFailed, "Could not store the prepared lecture content.", err)
+		}
+	}
+	source.stored = true
+	return ctx.Err()
+}
+
+// write makes every prepared row readable in the object store and searchable
+// in the index before the caller removes an earlier one.
+func (s *Service) write(ctx context.Context, key identity, mutation lectureMutation) error {
+	if len(mutation.plan.objects) == 0 {
+		return nil
+	}
+	if err := s.writeAndConfirm(ctx, mutation.collection, mutation.plan.objects); err != nil {
+		return stableFailure(ctx, writeFailed, "Could not store the prepared lecture content.", err)
+	}
+	if err := s.checkIndexedWrites(ctx, mutation.collection, key, mutation.plan.objects); err != nil {
+		return stableFailure(ctx, writeFailed, "Could not verify the stored lecture content.", err)
+	}
+	return nil
+}
+
+func (s *Service) removeOther(ctx context.Context, key identity, mutation lectureMutation) error {
+	if !mutation.plan.replaced {
+		return nil
+	}
+	if err := s.purge(ctx, mutation.collection, key, objectIDs(mutation.plan.objects)); err != nil {
+		return stableFailure(ctx, purgeFailed, "Could not remove earlier lecture content.", err)
+	}
+	return nil
+}
+
 type lectureMutation struct {
 	collection string
 	plan       sourcePlan
@@ -108,7 +187,6 @@ func (s *Service) commitLecture(ctx context.Context, p *runProgress, input api.L
 	if err != nil {
 		return stableFailure(ctx, auditFailed, "Could not refresh the lecture slide visibility.", err)
 	}
-	setVisibility(plan.pdf.objects, snapshot)
 	if plan.pdf.present {
 		setVisibility(plan.summary.segments.objects, snapshot)
 	}
@@ -124,25 +202,16 @@ func (s *Service) commitLecture(ctx context.Context, p *runProgress, input api.L
 		{vector.LectureUnits, sourcePlan{replaced: true, objects: []vector.Object{unit}}},
 	}
 
-	// Prepare every replacement before removing any earlier source. Each
-	// replacement must exist in the object store and the searchable index first.
+	// Pages and transcripts are already stored, except when they were removed.
+	mutations = slices.DeleteFunc(mutations, func(mutation lectureMutation) bool { return mutation.plan.stored })
 	for _, mutation := range mutations {
-		if len(mutation.plan.objects) == 0 {
-			continue
-		}
-		if err := s.writeAndConfirm(ctx, mutation.collection, mutation.plan.objects); err != nil {
-			return stableFailure(ctx, writeFailed, "Could not store the prepared lecture content.", err)
-		}
-		if err := s.checkIndexedWrites(ctx, mutation.collection, plan.id, mutation.plan.objects); err != nil {
-			return stableFailure(ctx, writeFailed, "Could not verify the stored lecture content.", err)
+		if err := s.write(ctx, plan.id, mutation); err != nil {
+			return err
 		}
 	}
 	for _, mutation := range mutations {
-		if !mutation.plan.replaced {
-			continue
-		}
-		if err := s.purge(ctx, mutation.collection, plan.id, objectIDs(mutation.plan.objects)); err != nil {
-			return stableFailure(ctx, purgeFailed, "Could not remove earlier lecture content.", err)
+		if err := s.removeOther(ctx, plan.id, mutation); err != nil {
+			return err
 		}
 	}
 
@@ -277,26 +346,31 @@ func lectureProperties(input api.LectureUnitPageDTO, plan lecturePlan, latest ma
 		return nil, err
 	}
 	properties["slide_visibility"] = string(serialized)
-	if plan.pdf.version {
+	return properties, plan.pdf.describe(properties)
+}
+
+// describe adds what this run found out about the pages to the unit record.
+func (p *pdfPlan) describe(properties map[string]any) error {
+	if p.version {
 		properties["ingestion_pipeline_version"] = PipelineVersion
 	}
-	if plan.pdf.counts != nil {
-		counts, err := json.Marshal(plan.pdf.counts)
+	if p.counts != nil {
+		counts, err := json.Marshal(p.counts)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		properties["expected_chunk_counts"] = string(counts)
 	}
-	if !plan.pdf.present {
+	if !p.present {
 		properties["quality_score"], properties["quality_flags"] = nil, nil
-	} else if plan.pdf.score != nil {
-		flags, err := json.Marshal(plan.pdf.flags)
+	} else if p.score != nil {
+		flags, err := json.Marshal(p.flags)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		properties["quality_score"], properties["quality_flags"] = *plan.pdf.score, string(flags)
+		properties["quality_score"], properties["quality_flags"] = *p.score, string(flags)
 	}
-	return properties, nil
+	return nil
 }
 
 func (s *Service) audit(ctx context.Context, input api.LectureUnitPageDTO, plan lecturePlan, writtenUnit string) error {
