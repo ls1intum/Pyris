@@ -116,7 +116,7 @@ func TestClaimHeartbeatAndRevocation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan bool, 1)
-	go func() { w.Run(ctx); done <- true }()
+	go func() { w.Run(ctx, ctx); done <- true }()
 	ids := []string{receive(t, started), receive(t, started)}
 	slices.Sort(ids)
 	if !slices.Equal(ids, []string{"one", "two"}) {
@@ -136,6 +136,51 @@ func TestClaimHeartbeatAndRevocation(t *testing.T) {
 	if len(w.active) != 0 {
 		t.Fatal("worker retained lease after cancellation")
 	}
+}
+
+// A restart waits for open chats. A job claimed in that time would end
+// unfinished and use up one of its attempts in Artemis.
+func TestShutdownStopsClaimsBeforeHeartbeats(t *testing.T) {
+	var closing atomic.Bool
+	var late atomic.Int32
+	claims, heartbeats := make(chan bool, 1), make(chan bool, 1)
+	signal := func(ch chan bool) {
+		select {
+		case ch <- true:
+		default:
+		}
+	}
+	up := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/heartbeat") {
+			signal(heartbeats)
+		} else if closing.Load() {
+			late.Add(1)
+		} else {
+			signal(claims)
+		}
+		_, _ = rw.Write([]byte(`{"jobs":[]}`))
+	}))
+	defer up.Close()
+	w := testWorker(t, nil)
+	w.Register(up.URL, &config.APIKey{Token: "key"})
+	ctx, cancel := context.WithCancel(t.Context())
+	accept, stop := context.WithCancel(ctx)
+	done := make(chan bool, 1)
+	go func() { w.Run(ctx, accept); done <- true }()
+	receive(t, claims)
+	stop()
+	// One claim can already be on its way.
+	time.Sleep(50 * time.Millisecond)
+	closing.Store(true)
+	for range 8 {
+		receive(t, heartbeats)
+		time.Sleep(10 * time.Millisecond)
+	}
+	if late.Load() != 0 {
+		t.Errorf("%d claims after shutdown", late.Load())
+	}
+	cancel()
+	receive(t, done)
 }
 
 func TestAnnouncementScopeRotationAndExpiry(t *testing.T) {

@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ls1intum/Pyris/internal/config"
+	"github.com/ls1intum/Pyris/internal/guard"
 )
 
 type key struct{}
@@ -80,7 +81,7 @@ func Init(parent context.Context, settings config.Langfuse, client *http.Client)
 	if settings.Enabled {
 		e.queue = make(chan []event, 128)
 		e.done = make(chan struct{})
-		go e.publish()
+		go guard.Do(parent, e.publish)
 	}
 	if e.sentry == nil && e.queue == nil {
 		return parent, func() {}
@@ -104,6 +105,13 @@ func Init(parent context.Context, settings config.Langfuse, client *http.Client)
 // authentication tokens on older Artemis releases, so no raw run ID leaves
 // the process. A digest lets operators correlate retries of a single run.
 func Start(ctx context.Context, name, run string) (context.Context, func(error)) {
+	attrs := []slog.Attr{slog.String("pipeline", name)}
+	if run != "" {
+		digest := sha256.Sum256([]byte(run))
+		run = "run-" + hex.EncodeToString(digest[:12])
+		attrs = append(attrs, slog.String("run", run))
+	}
+	ctx = context.WithValue(ctx, logKey{}, attrs)
 	root, _ := ctx.Value(key{}).(*trace)
 	if root == nil {
 		return ctx, func(error) {}
@@ -116,6 +124,8 @@ func Start(ctx context.Context, name, run string) (context.Context, func(error))
 	var transaction *sentry.Span
 	if e.sentry != nil {
 		hub = sentry.NewHub(e.sentry, sentry.NewScope())
+		// The service log has the cause under the same run digest.
+		hub.Scope().SetTag("run", run)
 		ctx = sentry.SetHubOnContext(ctx, hub)
 		if e.sentry.Options().EnableTracing {
 			transaction = sentry.StartTransaction(ctx, name, sentry.WithOpName("pyris.pipeline"))
@@ -125,8 +135,7 @@ func Start(ctx context.Context, name, run string) (context.Context, func(error))
 	if e.queue != nil {
 		body := map[string]any{"id": t.id, "name": name, "timestamp": begin, "environment": e.env}
 		if run != "" {
-			digest := sha256.Sum256([]byte(run))
-			body["sessionId"] = "run-" + hex.EncodeToString(digest[:12])
+			body["sessionId"] = run
 		}
 		t.events = append(t.events, event{uuid.NewString(), "trace-create", begin, body})
 	}

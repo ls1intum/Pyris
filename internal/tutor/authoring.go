@@ -10,10 +10,10 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/callback"
+	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/llm"
 	"github.com/ls1intum/Pyris/internal/search"
 )
@@ -198,19 +198,21 @@ func (s *Service) Inconsistency(ctx context.Context, dto api.InconsistencyCheckP
 	responses := make([]solverResult, len(paths))
 	jobs := make(chan int)
 	solverRole := r.role("inconsistency_check_pipeline", "solver")
-	var workers sync.WaitGroup
+	var workers guard.WaitGroup
 	// Use the same bounded fanout as LangChain's Python thread pool.
 	for range min(len(paths), runtime.GOMAXPROCS(0)+4, 32) {
-		workers.Go(func() {
+		workers.Go(ctx, func() {
 			for i := range jobs {
 				path := paths[i]
 				prompt := renderPrompt("inconsistency_solver", promptData{
 					"file_path": path, "problem_statement": api.Value(exercise.ProblemStatement),
 					"template_file": exerciseFile(templateFiles, path), "solution_file": exerciseFile(solutionFiles, path),
 				})
-				result, err := s.models.Chat(ctx, llm.ChatRequest{
-					Role: solverRole, PipelineID: inconsistencyBilling,
-					Messages: []llm.Message{textMessage("user", prompt)},
+				result, err := guard.Call(ctx, func() (llm.ChatResult, error) {
+					return s.models.Chat(ctx, llm.ChatRequest{
+						Role: solverRole, PipelineID: inconsistencyBilling,
+						Messages: []llm.Message{textMessage("user", prompt)},
+					})
 				})
 				responses[i] = solverResult{result: result, err: err}
 			}

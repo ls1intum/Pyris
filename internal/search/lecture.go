@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/llm"
 	"github.com/ls1intum/Pyris/internal/vector"
-	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -70,7 +70,7 @@ func (s *Service) RetrieveLecture(ctx context.Context, scope Scope, query string
 	now := time.Now()
 	var unit *vector.Hit
 	var transcription *vector.Hit
-	group, lookupCtx := errgroup.WithContext(ctx)
+	group, lookupCtx := guard.WithContext(ctx)
 	group.Go(func() error {
 		hit, err := s.firstOwned(lookupCtx, vector.LectureUnits, scope, append([]string{"release_date"}, unitKeys...), func(hit vector.Hit) bool {
 			return unitReleased(hit, now)
@@ -113,7 +113,7 @@ func (s *Service) RetrieveLecture(ctx context.Context, scope Scope, query string
 	if err := s.recallLecture(ctx, scope, now, &cache, lanes, &hybrid); err != nil {
 		return LectureContent{}, err
 	}
-	var ranks errgroup.Group
+	ranks, _ := guard.WithContext(ctx)
 	for _, lane := range lanes {
 		ranks.Go(func() error {
 			lane.passages = s.rerankPassages(ctx, lane.pipeline, local, query, lane.passages, lane.summary)
@@ -127,7 +127,7 @@ func (s *Service) RetrieveLecture(ctx context.Context, scope Scope, query string
 	if err != nil {
 		return LectureContent{}, err
 	}
-	var finalRanks errgroup.Group
+	finalRanks, _ := guard.WithContext(ctx)
 	finalRanks.Go(func() error {
 		passages := mergePassages(slides.passages, extraSlides)
 		slides.passages = s.rerankPassages(ctx, lecturePipeline, local, query, passages, false)
@@ -188,7 +188,7 @@ func (s *Service) recallLecture(ctx context.Context, scope Scope, now time.Time,
 		lane.seen = make(map[string]bool)
 	}
 	for {
-		group, searchCtx := errgroup.WithContext(ctx)
+		group, searchCtx := guard.WithContext(ctx)
 		active := false
 		for _, lane := range lanes {
 			lane.hits = nil
@@ -266,7 +266,7 @@ func (s *Service) fillLectureMetadata(ctx context.Context, baseURL string, cache
 			}
 		}
 	}
-	group, fetchCtx := errgroup.WithContext(ctx)
+	group, fetchCtx := guard.WithContext(ctx)
 	group.Go(func() error {
 		units, err := s.unitMetadata(fetchCtx, baseURL, unitsNeeded, unitProperties)
 		for key := range unitsNeeded {

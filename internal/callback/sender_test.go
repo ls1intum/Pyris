@@ -1,9 +1,11 @@
 package callback
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/llm"
+	"github.com/ls1intum/Pyris/internal/telemetry"
 )
 
 func newSender(t *testing.T, feature string, stream bool, handler func(Fields) int) *Sender {
@@ -169,6 +172,36 @@ func TestRevocationAndPanics(t *testing.T) {
 		t.Error("canceled job acknowledged")
 	}
 	<-sender.done
+}
+
+func TestFailureIsLoggedWithItsCause(t *testing.T) {
+	var log bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(telemetry.NewLogger(&log))
+	defer slog.SetDefault(previous)
+
+	ctx, finish := telemetry.Start(t.Context(), Ingestion, "secret-run")
+	s := newSender(t, Ingestion, false, func(frame Fields) int {
+		if frame["error"].(Fields)["message"] != "Could not read the video." {
+			t.Error("the cause reached Artemis")
+		}
+		return 403
+	})
+	s.id = new(17)
+	cause := Failure("", "Could not read the video.", Failure("", "Download failed.", errors.New("GET https://video.test/a.m3u8?jwt=secret-token: 404")))
+	finish(Execute(ctx, s, func() (Fields, error) { return nil, cause }))
+	for _, want := range []string{
+		"level=ERROR", "pipeline=ingestion", "run=run-", "id=17",
+		"Could not read the video.: Download failed.: GET https://video.test/a.m3u8?... 404",
+		"Could not deliver Artemis update", "status=403",
+	} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("missing %q in %s", want, &log)
+		}
+	}
+	if strings.Contains(log.String(), "secret") || strings.Contains(log.String(), "fixture") {
+		t.Errorf("credential in the log: %s", &log)
+	}
 }
 
 type draftRecorder chan Fields

@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -96,6 +98,36 @@ func (p *probeIngestion) Visibility(_ context.Context, dto api.LectureUnitVisibi
 		return false, vector.ErrRateLimited
 	}
 	return dto.CourseId == 1, nil
+}
+
+func TestRequestLog(t *testing.T) {
+	var log bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(telemetry.NewLogger(&log))
+	defer slog.SetDefault(previous)
+	h := New(t.Context(), testConfig(t), http.DefaultClient, nil, nil, nil, func(context.Context) error { return nil }).Handler()
+	for _, test := range []struct {
+		method, path, key, body string
+		status                  int
+		want                    string
+	}{
+		{"GET", "/api/v1/health/", "fixture", "", 200, ""},
+		{"GET", "/api/v1/health/", "unknown-secret", "", 403, "Permission denied"},
+		{"POST", "/api/v1/pipelines/chat/run", "fixture", `{"settings":{"authenticationToken":"run-secret"}}`, 422, "Field required"},
+	} {
+		log.Reset()
+		invoke(t, h, test.method, test.path, test.key, test.body, test.status)
+		line := log.String()
+		if test.want == "" {
+			if line != "" {
+				t.Errorf("successful polling is logged: %s", line)
+			}
+			continue
+		}
+		if !strings.Contains(line, test.want) || !strings.Contains(line, fmt.Sprintf("path=%s status=%d", test.path, test.status)) || strings.Contains(line, "secret") {
+			t.Errorf("unexpected request log: %s", line)
+		}
+	}
 }
 
 func TestInstallationURLDecodedOnce(t *testing.T) {

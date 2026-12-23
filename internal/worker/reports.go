@@ -15,11 +15,11 @@ func (w *Worker) report(ctx context.Context, up upstream, settings api.PipelineE
 	select {
 	case w.reports <- struct{}{}:
 	default:
-		slog.Warn("Artemis claim failure queue full")
+		slog.Warn("Artemis claim failure queue full", "upstream", up.base)
 		return
 	}
 	settings.ArtemisBaseUrl = up.base
-	w.tasks.Go(func() {
+	w.tasks.Go(ctx, func() {
 		defer func() { <-w.reports }()
 		select {
 		case w.reporting <- struct{}{}:

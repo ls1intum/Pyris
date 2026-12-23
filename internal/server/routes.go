@@ -35,7 +35,7 @@ func (s *Server) accept(w http.ResponseWriter, r *http.Request, feature, route s
 		reject(w, 400, issue)
 		return
 	}
-	s.jobs.Go(func() {
+	s.jobs.Go(s.ctx, func() {
 		ctx, cancel := context.WithCancel(s.ctx)
 		defer cancel()
 		ctx, finish := telemetry.Start(ctx, route, callback.RunID(settings))
@@ -195,6 +195,7 @@ func unavailable(w http.ResponseWriter, err error) {
 	} else {
 		reject(w, 500, "Internal Server Error")
 	}
+	explain(w, err.Error())
 }
 
 func updateResult(w http.ResponseWriter, updated bool, err error) {

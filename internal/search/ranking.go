@@ -6,9 +6,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/llm"
 	"github.com/ls1intum/Pyris/internal/vector"
-	"golang.org/x/sync/errgroup"
 )
 
 func (s *Service) rankGlobal(ctx context.Context, q globalQuery, recalled, entities []searchCandidate) []searchCandidate {
@@ -128,7 +128,7 @@ func (s *Service) expandGlobal(ctx context.Context, p visibilityPolicy, anchors 
 	if len(keys) == 0 {
 		return anchors, nil
 	}
-	group, searchCtx := errgroup.WithContext(ctx)
+	group, searchCtx := guard.WithContext(ctx)
 	var segments, transcripts []vector.Hit
 	group.Go(func() error {
 		rows, err := s.expandCollection(searchCtx, vector.LectureUnitSegments, keys, segmentProperties, vector.Filter{})

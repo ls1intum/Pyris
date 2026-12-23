@@ -12,12 +12,12 @@ import (
 	"os/signal"
 	"runtime/pprof"
 	"strconv"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/config"
+	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/ingest"
 	"github.com/ls1intum/Pyris/internal/llm"
 	"github.com/ls1intum/Pyris/internal/search"
@@ -32,6 +32,7 @@ func main() {
 	port := flag.Int("port", 8000, "HTTP port")
 	check := flag.Bool("check-config", false, "validate settings and model assignments without starting the service")
 	flag.Parse()
+	slog.SetDefault(telemetry.NewLogger(os.Stderr))
 	cfg, err := config.Load()
 	if err != nil {
 		slog.Error("Configuration error", "error", err)
@@ -93,6 +94,9 @@ func serve(shutdown context.Context, cfg *config.Config, addr string) error {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = 100
 	transport.MaxIdleConns = 256
+	// A stalled HTTP/2 connection would otherwise take every new request to the
+	// same model gateway and let it time out.
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	ctx, flush := telemetry.Init(ctx, cfg.Langfuse, client)
@@ -109,18 +113,18 @@ func serve(shutdown context.Context, cfg *config.Config, addr string) error {
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 
-	var background sync.WaitGroup
-	background.Go(func() { app.RunWorker(ctx) })
-	background.Go(func() { retrieval.WarmIntent(ctx) })
-	background.Go(func() {
+	var background guard.WaitGroup
+	background.Go(ctx, func() { app.RunWorker(ctx, shutdown) })
+	background.Go(ctx, func() { retrieval.WarmIntent(ctx) })
+	background.Go(ctx, func() {
 		if err := db.Ensure(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("Vector index unavailable at startup, retrying on demand")
+			slog.Warn("Vector index unavailable at startup, retrying on demand", "error", err)
 		}
 	})
 	dumps := make(chan os.Signal, 1)
 	signal.Notify(dumps, syscall.SIGUSR1)
 	defer signal.Stop(dumps)
-	background.Go(func() {
+	background.Go(ctx, func() {
 		for {
 			select {
 			case <-dumps:

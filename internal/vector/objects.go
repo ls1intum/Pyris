@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"sync"
 
+	"github.com/ls1intum/Pyris/internal/guard"
 	weaviate "github.com/weaviate/weaviate/grpc/generated/protocol/v1"
 )
 
@@ -166,7 +167,7 @@ func (c *Client) Confirm(ctx context.Context, collection string, rows []Hit, con
 	for range min(len(rows), max(1, concurrency)) {
 		wg.Go(func() {
 			for i := range jobs {
-				found, err := c.Exists(ctx, collection, rows[i].ID)
+				found, err := guard.Call(ctx, func() (bool, error) { return c.Exists(ctx, collection, rows[i].ID) })
 				if err != nil {
 					once.Do(func() {
 						firstError = err

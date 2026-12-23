@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+
+	"github.com/ls1intum/Pyris/internal/guard"
 )
 
 const (
@@ -172,7 +174,7 @@ func (c *Client) Ensure(ctx context.Context) error {
 	close(setup.done)
 	c.schemasMu.Unlock()
 	if err == nil && len(backfill) > 0 {
-		go c.backfill(backfill)
+		go guard.Do(c.ctx, func() { c.backfill(backfill) })
 	}
 	return err
 }

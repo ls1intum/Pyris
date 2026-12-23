@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ls1intum/Pyris/internal/api"
+	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/llm"
 )
 
@@ -174,7 +175,7 @@ func (r *run) startCompaction(ctx context.Context, model llm.Model, result agent
 	}
 	finished := make(chan compactionResult, 1)
 	go func() {
-		response, err := r.svc.models.Chat(ctx, req)
+		response, err := guard.Call(ctx, func() (llm.ChatResult, error) { return r.svc.models.Chat(ctx, req) })
 		result := compactionResult{tokens: response.Usage}
 		if err == nil {
 			if match := summaryBlock.FindStringSubmatch(response.Text); len(match) > 1 {

@@ -5,17 +5,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ls1intum/Pyris/internal/api"
+	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/llm"
 )
 
@@ -33,6 +36,7 @@ type Sender struct {
 	ctx                  context.Context
 	client               *http.Client
 	base, token, feature string
+	id                   *int
 	updates              chan delivery
 	done                 chan struct{}
 	mu                   sync.Mutex
@@ -69,7 +73,7 @@ func New(ctx context.Context, client *http.Client, feature string, settings api.
 		path = "webhooks/ingestion/faqs"
 	}
 	base := strings.TrimRight(settings.ArtemisBaseUrl, "/") + "/api/iris/internal/" + path + "/runs/" + url.PathEscape(RunID(settings))
-	s := &Sender{ctx: ctx, client: client, token: string(settings.AuthenticationToken), base: base, feature: feature,
+	s := &Sender{ctx: ctx, client: client, token: string(settings.AuthenticationToken), base: base, feature: feature, id: id,
 		updates: make(chan delivery, 16), done: make(chan struct{}), sticky: Fields{}, retryUnit: time.Second}
 	if api.Value(settings.StreamResponse) && (feature == Chat || feature == GlobalSearch) {
 		s.draftTimer = time.NewTimer(0)
@@ -78,7 +82,7 @@ func New(ctx context.Context, client *http.Client, feature string, settings api.
 	if id != nil {
 		s.sticky["id"] = *id
 	}
-	go s.loop()
+	go guard.Do(ctx, s.loop)
 	return s
 }
 
@@ -211,6 +215,7 @@ func (s *Sender) loop() {
 			failures++
 			if status == 401 || status == 403 || status == 404 || failures >= 5 {
 				tick = nil
+				slog.WarnContext(s.ctx, "Stopped streaming the draft to Artemis", "status", status, "error", err)
 			}
 		}
 	}
@@ -280,6 +285,8 @@ func (s *Sender) deliver(d delivery) bool {
 	if ingestion || s.feature == Chat && frame["final"] == true || d.terminal && s.feature == "struggle-intervention" {
 		attempts = 3
 	}
+	var status int
+	var err error
 	for i := range attempts {
 		if i > 0 {
 			wait := time.Duration(i) * s.retryUnit
@@ -292,7 +299,7 @@ func (s *Sender) deliver(d delivery) bool {
 			case <-time.After(wait):
 			}
 		}
-		status, err := s.post("status", frame, 200*time.Second, nil)
+		status, err = s.post("status", frame, 200*time.Second, nil)
 		if err == nil {
 			if s.feature == Chat {
 				s.billed = max(s.billed, len(usage))
@@ -311,7 +318,9 @@ func (s *Sender) deliver(d delivery) bool {
 			s.pending["tokens"] = slices.Clone(usage)
 		}
 	}
-	slog.WarnContext(s.ctx, "Could not deliver Artemis update", "pipeline", s.feature, "terminal", d.terminal)
+	if s.ctx.Err() == nil {
+		slog.WarnContext(s.ctx, "Could not deliver Artemis update", "terminal", d.terminal, "status", status, "error", err)
+	}
 	return false
 }
 
@@ -336,7 +345,12 @@ func (s *Sender) post(action string, payload Fields, timeout time.Duration, resu
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return 0, errors.New("callback transport failed")
+		// Older Artemis versions use the callback token as run ID in this URL.
+		var u *url.Error
+		if errors.As(err, &u) {
+			err = u.Err
+		}
+		return 0, fmt.Errorf("callback transport failed: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -351,19 +365,38 @@ func (s *Sender) post(action string, payload Fields, timeout time.Duration, resu
 
 // Execute closes the delivery stream exactly once, including when a
 // provider panics. A revoked job no longer owns its callback lease.
-func Execute(ctx context.Context, s *Sender, run func() (Fields, error)) (err error) {
-	var fields Fields
-	defer func() {
-		if recover() != nil {
-			slog.ErrorContext(ctx, "Pipeline panic", "pipeline", s.feature)
-			err = errors.New("pipeline panic")
-		}
-		if ctx.Err() == nil {
-			if !s.Finish(fields, err) && err == nil {
-				err = errors.New("terminal callback failed")
-			}
-		}
-	}()
-	fields, err = run()
+func Execute(ctx context.Context, s *Sender, run func() (Fields, error)) error {
+	start := time.Now()
+	fields, err := guard.Call(ctx, run)
+	attrs := []any{"duration", time.Since(start).Round(time.Millisecond)}
+	if s.id != nil {
+		attrs = append(attrs, "id", *s.id)
+	}
+	switch {
+	case ctx.Err() != nil:
+		slog.InfoContext(ctx, "Run canceled", attrs...)
+		return ctx.Err()
+	case err != nil:
+		slog.ErrorContext(ctx, "Run failed", append(attrs, "error", describe(err))...)
+	default:
+		slog.InfoContext(ctx, "Run finished", attrs...)
+	}
+	if !s.Finish(fields, err) && err == nil {
+		err = errors.New("terminal callback failed")
+	}
 	return err
+}
+
+var urlQuery = regexp.MustCompile(`(https?://[^\s"'?]+)\?[^\s"']+`)
+
+// describe adds the causes that a failure hides from Artemis. Video links can
+// carry an access token in their query.
+func describe(err error) string {
+	text := err.Error()
+	var f *failure
+	for errors.As(err, &f) && f.cause != nil {
+		err = f.cause
+		text += ": " + err.Error()
+	}
+	return urlQuery.ReplaceAllString(text, "$1?...")
 }

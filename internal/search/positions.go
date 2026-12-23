@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/vector"
-	"golang.org/x/sync/errgroup"
 )
 
 func (s *Service) ContextContent(ctx context.Context, scope Scope, pages []ContextPage, timestamps []ContextTimestamp) (LectureContent, error) {
@@ -35,7 +35,7 @@ func (s *Service) ContextContent(ctx context.Context, scope Scope, pages []Conte
 	}
 
 	var chunks, transcripts []vector.Hit
-	group, fetchCtx := errgroup.WithContext(ctx)
+	group, fetchCtx := guard.WithContext(ctx)
 	group.Go(func() error {
 		rows, err := s.fetchPositions(fetchCtx, scope, vector.Lectures, slideProperties, pageFilters)
 		for _, row := range rows {
@@ -119,7 +119,7 @@ func (s *Service) expandLectureSegments(ctx context.Context, scope Scope, now ti
 			transcriptKeys = append(transcriptKeys, pageKey{key, *segment.DisplayPageNumber})
 		}
 	}
-	group, fetchCtx := errgroup.WithContext(ctx)
+	group, fetchCtx := guard.WithContext(ctx)
 	group.Go(func() error {
 		rows, err := s.fetchPositions(fetchCtx, scope, vector.Lectures, slideProperties, pageFilters(slideKeys))
 		slides = rows

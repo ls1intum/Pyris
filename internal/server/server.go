@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,6 +18,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/callback"
 	"github.com/ls1intum/Pyris/internal/config"
+	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/worker"
 )
 
@@ -62,7 +62,7 @@ type Server struct {
 	ready       func(context.Context) error
 	worker      *worker.Worker
 	globalSlots chan struct{}
-	jobs        sync.WaitGroup
+	jobs        guard.WaitGroup
 }
 
 func New(ctx context.Context, cfg *config.Config, client *http.Client, tutor Tutor, ingest Ingestion, search Search, ready func(context.Context) error) *Server {
@@ -72,8 +72,10 @@ func New(ctx context.Context, cfg *config.Config, client *http.Client, tutor Tut
 		registry: registry, worker: worker.New(cfg.IngestionWorker, boot, registry, client, ingest), globalSlots: make(chan struct{}, 100)}
 }
 
-func (s *Server) RunWorker(ctx context.Context) { s.worker.Run(ctx) }
-func (s *Server) Drain()                        { s.jobs.Wait() }
+// RunWorker stops claiming lectures when accept ends and keeps the running
+// ones alive until ctx ends.
+func (s *Server) RunWorker(ctx, accept context.Context) { s.worker.Run(ctx, accept) }
+func (s *Server) Drain()                                { s.jobs.Wait() }
 
 func respond(w http.ResponseWriter, status int, value any) {
 	b, err := json.Marshal(value)
@@ -87,6 +89,14 @@ func respond(w http.ResponseWriter, status int, value any) {
 }
 
 func reject(w http.ResponseWriter, status int, detail any) {
+	switch detail := detail.(type) {
+	case string:
+		explain(w, detail)
+	case config.AdmissionError:
+		explain(w, detail.Message)
+	case *config.AdmissionError:
+		explain(w, detail.Message)
+	}
 	respond(w, status, map[string]any{"detail": detail})
 }
 
@@ -95,6 +105,7 @@ func forbidden(w http.ResponseWriter) {
 }
 
 func invalid(w http.ResponseWriter, message string) {
+	explain(w, message)
 	respond(w, 422, api.ValidationError{StatusCode: 10422, Message: message})
 }
 
@@ -131,6 +142,10 @@ func (s *Server) Handler() http.Handler {
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		out := &recorder{ResponseWriter: w, status: http.StatusOK}
+		start := time.Now()
+		defer func() { out.log(r, time.Since(start)) }()
+		w = out
 		// ServeMux normally redirects a path with a missing slash with a
 		// 301 (which can turn POST into GET) and lets HEAD reach GET handlers.
 		// Match the original service's 307 and exact methods instead.
@@ -175,14 +190,43 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		ctx := context.WithValue(r.Context(), keyContext{}, key)
-		if r.URL.Path != "/api/v1/health/" {
-			start := time.Now()
-			defer func() {
-				slog.DebugContext(ctx, "HTTP request", "route", pattern, "duration", time.Since(start))
-			}()
-		}
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// recorder keeps what the request log needs. The body never appears there.
+type recorder struct {
+	http.ResponseWriter
+	status int
+	reason string
+}
+
+func (w *recorder) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+// Artemis polls the health and ingestion state all day. Successful reads would
+// bury the runs in the log.
+func (w *recorder) log(r *http.Request, duration time.Duration) {
+	if w.status < 400 && r.Method == http.MethodGet {
+		return
+	}
+	attrs := []any{"method", r.Method, "path", r.URL.Path, "status", w.status, "duration", duration.Round(time.Millisecond)}
+	if w.status < 400 {
+		slog.InfoContext(r.Context(), "HTTP request", attrs...)
+		return
+	}
+	if w.reason != "" {
+		attrs = append(attrs, "reason", w.reason)
+	}
+	slog.WarnContext(r.Context(), "HTTP request rejected", attrs...)
+}
+
+func explain(w http.ResponseWriter, reason string) {
+	if out, ok := w.(*recorder); ok {
+		out.reason = reason
+	}
 }
 
 func redirectPath(w http.ResponseWriter, r *http.Request, path string) {

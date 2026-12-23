@@ -11,9 +11,12 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/ls1intum/Pyris/internal/config"
 )
@@ -89,6 +92,33 @@ func TestRetryCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Weaviate can accept a connection and never answer. Six attempts of 30
+// seconds each would keep a student waiting for three minutes.
+func TestSilentDatabaseIsNotRetried(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		attempts := 0
+		client := New(config.Weaviate{Host: "weaviate.test", Port: 80}, &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			attempts++
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})})
+		defer client.Close()
+		start := time.Now()
+		var out any
+		err := client.GraphQL(t.Context(), "{}", &out)
+		if !errors.Is(err, context.DeadlineExceeded) || attempts != 1 || time.Since(start) != requestTimeout {
+			t.Errorf("%d attempts in %v: %v", attempts, time.Since(start), err)
+		}
+	})
+	if transient(status.Error(codes.DeadlineExceeded, "context deadline exceeded")) || !transient(status.Error(codes.Unavailable, "connection refused")) {
+		t.Error("wrong classification of gRPC failures")
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestTransientBudgetExhaustion(t *testing.T) {
 	ctx := context.WithValue(t.Context(), retryContextKey{}, &retryBudget{})

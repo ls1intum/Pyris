@@ -141,7 +141,7 @@ func (c *Client) request(ctx context.Context, method, path string, body, result 
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		message, _ := io.ReadAll(io.LimitReader(response.Body, 4*1024))
+		message, _ := io.ReadAll(io.LimitReader(response.Body, 512))
 		return &statusError{response.StatusCode, string(message)}
 	}
 	if result == nil {

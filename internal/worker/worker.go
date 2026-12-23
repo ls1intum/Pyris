@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/callback"
 	"github.com/ls1intum/Pyris/internal/config"
+	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/telemetry"
 )
 
@@ -42,7 +44,8 @@ type Worker struct {
 	active    map[run]*job
 	beating   map[string]bool
 	rotation  int
-	tasks     sync.WaitGroup
+	tasks     guard.WaitGroup
+	refused   map[string]bool
 }
 
 type upstream struct {
@@ -69,7 +72,7 @@ type job struct {
 
 func New(cfg config.Worker, boot string, registry *config.Registry, client *http.Client, p Processor) *Worker {
 	return &Worker{cfg: cfg, boot: boot, registry: registry, http: client, processor: p, reports: make(chan struct{}, 36), reporting: make(chan struct{}, 4),
-		upstreams: make(map[string]upstream), active: make(map[run]*job), beating: make(map[string]bool)}
+		upstreams: make(map[string]upstream), active: make(map[run]*job), beating: make(map[string]bool), refused: make(map[string]bool)}
 }
 
 func (w *Worker) Register(raw string, key *config.APIKey) {
@@ -79,21 +82,30 @@ func (w *Worker) Register(raw string, key *config.APIKey) {
 	}
 	u, _ := url.Parse(base)
 	allowed := w.cfg.AllowedUpstreamHosts
-	if len(allowed) > 0 && !slices.ContainsFunc(allowed, func(host string) bool { return strings.EqualFold(host, u.Hostname()) }) {
-		return
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if len(allowed) > 0 && !slices.ContainsFunc(allowed, func(host string) bool { return strings.EqualFold(host, u.Hostname()) }) {
+		if !w.refused[base] {
+			w.refused[base] = true
+			slog.Warn("Artemis is not in allowed_upstream_hosts, so its lectures are not processed", "upstream", base)
+		}
+		return
+	}
+	if _, known := w.upstreams[base]; !known {
+		slog.Info("Lecture worker serves Artemis", "upstream", base)
+	}
 	w.upstreams[base] = upstream{base, key, time.Now()}
 }
 
-func (w *Worker) Run(ctx context.Context) {
-	w.tasks.Go(func() { w.loop(ctx, w.cfg.PollIntervalSeconds, w.claim) })
-	w.tasks.Go(func() { w.loop(ctx, w.cfg.HeartbeatIntervalSeconds, w.heartbeat) })
+// Run claims jobs until accept ends. Heartbeats go on until ctx ends, so that
+// Artemis does not hand out a running job again during a shutdown.
+func (w *Worker) Run(ctx, accept context.Context) {
+	w.tasks.Go(ctx, func() { w.loop(accept, w.cfg.PollIntervalSeconds, func() { w.claim(ctx, accept) }) })
+	w.tasks.Go(ctx, func() { w.loop(ctx, w.cfg.HeartbeatIntervalSeconds, func() { w.heartbeat(ctx) }) })
 	w.tasks.Wait()
 }
 
-func (w *Worker) loop(ctx context.Context, seconds float64, tick func(context.Context)) {
+func (w *Worker) loop(ctx context.Context, seconds float64, tick func()) {
 	ticker := time.NewTicker(time.Duration(seconds * float64(time.Second)))
 	defer ticker.Stop()
 	for {
@@ -101,7 +113,7 @@ func (w *Worker) loop(ctx context.Context, seconds float64, tick func(context.Co
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			tick(ctx)
+			guard.Do(ctx, tick)
 		}
 	}
 }
@@ -129,21 +141,21 @@ func (w *Worker) fresh() []upstream {
 	return append(fresh[start:], fresh[:start]...)
 }
 
-func (w *Worker) claim(ctx context.Context) {
+func (w *Worker) claim(ctx, accept context.Context) {
 	for _, up := range w.fresh() {
 		w.mu.Lock()
 		slots := w.cfg.Capacity - len(w.active)
 		w.mu.Unlock()
-		if slots <= 0 || ctx.Err() != nil {
+		if slots <= 0 || accept.Err() != nil {
 			return
 		}
 		var response struct {
 			Jobs []json.RawMessage `json:"jobs"`
 		}
 		request := map[string]any{"bootId": w.boot, "maxJobs": slots}
-		if err := w.post(ctx, up, "claim", request, &response, 30*time.Second); err != nil {
-			if ctx.Err() == nil {
-				slog.Warn("Artemis claim request failed")
+		if err := w.post(accept, up, "claim", request, &response, 30*time.Second); err != nil {
+			if accept.Err() == nil {
+				slog.Warn("Artemis claim request failed", "upstream", up.base, "error", err)
 			}
 			continue
 		}
@@ -177,6 +189,7 @@ func (w *Worker) reserve(ctx context.Context, up upstream, rawJobs []json.RawMes
 		// authenticated failure lets Artemis retry without waiting for expiry.
 		_ = json.Unmarshal(raw, &header)
 		if header.Settings.AuthenticationToken == "" {
+			slog.Warn("Claimed lecture job has no callback token", "upstream", up.base)
 			continue
 		}
 		key := run{up.base, callback.RunID(header.Settings)}
@@ -215,6 +228,7 @@ func (w *Worker) reserve(ctx context.Context, up upstream, rawJobs []json.RawMes
 			}
 		}
 		if err != nil {
+			slog.Warn("Claimed lecture job is invalid", "upstream", up.base, "unit", api.Value(p.id), "error", err)
 			// Only report malformed jobs back to the authenticated upstream,
 			// never to an unvalidated URL in a broken response.
 			w.release(p.key, p.job)
@@ -232,7 +246,7 @@ func (w *Worker) reserve(ctx context.Context, up upstream, rawJobs []json.RawMes
 			p.job.started = true
 		}
 		w.mu.Unlock()
-		w.tasks.Go(func() {
+		w.tasks.Go(ctx, func() {
 			defer w.release(p.key, p.job)
 			if p.ctx.Err() != nil {
 				return
@@ -292,7 +306,7 @@ func (w *Worker) heartbeat(ctx context.Context) {
 		}
 		slices.Sort(ids)
 		w.beating[base] = true
-		w.tasks.Go(func() {
+		w.tasks.Go(ctx, func() {
 			// Older Artemis versions read only activeJobTokens. In both
 			// fields send run IDs, never callback credentials of new jobs.
 			body := map[string]any{"bootId": w.boot, "activeRunIds": ids, "activeJobTokens": ids}
@@ -306,7 +320,7 @@ func (w *Worker) heartbeat(ctx context.Context) {
 			delete(w.beating, base)
 			if err != nil {
 				if ctx.Err() == nil {
-					slog.Warn("Artemis worker heartbeat failed")
+					slog.Warn("Artemis worker heartbeat failed", "upstream", base, "error", err)
 				}
 				return
 			}
@@ -341,7 +355,7 @@ func (w *Worker) post(parent context.Context, up upstream, action string, body, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return errors.New("worker request rejected")
+		return fmt.Errorf("worker request rejected with HTTP %d", resp.StatusCode)
 	}
 	return json.NewDecoder(resp.Body).Decode(result)
 }

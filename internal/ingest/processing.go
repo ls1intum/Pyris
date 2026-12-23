@@ -13,6 +13,7 @@ import (
 
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/callback"
+	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/llm"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
@@ -113,7 +114,7 @@ func parallel[T any](ctx context.Context, count, concurrency int, run func(conte
 	for range min(count, max(1, concurrency)) {
 		wg.Go(func() {
 			for i := range jobs {
-				value, err := run(ctx, i)
+				value, err := guard.Call(ctx, func() (T, error) { return run(ctx, i) })
 				mu.Lock()
 				if err != nil {
 					if firstErr == nil {

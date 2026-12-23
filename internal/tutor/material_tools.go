@@ -8,10 +8,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/callback"
+	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/search"
 )
 
@@ -27,9 +27,9 @@ type materialTools struct {
 }
 
 func (r *run) materialAvailability(ctx context.Context, scope search.Scope) (lectures, faqs bool) {
-	var queries sync.WaitGroup
-	queries.Go(func() { lectures = r.svc.retrieval.HasLectures(ctx, scope) })
-	queries.Go(func() { faqs = r.svc.retrieval.HasFAQs(ctx, scope) })
+	var queries guard.WaitGroup
+	queries.Go(ctx, func() { lectures = r.svc.retrieval.HasLectures(ctx, scope) })
+	queries.Go(ctx, func() { faqs = r.svc.retrieval.HasFAQs(ctx, scope) })
 	queries.Wait()
 	return lectures, faqs
 }

@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/ls1intum/Pyris/internal/api"
+	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/llm"
 	"github.com/ls1intum/Pyris/internal/search"
 )
@@ -153,10 +153,11 @@ func (c *chatRun) generateQuestions(ctx context.Context, command string, count i
 	for len(subtopics) < count {
 		subtopics = append(subtopics, fmt.Sprintf("another aspect of the topic (question %d)", len(subtopics)+1))
 	}
-	var workers sync.WaitGroup
+	var workers guard.WaitGroup
 	results := make([]questionResult, count)
 	for i, topic := range subtopics[:count] {
-		workers.Go(func() {
+		results[i].err = errors.New("question was not generated")
+		workers.Go(ctx, func() {
 			instruction := "Generate exactly 1 multiple-choice question about: " + topic +
 				"\nUse the single MCQ format (type: mcq), NOT mcq-set.\nTopic context: " + command
 			results[i] = c.generateQuestion(ctx, instruction, language, history, material)

@@ -72,16 +72,17 @@ func (b *retryBudget) take(delay time.Duration) bool {
 }
 
 func transient(err error) bool {
+	// A database that accepts connections but does not answer already blocked
+	// the run for the whole request timeout. Another attempt would do it again.
+	var network net.Error
+	if status.Code(err) == codes.DeadlineExceeded || errors.As(err, &network) && network.Timeout() {
+		return false
+	}
 	if statusIs(err, http.StatusTooManyRequests) || statusIs(err, http.StatusServiceUnavailable) ||
 		statusIs(err, http.StatusBadGateway) || statusIs(err, http.StatusGatewayTimeout) {
 		return true
 	}
-	switch status.Code(err) {
-	case codes.Unavailable, codes.DeadlineExceeded:
-		return true
-	}
-	var networkErr net.Error
-	if errors.As(err, &networkErr) && networkErr.Timeout() {
+	if status.Code(err) == codes.Unavailable {
 		return true
 	}
 	message := strings.ToLower(err.Error())

@@ -10,11 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/text/cases"
+
 	"github.com/ls1intum/Pyris/internal/api"
+	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/llm"
 	"github.com/ls1intum/Pyris/internal/vector"
-	"golang.org/x/sync/errgroup"
-	"golang.org/x/text/cases"
 )
 
 const (
@@ -256,7 +257,7 @@ func (s *Service) hybridLanes(ctx context.Context, p visibilityPolicy, hybrid *v
 	if cut {
 		auto = 2
 	}
-	group, searchCtx := errgroup.WithContext(ctx)
+	group, searchCtx := guard.WithContext(ctx)
 	var segments, transcripts []vector.Hit
 	group.Go(func() error {
 		rows, err := s.db.Search(searchCtx, vector.LectureUnitSegments, vector.Query{
@@ -299,7 +300,7 @@ func (s *Service) mapGlobalHits(ctx context.Context, p visibilityPolicy, segment
 			pages[pageKey{key, *page}] = true
 		}
 	}
-	group, fetchCtx := errgroup.WithContext(ctx)
+	group, fetchCtx := guard.WithContext(ctx)
 	var units map[unitKey]vector.Hit
 	var syncHits []vector.Hit
 	var slides map[pageKey][]vector.Hit

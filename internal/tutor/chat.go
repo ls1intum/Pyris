@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/callback"
+	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/llm"
 	"github.com/ls1intum/Pyris/internal/search"
 )
@@ -164,20 +164,20 @@ func chatBilling(mode api.IrisChatMode) string {
 func (c *chatRun) prepareMaterial(ctx context.Context) []string {
 	scope := c.scope(c.dto.Course.Id)
 	var content search.LectureContent
-	var queries sync.WaitGroup
+	var queries guard.WaitGroup
 	if len(c.view.pages)+len(c.view.timestamps) != 0 {
-		queries.Go(func() {
+		queries.Go(ctx, func() {
 			content, _ = c.svc.retrieval.ContextContent(ctx, scope, c.view.pages, c.view.timestamps)
 		})
 	}
-	queries.Go(func() {
+	queries.Go(ctx, func() {
 		c.material.allowLecture = c.svc.retrieval.HasLectures(ctx, scope)
 		if c.material.allowLecture {
 			stored, _ := c.svc.retrieval.CourseMaterialLanguage(ctx, scope)
 			c.material.language = courseLanguageName(stored)
 		}
 	})
-	queries.Go(func() { c.material.allowFAQ = c.svc.retrieval.HasFAQs(ctx, scope) })
+	queries.Go(ctx, func() { c.material.allowFAQ = c.svc.retrieval.HasFAQs(ctx, scope) })
 	queries.Wait()
 	return c.view.buildPositions(content, c.material.citations)
 }
