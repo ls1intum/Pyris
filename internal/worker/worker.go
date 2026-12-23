@@ -46,12 +46,23 @@ type Worker struct {
 	rotation  int
 	tasks     guard.WaitGroup
 	refused   map[string]bool
+	failing   map[[2]string]bool // by message and upstream
 }
 
 type upstream struct {
 	base string
 	key  *config.APIKey
 	seen time.Time
+}
+
+// outage logs the first of several failures in a row, because an Artemis that
+// restarts fails every few seconds. The caller holds the lock of the worker.
+func (w *Worker) outage(up upstream, message string, err error) {
+	k := [2]string{message, up.base}
+	if err != nil && !w.failing[k] {
+		slog.Warn(message, "upstream", up.base, "error", err)
+	}
+	w.failing[k] = err != nil
 }
 
 type run struct {
@@ -72,7 +83,7 @@ type job struct {
 
 func New(cfg config.Worker, boot string, registry *config.Registry, client *http.Client, p Processor) *Worker {
 	return &Worker{cfg: cfg, boot: boot, registry: registry, http: client, processor: p, reports: make(chan struct{}, 36), reporting: make(chan struct{}, 4),
-		upstreams: make(map[string]upstream), active: make(map[run]*job), beating: make(map[string]bool), refused: make(map[string]bool)}
+		upstreams: make(map[string]upstream), active: make(map[run]*job), beating: make(map[string]bool), refused: make(map[string]bool), failing: make(map[[2]string]bool)}
 }
 
 func (w *Worker) Register(raw string, key *config.APIKey) {
@@ -153,10 +164,13 @@ func (w *Worker) claim(ctx, accept context.Context) {
 			Jobs []json.RawMessage `json:"jobs"`
 		}
 		request := map[string]any{"bootId": w.boot, "maxJobs": slots}
-		if err := w.post(accept, up, "claim", request, &response, 30*time.Second); err != nil {
-			if accept.Err() == nil {
-				slog.Warn("Artemis claim request failed", "upstream", up.base, "error", err)
-			}
+		err := w.post(accept, up, "claim", request, &response, 30*time.Second)
+		if accept.Err() == nil {
+			w.mu.Lock()
+			w.outage(up, "Artemis claim request failed", err)
+			w.mu.Unlock()
+		}
+		if err != nil {
 			continue
 		}
 		w.reserve(ctx, up, response.Jobs[:min(slots, len(response.Jobs))])
@@ -302,6 +316,7 @@ func (w *Worker) heartbeat(ctx context.Context) {
 		}
 		if len(ids) == 0 && time.Since(up.seen) > expiry {
 			delete(w.upstreams, base)
+			maps.DeleteFunc(w.failing, func(k [2]string, _ bool) bool { return k[1] == base })
 			continue
 		}
 		slices.Sort(ids)
@@ -318,10 +333,10 @@ func (w *Worker) heartbeat(ctx context.Context) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			delete(w.beating, base)
+			if ctx.Err() == nil {
+				w.outage(up, "Artemis worker heartbeat failed", err)
+			}
 			if err != nil {
-				if ctx.Err() == nil {
-					slog.Warn("Artemis worker heartbeat failed", "upstream", base, "error", err)
-				}
 				return
 			}
 			if len(reply.RevokedRunIDs) == 0 {

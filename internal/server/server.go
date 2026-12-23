@@ -206,10 +206,10 @@ func (w *recorder) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 
-// Artemis polls the health and ingestion state all day. Successful reads would
-// bury the runs in the log.
+// Artemis polls the health and ingestion state all day, and proxies and
+// scanners ask for pages that do not exist. Both would bury the runs in the log.
 func (w *recorder) log(r *http.Request, duration time.Duration) {
-	if w.status < 400 && r.Method == http.MethodGet {
+	if w.status < 400 && r.Method == http.MethodGet || w.status == 404 && !strings.HasPrefix(r.URL.Path, "/api/") {
 		return
 	}
 	attrs := []any{"method", r.Method, "path", r.URL.Path, "status", w.status, "duration", duration.Round(time.Millisecond)}

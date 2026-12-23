@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -208,6 +210,30 @@ func TestAnnouncementScopeRotationAndExpiry(t *testing.T) {
 	w.heartbeat(t.Context())
 	if len(w.upstreams) != 0 {
 		t.Error("idle stale upstream not evicted")
+	}
+}
+
+func TestOutageIsLoggedOnce(t *testing.T) {
+	var log strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	defer slog.SetDefault(previous)
+	var down atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		if down.Load() {
+			rw.WriteHeader(http.StatusBadGateway)
+		}
+		_, _ = io.WriteString(rw, `{"jobs":[]}`)
+	}))
+	defer server.Close()
+	w := testWorker(t, nil)
+	w.Register(server.URL, &config.APIKey{Token: "key"})
+	for _, state := range []bool{true, true, false, true, true} {
+		down.Store(state)
+		w.claim(t.Context(), t.Context())
+	}
+	if got := log.String(); strings.Count(got, "Artemis claim request failed") != 2 || !strings.Contains(got, "HTTP 502") {
+		t.Errorf("log:\n%s", got)
 	}
 }
 

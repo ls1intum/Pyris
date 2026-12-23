@@ -112,6 +112,7 @@ func TestRequestLog(t *testing.T) {
 		want                    string
 	}{
 		{"GET", "/api/v1/health/", "fixture", "", 200, ""},
+		{"GET", "/", "", "", 404, ""},
 		{"GET", "/api/v1/health/", "unknown-secret", "", 403, "Permission denied"},
 		{"POST", "/api/v1/pipelines/chat/run", "fixture", `{"settings":{"authenticationToken":"run-secret"}}`, 422, "Field required"},
 	} {
@@ -120,7 +121,7 @@ func TestRequestLog(t *testing.T) {
 		line := log.String()
 		if test.want == "" {
 			if line != "" {
-				t.Errorf("successful polling is logged: %s", line)
+				t.Errorf("harmless request is logged: %s", line)
 			}
 			continue
 		}
