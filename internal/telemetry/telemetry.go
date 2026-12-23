@@ -5,20 +5,21 @@ package telemetry
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"io"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/getsentry/sentry-go"
-	"github.com/google/uuid"
 
 	"github.com/ls1intum/Pyris/internal/config"
 	"github.com/ls1intum/Pyris/internal/guard"
@@ -31,22 +32,37 @@ type exporter struct {
 	client   *http.Client
 	sentry   *sentry.Client
 	env      string
-	queue    chan []event
+	queue    chan []span
 	done     chan struct{}
 }
 
-type event struct {
-	ID        string         `json:"id"`
-	Type      string         `json:"type"`
-	Timestamp time.Time      `json:"timestamp"`
-	Body      map[string]any `json:"body"`
+// span is one span of the OpenTelemetry protocol in its JSON form.
+type span struct {
+	TraceID    string      `json:"traceId"`
+	ID         string      `json:"spanId"`
+	Parent     string      `json:"parentSpanId,omitempty"`
+	Name       string      `json:"name"`
+	Kind       int         `json:"kind"`
+	Start      string      `json:"startTimeUnixNano"`
+	End        string      `json:"endTimeUnixNano"`
+	Attributes []attribute `json:"attributes"`
+}
+
+type attribute struct {
+	Key   string `json:"key"`
+	Value struct {
+		Text string `json:"stringValue"`
+	} `json:"value"`
 }
 
 type trace struct {
 	exporter *exporter
 	id       string
+	root     string
+	name     string
+	run      string
 	mu       sync.Mutex
-	events   []event
+	spans    []span
 }
 
 func enabled(name string) bool { v, _ := strconv.ParseBool(os.Getenv(name)); return v }
@@ -79,7 +95,7 @@ func Init(parent context.Context, settings config.Langfuse, client *http.Client)
 		}
 	}
 	if settings.Enabled {
-		e.queue = make(chan []event, 128)
+		e.queue = make(chan []span, 128)
 		e.done = make(chan struct{})
 		go guard.Do(parent, e.publish)
 	}
@@ -117,9 +133,9 @@ func Start(ctx context.Context, name, run string) (context.Context, func(error))
 		return ctx, func(error) {}
 	}
 	e := root.exporter
-	t := &trace{exporter: e, id: uuid.NewString()}
+	t := &trace{exporter: e, id: randomID(16), root: randomID(8), name: name, run: run}
 	ctx = context.WithValue(ctx, key{}, t)
-	begin := time.Now().UTC()
+	begin := time.Now()
 	var hub *sentry.Hub
 	var transaction *sentry.Span
 	if e.sentry != nil {
@@ -132,13 +148,6 @@ func Start(ctx context.Context, name, run string) (context.Context, func(error))
 			ctx = transaction.Context()
 		}
 	}
-	if e.queue != nil {
-		body := map[string]any{"id": t.id, "name": name, "timestamp": begin, "environment": e.env}
-		if run != "" {
-			body["sessionId"] = run
-		}
-		t.events = append(t.events, event{uuid.NewString(), "trace-create", begin, body})
-	}
 	return ctx, func(err error) {
 		if hub != nil && err != nil && ctx.Err() == nil {
 			hub.CaptureMessage("Pyris " + name + " failed")
@@ -150,10 +159,10 @@ func Start(ctx context.Context, name, run string) (context.Context, func(error))
 			transaction.Finish()
 		}
 		if e.queue != nil {
-			Record(ctx, name, "", begin, 0, 0, err)
+			t.add(t.root, "", name, begin, err, "langfuse.observation.type", "span")
 			t.mu.Lock()
-			batch := t.events
-			t.events = nil
+			batch := t.spans
+			t.spans = nil
 			t.mu.Unlock()
 			select {
 			case e.queue <- batch:
@@ -164,61 +173,101 @@ func Start(ctx context.Context, name, run string) (context.Context, func(error))
 	}
 }
 
+// Record adds a model call to the trace of its pipeline.
 func Record(ctx context.Context, operation, model string, start time.Time, input, output int, err error) {
 	t, _ := ctx.Value(key{}).(*trace)
 	if t == nil || t.id == "" || t.exporter.queue == nil {
 		return
 	}
-	end := time.Now().UTC()
-	body := map[string]any{"id": uuid.NewString(), "name": operation, "traceId": t.id,
-		"startTime": start.UTC(), "endTime": end, "environment": t.exporter.env}
-	kind := "span-create"
-	if model != "" {
-		kind = "generation-create"
-		body["model"] = model
-		body["usageDetails"] = map[string]int{"input": input, "output": output, "total": input + output}
+	if model == "" {
+		t.add(randomID(8), t.root, operation, start, err, "langfuse.observation.type", "span")
+		return
+	}
+	usage, _ := json.Marshal(map[string]int{"input": input, "output": output, "total": input + output})
+	t.add(randomID(8), t.root, operation, start, err, "langfuse.observation.type", "generation",
+		"langfuse.observation.model.name", model, "langfuse.observation.usage_details", string(usage))
+}
+
+// add ends a span now. Langfuse filters by the attributes of single spans, so
+// each one carries those of its trace.
+func (t *trace) add(id, parent, name string, start time.Time, err error, attributes ...string) {
+	attributes = append(attributes, "langfuse.trace.name", t.name, "langfuse.environment", t.exporter.env)
+	if t.run != "" {
+		attributes = append(attributes, "langfuse.session.id", t.run)
 	}
 	if err != nil {
-		body["level"] = "ERROR"
+		attributes = append(attributes, "langfuse.observation.level", "ERROR")
+	}
+	s := span{TraceID: t.id, ID: id, Parent: parent, Name: name, Kind: 1,
+		Start: strconv.FormatInt(start.UnixNano(), 10), End: strconv.FormatInt(time.Now().UnixNano(), 10)}
+	for pair := range slices.Chunk(attributes, 2) {
+		a := attribute{Key: pair[0]}
+		a.Value.Text = pair[1]
+		s.Attributes = append(s.Attributes, a)
 	}
 	t.mu.Lock()
-	t.events = append(t.events, event{uuid.NewString(), kind, end, body})
+	t.spans = append(t.spans, s)
 	t.mu.Unlock()
 }
 
+func randomID(bytes int) string {
+	id := make([]byte, bytes)
+	_, _ = rand.Read(id)
+	return hex.EncodeToString(id)
+}
+
+// publish warns once per outage. The next delivered trace ends the outage.
 func (e *exporter) publish() {
 	defer close(e.done)
+	failing := false
 	for batch := range e.queue {
-		if !e.send(batch) {
-			slog.Warn("Langfuse trace delivery failed")
+		err := e.send(batch)
+		if err != nil && !failing {
+			slog.Warn("Langfuse trace delivery failed, further failures are not logged", "error", err)
+		} else if err == nil && failing {
+			slog.Info("Langfuse accepts traces again")
 		}
+		failing = err != nil
 	}
 }
 
-// Langfuse's public ingestion endpoint accepts batches of trace-create,
-// span-create and generation-create events authenticated with HTTP Basic.
-func (e *exporter) send(batch []event) bool {
-	payload, err := json.Marshal(map[string]any{"batch": batch})
+// send uses the OpenTelemetry endpoint. Langfuse 4 rejects traces at the
+// former /api/public/ingestion.
+func (e *exporter) send(batch []span) error {
+	payload, err := json.Marshal(map[string]any{"resourceSpans": []any{map[string]any{
+		"resource":   map[string]any{"attributes": []attribute{}},
+		"scopeSpans": []any{map[string]any{"scope": map[string]string{"name": "pyris"}, "spans": batch}},
+	}}})
 	if err != nil {
-		return false
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(e.settings.Host, "/")+"/api/public/ingestion", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(e.settings.Host, "/")+"/api/public/otel/v1/traces", bytes.NewReader(payload))
 	if err != nil {
-		return false
+		return err
 	}
 	req.SetBasicAuth(e.settings.PublicKey, e.settings.SecretKey)
 	req.Header.Set("Content-Type", "application/json")
+	// Without this header, new traces can appear up to ten minutes late.
+	req.Header.Set("X-Langfuse-Ingestion-Version", "4")
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return false
+		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == 207 {
-		var result struct{ Errors []json.RawMessage }
-		return json.NewDecoder(resp.Body).Decode(&result) == nil && len(result.Errors) == 0
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	_, _ = io.Copy(io.Discard, resp.Body)
-	return resp.StatusCode >= 200 && resp.StatusCode < 300
+	var result struct {
+		PartialSuccess struct {
+			RejectedSpans json.RawMessage `json:"rejectedSpans"`
+		} `json:"partialSuccess"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&result) == nil {
+		if n := strings.Trim(string(result.PartialSuccess.RejectedSpans), `"`); n != "" && n != "0" {
+			return fmt.Errorf("%s spans rejected", n)
+		}
+	}
+	return nil
 }
