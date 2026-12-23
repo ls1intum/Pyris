@@ -224,7 +224,7 @@ For Cohere reranking models hosted on Azure:
 | Field                  | Required | Description                             |
 | ---------------------- | -------- | --------------------------------------- |
 | `endpoint`             | Yes      | Cohere Azure endpoint URL               |
-| `cost_per_1k_requests` | No       | Cost tracking per 1,000 rerank requests |
+| `cost_per_1k_requests` | Yes      | Cost tracking per 1,000 rerank requests |
 
 ```yaml
 - id: "cohere"
@@ -320,7 +320,7 @@ Artemis sends the user's choice on lecture searches and in the settings of inter
 
 To use two endpoints for the same embedding model, set `embedding: { local: campus-embedding, cloud: hosted-embedding }` in the retrieval roles. Both model entries must serve the same model with matching vector dimensions. Pyris compares their `model` names with the ingestion configuration. It cannot infer vector dimensions or the version of a model behind a gateway.
 
-A mismatch switches that local query to keyword search in Weaviate. FAQ search checks its FAQ index. Course chat checks page, segment and transcript embeddings, including the configured page variants. Global search checks segment and transcript embeddings. The reranker still uses the local selection. Matching model names on compatible endpoints preserve hybrid search.
+A mismatch switches that local query to keyword search in Weaviate. FAQ search checks its FAQ index. Course chat checks the default page, segment and transcript embeddings. Global search checks segment and transcript embeddings. The reranker still uses the local selection. Matching model names on compatible endpoints preserve hybrid search.
 
 ### Supported Embedding Types
 

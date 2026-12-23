@@ -19,6 +19,8 @@ Both paths are specified via environment variables. The `.local.yml` variants ar
 
 `internal/config` reads `APPLICATION_YML_PATH`, applies its `env_vars` entries and loads the models from `LLM_CONFIG_PATH`. Run `go run ./cmd/pyris -check-config` from the repository root to verify the files, model assignments and feature availability. This check makes no network requests.
 
+`decode` in `internal/config/yaml.go` keeps the rules of the former Python loader: the last of two equal keys applies, and `yes`, `no`, `on`, `off` and quoted numbers or booleans have the type of their setting. Its errors contain the line and the setting, never the value.
+
 ### Full Example
 
 ```yaml title="application.local.yml"
@@ -27,8 +29,8 @@ api_keys:
 
 weaviate:
   host: "localhost"
-  port: "8001"
-  grpc_port: "50051"
+  port: 8001
+  grpc_port: 50051
 
 langfuse:
   enabled: false
@@ -103,7 +105,7 @@ env_vars:
 
 ## LLM Configuration
 
-Each list entry describes one provider model. Its unique `id` is the name used by `llm_configuration` in the application file. See [variant selection](./variant-system.md#model-selection) for a role mapping.
+Each list entry describes one provider model. Its unique `id` is the name used by `llm_configuration` in the application file. Pyris ignores an incomplete entry that no role uses and logs a warning. See [variant selection](./variant-system.md#model-selection) for a role mapping.
 
 ### Full Example
 

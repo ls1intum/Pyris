@@ -24,7 +24,11 @@ Before updating these profiles, check your current image. If it comes from EduTe
 
 Use the image entry point with the same two configuration mounts. Remove any override that starts Uvicorn. Before switching traffic, check the new image against the mounted files with `docker compose -f compose/pyris-dev.yml run --rm --no-deps pyris-app -check-config` for the development profile. For production, select the matching production profile and supply its environment file. This check validates assignments without running a job or contacting model providers.
 
-Keep the installation URL, embedding model and vector dimensions unchanged when reusing an existing index. Ingestion version 2 reflects changes to media processing and transcript timing. Artemis decides which low-quality units need another run. Back up the index before a rollout and verify an owned lecture and FAQ after switching. Keep the previous image and configuration together for rollback.
+Configuration files of the Python service stay valid. Read the warnings of the check: Pyris names repeated settings, repeated model IDs and incomplete model entries that no role uses. An incomplete model that a role uses, and a reranker with `request_timeout: 0`, stop the start.
+
+If you maintain your own Compose file, set `stop_grace_period: 45s` for the service. After a stop signal, Pyris claims no new lectures and gives running requests 30 seconds to finish.
+
+Keep the installation URL, embedding model and vector dimensions unchanged when reusing an existing index. The ingestion version stays at 1, so the upgrade does not make Artemis process existing lectures again. Back up the index before a rollout and verify an owned lecture and FAQ after switching. Keep the previous image and configuration together for rollback.
 
 For local AI, upgrade Pyris first and then Artemis. Older Artemis versions omit the model selection on synchronous lecture searches. Older Pyris versions ignore it. Keep local AI unavailable to users until both sides support the selection and you have checked the model assignments.
 

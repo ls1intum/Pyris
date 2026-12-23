@@ -33,9 +33,9 @@ volumes:
   - /host/path/to/application.yml:/config/application.yml:ro
 ```
 
-### `cannot parse YAML`
+### `invalid YAML` and `unexpected type`
 
-The `application.yml` or `llm_config.yml` contains invalid YAML syntax. Common causes:
+The message names the file and the line, for example `LLM_CONFIG_PATH: line 12: [1].supports_temperature must be true or false`. `[1]` is the second entry of the list. The message does not show the value, because it can be a credential. Common causes:
 
 - Incorrect indentation (YAML is whitespace-sensitive)
 - Missing quotes around strings containing special characters
@@ -162,23 +162,25 @@ Common causes:
 - Trailing whitespace or newline characters in the token
 - Copying the token with surrounding quotes (the YAML value should not include literal quote characters)
 
-The key can also be limited to base URLs with `allowed_base_urls`, and the request names a base URL that is not in the list. The Iris log names the rejected base URL; it has to match the `server.url` of the Artemis installation. See [Artemis Integration](./artemis-integration.md).
+The key can also be limited to base URLs with `allowed_base_urls`, and the request names a base URL that is not in the list. The rejected base URL has to match the `server.url` of the Artemis installation. See [Artemis Integration](./artemis-integration.md).
 
 Check the Iris logs for details:
 
 ```bash
-docker compose -f <compose-file> logs pyris-app | grep "403\|Rejected a request"
+docker compose -f <compose-file> logs pyris-app | grep "HTTP request rejected"
 ```
 
 ## LLM Configuration Errors
 
 ### Missing Models at Startup
 
-Iris logs warnings when pipelines cannot find required models. Example:
+Pyris does not start when a role names a model that `llm_config.yml` does not contain:
 
 ```
-WARNING: Pipeline 'exercise_chat' could not resolve model for role 'primary'
+llm_configuration.chat_pipeline.default.chat.cloud references unknown model id "gpt-5"
 ```
+
+When `llm_configuration` leaves out a whole pipeline, Pyris starts without that feature. The health endpoint and `-check-config` name what is missing.
 
 **Fix**: Ensure `llm_config.yml` contains models matching what the pipelines expect. At minimum, configure:
 
@@ -187,7 +189,7 @@ WARNING: Pipeline 'exercise_chat' could not resolve model for role 'primary'
 
 ### Model API Errors During Pipeline Execution
 
-If a model is configured but API calls fail:
+If a model is configured but API calls fail, search the log for `Model request failed`. The line contains the model ID, the HTTP status and the error code of the provider.
 
 - **Rate limiting**: You may be hitting the provider's rate limits. Check the LLM provider dashboard.
 - **Quota exceeded**: Your API key may have exhausted its budget.

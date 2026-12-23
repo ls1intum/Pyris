@@ -35,7 +35,7 @@ docker compose --profile checks down -v
 
 Use the last command after a failure too. It removes the test containers and prediction fixtures. The tests publish no host ports.
 
-The `parity` run compares the route surface, authentication, error locations, variants, final pipeline results and token charges. It checks ordered streaming updates and verifies lecture and FAQ records in both directions. It also checks deliberate differences, including the FAQ state endpoint and tutor requests without a chat mode.
+The `parity` run compares the route surface, authentication, error locations, variants, final pipeline results, token charges and the requests that both services send to chat models. The model server in the test rejects message parts that OpenAI rejects, for both provider protocols. It checks ordered streaming updates and verifies lecture and FAQ records in both directions. It also checks deliberate differences, including the FAQ state endpoint and tutor requests without a chat mode.
 
 The `checks` run compares token IDs, attention masks, numeric scores and decisions for the training corpus and additional Unicode cases. It runs the native Go tests with the race detector in the service image. Its separate disposable database is the only one used by the schema migration tests, which delete collections.
 

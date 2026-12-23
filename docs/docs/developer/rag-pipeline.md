@@ -45,8 +45,10 @@ For an updated attachment, `internal/ingest/pdf.go` performs these steps.
 2. extract page text and render relevant page imagery;
 3. interpret visual content and merge it with the extracted text where applicable;
 4. split the merged page content into chunks while retaining course, lecture, lecture-unit, page, URL, and attachment-version metadata;
-5. generate embeddings and batch-write the chunks to `Lectures`; and
+5. generate embeddings and write the chunks to `Lectures` before the transcript and the summaries are prepared; and
 6. remove the temporary file and report token/status updates through the ingestion callback.
+
+MuPDF reports defects in a file but still returns the content it can read. Pyris uses that content and logs a warning. A file that MuPDF cannot open fails the run.
 
 If the stored attachment version is already current, the pipeline can retain the existing chunks and restore display-page metadata instead of re-ingesting the PDF. Updated content is written as a new generation first and the previous rows are purged only once it is verified, so an interrupted run never leaves the unit empty; see [Ingestion reliability](./ingestion-reliability.md#writing-a-generation).
 

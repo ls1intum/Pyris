@@ -12,7 +12,7 @@ Artemis owns the other half of the loop: the job queue, the retry budgets, and t
 
 ```text
 Dispatch:    Iris worker -> claim from Artemis queue -> LectureIngestionUpdatePipeline -> heartbeat while it runs
-Write:       embed every chunk -> write new generation -> verify -> purge everything else -> audit -> FINISHED
+Write:       pages -> transcript -> summaries and unit row, each: embed -> write -> verify -> purge -> then audit -> FINISHED
 Repair:      Artemis reconciliation -> GET ingestion census -> re-queue units that differ from the database
 ```
 
@@ -45,14 +45,16 @@ The heartbeat renews the lease of every running job. It is a timer, decoupled fr
 
 ## Writing a generation
 
-An `ingestion_run_id` identifies a generation of page chunks. `internal/ingest/lecture.go` prepares and commits a replacement in this order.
+An `ingestion_run_id` identifies a generation of page chunks. `internal/ingest/lecture.go` replaces a unit in three stages: the pages of the PDF, the transcript, and last the segment summaries with the unit row. Interpreting slides and transcribing a video need most of the model calls of a run. A run therefore stores each of them as soon as it is complete, and the next attempt reuses it when a later stage fails. The unit row, which carries the content fingerprint, is always written last, so a unit counts as current only after all stages.
 
-1. embed every chunk of the new generation, before anything is written and outside the shared write lock;
+Each stage uses this order.
+
+1. embed every chunk of the stage, before anything is written and outside the shared write lock;
 2. write the new generation under client-assigned ids and check the batch result, so that an object Weaviate dropped is written again or fails the run instead of leaving a partial unit;
 3. purge every row of the unit that does not belong to this generation: the previous generation, rows written before generations existed, leftovers of crashed runs, and rows left behind by store corruption; and
 4. check that exactly one generation remains.
 
-All model calls finish before the first write. The worker verifies the new objects and their indexed values before it removes older page chunks and transcripts. A crash between writing and cleanup can leave multiple generations. The next run detects mixed generations and prepares a replacement.
+The worker verifies the new objects and their indexed values before it removes older rows. The pages of a new attachment version can be searchable for some minutes before their summaries are. A crash between writing and cleanup can leave multiple generations. The next run detects mixed generations and prepares a replacement.
 
 `lecture_ingestion.convergence_max_escalations` controls additional cleanup attempts when stale page rows survive the first sweep. The default of `0` fails the audit so Artemis can retry. Cleanup preserves the verified replacement.
 

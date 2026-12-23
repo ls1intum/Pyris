@@ -8,7 +8,7 @@ Check `GET /api/v1/health/` with the installation key in the `Authorization` hea
 
 ## Sentry
 
-Set `SENTRY_DSN` to enable the Sentry client. A failed pipeline reports its name without the exception text or submitted body. To trace pipeline durations, set `SENTRY_ENABLE_TRACING` to `"true"`. Tracing samples 1% in `staging` and all transactions in other environments. Optional settings include `SENTRY_SERVER_NAME`, `SENTRY_RELEASE` and `SENTRY_ATTACH_STACKTRACE`.
+Set `SENTRY_DSN` to enable the Sentry client. A failed pipeline reports its name without the exception text or submitted body. The tag `run` has the same value as `run` in the log, where you find the cause. To trace pipeline durations, set `SENTRY_ENABLE_TRACING` to `"true"`. Tracing samples 1% in `staging` and all transactions in other environments. Optional settings include `SENTRY_SERVER_NAME`, `SENTRY_RELEASE` and `SENTRY_ATTACH_STACKTRACE`.
 
 The service reads `env_vars` from the application settings before it initializes Sentry. For example, enter the following in a protected application file and supply the DSN for your project.
 
@@ -37,7 +37,21 @@ Delivery runs separately from the request. When the queue is full, Pyris drops t
 
 ## Logging
 
-Read structured service logs with `docker compose -f compose/pyris-dev.yml logs -f pyris-app` for a local development stack. The log shows when the HTTP listener starts and when the intent classifier finishes its first prediction. For a diagnostic dump of the Go goroutines, send `docker kill -s USR1 pyris-app` and read the container log.
+Read structured service logs with `docker compose -f compose/pyris-dev.yml logs -f pyris-app` for a local development stack. Every line of a pipeline run ends with `pipeline` and `run`. Search for the value of `run` to see one run without the lines of parallel runs. Langfuse uses the same value.
+
+| Message                                                  | Meaning                                                                                                    |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `Run finished`, `Run canceled`                           | The end of a run with its duration and, for a lecture or FAQ, its ID.                                      |
+| `Run failed`                                             | `error` contains the message for Artemis and the causes behind it.                                         |
+| `Model request failed, retrying`, `Model request failed` | `error` contains the HTTP status and the error code of the provider. The text of the provider is left out. |
+| `HTTP request rejected`                                  | A request with status 400 or higher and the reason, for example an unknown key.                            |
+| `HTTP request`                                           | An accepted request. Successful `GET` requests, such as health checks, are not logged.                     |
+| `Could not deliver Artemis update`                       | Artemis did not accept a status update of a run.                                                           |
+| `Recovered from a panic`                                 | A programming error with its stack. The run fails, the service continues.                                  |
+
+The log contains no prompts, answers or course material. It names a slide or lecture unit only by its number.
+
+For a diagnostic dump of the Go goroutines, send `docker kill -s USR1 pyris-app` and read the container log.
 
 ## Watchdog
 
