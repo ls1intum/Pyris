@@ -75,7 +75,8 @@ func jsonArray(items map[string]any) map[string]any {
 	return map[string]any{"type": "array", "items": items}
 }
 
-func schemaResponse(name string, schema map[string]any) map[string]any {
+func schemaResponse(name, description string, schema map[string]any) map[string]any {
+	schema["description"] = description
 	return map[string]any{"type": "json_schema", "json_schema": map[string]any{
 		"name": name, "strict": true, "schema": schema,
 	}}
@@ -102,7 +103,7 @@ func (c *chatRun) addCitations(ctx context.Context, answer, language string) str
 		req := llm.ChatRequest{
 			Role: c.sideRole("citation_pipeline", "default", "keyword_summary"), PipelineID: "IRIS_CITATION_PIPELINE",
 			Messages: []llm.Message{textMessage("user", prompt)}, Temperature: api.Ptr(0.0),
-			ResponseFormat: schemaResponse("CitationLabels", jsonObject(property{"labels", jsonArray(jsonObject(
+			ResponseFormat: schemaResponse("CitationLabels", "The labels of all cited sources, in one schema-enforced answer.", jsonObject(property{"labels", jsonArray(jsonObject(
 				property{"source", map[string]any{"type": "integer"}}, property{"keyword", plainString()}, property{"summary", plainString()},
 			))})),
 		}
@@ -164,7 +165,7 @@ func (c *chatRun) sessionTitle(ctx context.Context, current string, history []ap
 			textMessage("user", "Current title: "+strings.TrimSpace(current)+"\nRecent messages (oldest first, newest last):\n"+strings.Join(messages, "\n")),
 		},
 		Temperature: api.Ptr(0.0), MaxTokens: 16000,
-		ResponseFormat: schemaResponse("TitleDecision", jsonObject(
+		ResponseFormat: schemaResponse("TitleDecision", "Whether to keep the chat title, and the new title when it changes.", jsonObject(
 			property{"decision", map[string]any{"type": "string", "enum": []string{"keep", "update"}}},
 			property{"title", map[string]any{"anyOf": []any{plainString(), map[string]any{"type": "null"}},
 				"description": "The new title (2-5 words) when decision is update, else null"}},
@@ -199,7 +200,7 @@ func (c *chatRun) suggestions(ctx context.Context, variant string, history []api
 	req := llm.ChatRequest{
 		Role: c.sideRole("interaction_suggestion_pipeline", variant, "chat"), PipelineID: "IRIS_INTERACTION_SUGGESTION",
 		Messages: messages, Temperature: api.Ptr(temperature),
-		ResponseFormat: schemaResponse("Questions", jsonObject(
+		ResponseFormat: schemaResponse("Questions", "Follow-up questions the student may click.", jsonObject(
 			property{"questions", map[string]any{"type": "array", "items": plainString(), "description": "questions that students may ask"}},
 		)),
 	}

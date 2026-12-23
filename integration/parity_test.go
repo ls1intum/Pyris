@@ -277,16 +277,23 @@ func TestParity(t *testing.T) {
 		for _, name := range []string{"chat", "competency-extraction", "rewriting", "inconsistency-check", "global-search", "autonomous-tutor", "struggle-intervention", "tutor-suggestion"} {
 			t.Run(name, func(t *testing.T) {
 				var results []object
+				var requests [][]string
 				for _, server := range []string{reference, candidate} {
 					id := name + fmt.Sprint(len(results))
 					body := pipeline(name, id)
+					f.takeRequests()
 					frames := submit(t, f, server, name, id, body)
+					requests = append(requests, f.takeRequests())
 					results = append(results, transcript(t, frames, name))
 				}
 				compare(t, results[0], results[1])
+				if name != "global-search" { // It finds nothing and asks no model.
+					compareRequests(t, requests[0], requests[1])
+				}
 			})
 		}
 	})
+	t.Run("follow-ups", func(t *testing.T) { followUps(t, f) })
 	t.Run("legacy-callback-without-run-id", func(t *testing.T) {
 		var results []object
 		for i, server := range []string{reference, candidate} {

@@ -8,7 +8,15 @@
   cost_per_million_input_token: 2
   cost_per_million_output_token: 4
   cost_per_million_cached_input_token: 1
+- &responses
+  <<: *chat
+  id: chat-responses
+  model: chat-responses
+  use_responses_api: true
+  supports_reasoning_effort: true
+  reasoning_effort: low
 - { <<: *chat, id: tutor, model: tutor }
+- { <<: *responses, id: tutor-responses, model: tutor-responses }
 - { <<: *chat, id: autonomous, model: autonomous }
 - { <<: *chat, id: struggle, model: struggle }
 - { <<: *chat, id: competencies, model: competencies }

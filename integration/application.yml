@@ -15,11 +15,11 @@ ingestion_worker:
   allowed_upstream_hosts: [parity]
 llm_configuration:
   chat_pipeline:
-    default: &chat { chat: chat, guide: chat }
-    advanced: *chat
+    default: { chat: chat, guide: chat }
+    advanced: { chat: chat-responses, guide: chat-responses }
   tutor_suggestion_pipeline:
-    default: &tutor { chat: tutor }
-    advanced: *tutor
+    default: { chat: tutor }
+    advanced: { chat: tutor-responses }
   autonomous_tutor_pipeline:
     default: { chat: autonomous }
   struggle_intervention_pipeline:

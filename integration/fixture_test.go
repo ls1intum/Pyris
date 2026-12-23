@@ -27,6 +27,7 @@ type fixture struct {
 	claims     map[string][]object
 	beats      map[string][]object
 	modelCalls map[string]int
+	requests   []string
 }
 
 func startFixture(t *testing.T) *fixture {
@@ -169,7 +170,13 @@ func (f *fixture) model(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = enc.Encode(object{"results": data})
 		return
-	case "/v1/chat/completions":
+	case "/v1/chat/completions", "/v1/responses":
+		if problem := f.record(r.URL.Path, raw); problem != "" {
+			f.t.Errorf("%s: %s", req.Model, problem)
+			w.WriteHeader(400)
+			_ = enc.Encode(object{"error": object{"message": problem, "type": "invalid_request_error", "code": "invalid_value"}})
+			return
+		}
 	default:
 		f.t.Errorf("unexpected provider path %s", r.URL.Path)
 		w.WriteHeader(404)
@@ -188,7 +195,7 @@ func (f *fixture) model(w http.ResponseWriter, r *http.Request) {
 		text = "```markdown\nExplain the base case.\n```"
 	case "check":
 		text = "# Summary of Consistency Issues\nThe base case is missing."
-	case "tutor":
+	case "tutor", "tutor-responses":
 		text = `{"reply":"Try the smallest input.","suggestions":"Ask for a base case."}`
 	case "autonomous":
 		text = "Answer: Trace the first two calls.\nProbability: 0.9"
@@ -197,10 +204,14 @@ func (f *fixture) model(w http.ResponseWriter, r *http.Request) {
 	case "search":
 		text = "The base case stops recursion.[1]"
 	case "slides":
-		if bytes.Contains(raw, []byte("image_url")) {
+		if bytes.Contains(raw, []byte(`"image_url"`)) {
 			text = `{"display_page_number":1,"academic_description":"Every recursive function needs a base case."}`
 			time.Sleep(650 * time.Millisecond)
 		}
+	}
+	if r.URL.Path == "/v1/responses" {
+		f.response(w, req.Model, text, req.Stream)
+		return
 	}
 	counters := object{"prompt_tokens": 13, "completion_tokens": 6, "total_tokens": 19, "prompt_tokens_details": object{"cached_tokens": 3}}
 	message := object{"role": "assistant", "content": text}

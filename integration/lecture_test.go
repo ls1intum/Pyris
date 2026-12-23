@@ -17,6 +17,7 @@ func lectureRoundtrip(t *testing.T, f *fixture) {
 		"courseName": "Algorithms", "lectureName": "Algorithms", "lectureUnitName": "Recursion",
 		"lectureUnitLink": "https://example.test/lectures/23", "courseLanguage": "en",
 		"attachmentVersion": 1, "pdfFile": lecturePDF()}
+	var written, answered [][]string
 	for i, server := range []string{reference, candidate} {
 		boot := health(t, server, true)["bootId"].(string)
 		id := fmt.Sprintf("lecture-%d", i)
@@ -29,7 +30,9 @@ func lectureRoundtrip(t *testing.T, f *fixture) {
 		f.mu.Lock()
 		f.claims[boot] = []object{{"settings": settings(id), "pyrisLectureUnit": unit, "lectureUnitId": 23}}
 		f.mu.Unlock()
+		f.takeRequests()
 		frames := waitForRun(t, stream, "webhooks/ingestion", "FINISHED")
+		written = append(written, f.takeRequests())
 		if len(frames) < 2 {
 			t.Fatal("missing ingestion progress")
 		}
@@ -90,7 +93,9 @@ func lectureRoundtrip(t *testing.T, f *fixture) {
 				runID := fmt.Sprintf("answer-%d-%d", i, j)
 				cfg := settings(runID)
 				cfg["streamResponse"] = true
+				f.takeRequests()
 				frames := submit(t, f, reader, "global-search", runID, object{"query": "explain recursion", "courseIds": []int{42}, "accessContext": scope, "settings": cfg})
+				answered = append(answered, f.takeRequests())
 				result := transcript(t, frames, "grounded-search")
 				if result["answer"] != "The base case stops recursion.[1]" || result["sources"] == nil || len(result["billing"].([]string)) == 0 {
 					t.Fatalf("answer, citation or charge missing for %s: %v", reader, result)
@@ -112,8 +117,10 @@ func lectureRoundtrip(t *testing.T, f *fixture) {
 				results = append(results, result)
 			}
 			compare(t, results[0], results[1])
+			compareRequests(t, answered[2*i], answered[2*i+1])
 		})
 	}
+	compareRequests(t, written[0], written[1])
 	submit(t, f, candidate, "lectures/delete", "delete-unit", object{"settings": settings("delete-unit"), "pyrisLectureUnits": []object{{"lectureUnitId": 23, "lectureId": 11, "courseId": 42}}})
 	for _, reader := range []string{reference, candidate} {
 		if request(t, reader, state, "limited", nil, 200).(object)["state"] != "NOT_STARTED" {
