@@ -35,7 +35,12 @@ func (c *Client) Rerank(ctx context.Context, role Role, query string, docs []str
 	if err != nil {
 		return nil, err
 	}
-	r.attempts = 1
+	// A failure turns reranking off for all chats for a while, so a short rate
+	// limit is worth another try. A local reranker has no rate limit.
+	r.attempts, r.timeoutRetries = 1, 0
+	if m.Type == "cohere_azure" {
+		r.attempts = 3
+	}
 	if m.RequestTimeout > 0 {
 		r.timeout = time.Duration(m.RequestTimeout * float64(time.Second))
 	}

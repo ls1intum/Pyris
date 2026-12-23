@@ -55,7 +55,7 @@ func readStream(body io.Reader, r ChatRequest, responses bool) (answer, error) {
 		raw, err := readEvent(reader)
 		if errors.Is(err, io.EOF) || string(raw) == "[DONE]" {
 			if responses || a.finish == "" {
-				return a, ErrIncomplete
+				return a, errors.New("model stream ended without a final event")
 			}
 			break
 		}
@@ -89,7 +89,7 @@ func readStream(body io.Reader, r ChatRequest, responses bool) (answer, error) {
 				}
 				return ev.Response.answer(text.String())
 			case "error":
-				return a, ErrIncomplete
+				return a, failedResponse(raw)
 			}
 			continue
 		}
@@ -98,7 +98,7 @@ func readStream(body io.Reader, r ChatRequest, responses bool) (answer, error) {
 			return a, err
 		}
 		if len(chunk.Error) > 0 && string(chunk.Error) != "null" {
-			return a, ErrIncomplete
+			return a, failedResponse(chunk.Error)
 		}
 		if chunk.Usage != nil {
 			a.usage = chunk.Usage
@@ -124,7 +124,7 @@ func readStream(body io.Reader, r ChatRequest, responses bool) (answer, error) {
 			call.Arguments += argumentText(frag.Function.Arguments)
 			calls[frag.Index] = call
 		}
-		reasoning.WriteString(choice.Delta.Reasoning)
+		reasoning.WriteString(choice.Delta.reasoning())
 		emit(choice.Delta.Content)
 	}
 	a.text, a.reasoning = text.String(), reasoning.String()
@@ -150,7 +150,7 @@ func readOllama(body io.Reader, r ChatRequest, stream bool) (answer, error) {
 			return a, err
 		}
 		if frame.Error != "" {
-			return a, ErrIncomplete
+			return a, failedResponse(nil)
 		}
 		if len(frame.Message.Calls) > 0 && len(a.calls) == 0 && r.OnReset != nil {
 			r.OnReset()

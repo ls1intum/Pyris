@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -184,22 +185,7 @@ func responsesInput(messages []Message, replay bool) []any {
 			}
 			continue
 		}
-		var content []any
-		for _, raw := range parts(m["content"]) {
-			part, _ := raw.(map[string]any)
-			switch part["type"] {
-			case "image_url":
-				image, _ := part["image_url"].(map[string]any)
-				content = append(content, Message{"type": "input_image", "image_url": image["url"]})
-			case "text":
-				if part["text"] != "" {
-					content = append(content, Message{"type": "input_text", "text": part["text"]})
-				}
-			default:
-				content = append(content, raw)
-			}
-		}
-		if len(content) > 0 {
+		if content := responsesContent(m["content"]); content != nil {
 			input = append(input, Message{"role": m["role"], "content": content})
 		}
 		if calls, ok := m["tool_calls"].([]map[string]any); ok {
@@ -210,6 +196,31 @@ func responsesInput(messages []Message, replay bool) []any {
 		}
 	}
 	return input
+}
+
+// Text alone is sent as a plain string, which the API accepts for every role.
+// It rejects a typed input_text part in an earlier assistant answer.
+func responsesContent(content any) any {
+	var texts []string
+	var typed []any
+	for _, raw := range parts(content) {
+		part, _ := raw.(map[string]any)
+		if image, ok := part["image_url"].(map[string]any); ok {
+			typed = append(typed, Message{"type": "input_image", "image_url": image["url"], "detail": cmp.Or(image["detail"], any("auto"))})
+		} else if text, _ := part["text"].(string); text != "" {
+			texts = append(texts, text)
+		}
+	}
+	if len(typed) == 0 {
+		if len(texts) == 0 {
+			return nil
+		}
+		return strings.Join(texts, "")
+	}
+	for i, text := range texts {
+		typed = slices.Insert(typed, i, any(Message{"type": "input_text", "text": text}))
+	}
+	return typed
 }
 
 func ollamaParams(m Model, r ChatRequest, messages []Message, format map[string]any) map[string]any {

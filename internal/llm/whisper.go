@@ -3,14 +3,20 @@ package llm
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
+	"net/http"
 	"net/textproto"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"github.com/ls1intum/Pyris/internal/telemetry"
 )
 
 // Transcribe sends one bounded ffmpeg audio chunk. The ingestion pipeline
@@ -56,12 +62,31 @@ func (c *Client) Transcribe(ctx context.Context, audioPath, language, prompt str
 	if err := w.Close(); err != nil {
 		return Transcript{}, err
 	}
-	r := request{route: "audio/transcriptions", mediaType: w.FormDataContentType(), payload: buf.Bytes(), timeout: time.Duration(cfg.WhisperRequestTimeoutSeconds) * time.Second, attempts: max(cfg.WhisperMaxRetries, 1)}
+	attempts := max(cfg.WhisperMaxRetries, 1)
+	r := request{
+		route: "audio/transcriptions", mediaType: w.FormDataContentType(), payload: buf.Bytes(),
+		timeout: time.Duration(cfg.WhisperRequestTimeoutSeconds) * time.Second, attempts: attempts, timeoutRetries: attempts,
+		pause: 10 * time.Second,
+	}
+	if m.Type == "azure_whisper" {
+		// Its quota is counted per minute and is often a few requests only.
+		r.pause = 30 * time.Second
+	}
+	start := time.Now()
 	var transcript Transcript
-	if err := c.post(ctx, m, r, &transcript); err != nil {
+	err = c.send(ctx, m, r, func(res *http.Response) error {
+		transcript = Transcript{}
+		if err := json.NewDecoder(res.Body).Decode(&transcript); err != nil {
+			return transientError{fmt.Errorf("invalid Whisper response: %w", err)}
+		}
+		return nil
+	})
+	telemetry.Record(ctx, r.route, m.Model, start, 0, 0, err)
+	if err != nil {
 		return Transcript{}, err
 	}
-	if transcript.Segments == nil {
+	// A silent chunk has no segments. Text without segments has no timestamps.
+	if transcript.Segments == nil && strings.TrimSpace(transcript.Text) != "" {
 		return Transcript{}, errors.New("Whisper did not return timestamped segments")
 	}
 	return transcript, nil

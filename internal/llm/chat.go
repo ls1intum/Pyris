@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -66,6 +67,9 @@ func (c *Client) Chat(ctx context.Context, r ChatRequest) (ChatResult, error) {
 		result, err = response.result(m)
 		return err
 	})
+	if err == nil && r.Logprobs && m.SupportsLogprobs && len(result.Logprobs) == 0 {
+		slog.WarnContext(ctx, "Model returned no log probabilities, so its answers count as unsure", "model", m.ID)
+	}
 	result.Usage = usage
 	var input, output int
 	for _, u := range usage {
@@ -117,8 +121,10 @@ func (a answer) result(m Model) (ChatResult, error) {
 type providerMessage struct {
 	Content   string `json:"content"`
 	Reasoning string `json:"reasoning_content"`
-	Refusal   string `json:"refusal"`
-	Calls     []struct {
+	// Newer vLLM versions use this name. Other gateways put an object here.
+	NewReasoning json.RawMessage `json:"reasoning"`
+	Refusal      string          `json:"refusal"`
+	Calls        []struct {
 		Index    int    `json:"index"`
 		ID       string `json:"id"`
 		Function struct {
@@ -126,6 +132,14 @@ type providerMessage struct {
 			Arguments json.RawMessage `json:"arguments"`
 		} `json:"function"`
 	} `json:"tool_calls"`
+}
+
+func (m providerMessage) reasoning() string {
+	var text string
+	if m.Reasoning == "" && json.Unmarshal(m.NewReasoning, &text) == nil {
+		return text
+	}
+	return m.Reasoning
 }
 
 type completion struct {
@@ -158,7 +172,7 @@ func (c completion) answer() (answer, error) {
 		return a, ErrIncomplete
 	}
 	choice := c.Choices[0]
-	a.text, a.reasoning = choice.Message.Content, choice.Message.Reasoning
+	a.text, a.reasoning = choice.Message.Content, choice.Message.reasoning()
 	a.finish, a.logprobs = choice.Finish, choice.Logprobs.Content
 	if choice.Message.Refusal != "" {
 		return a, ErrContentFiltered
@@ -176,7 +190,8 @@ type responseOutput struct {
 	Incomplete struct {
 		Reason string `json:"reason"`
 	} `json:"incomplete_details"`
-	Text string `json:"output_text"`
+	Text  string          `json:"output_text"`
+	Error json.RawMessage `json:"error"`
 }
 
 func (o responseOutput) answer(fallback string) (answer, error) {
@@ -185,16 +200,16 @@ func (o responseOutput) answer(fallback string) (answer, error) {
 		return a, ErrContentFiltered
 	}
 	if o.Status == "failed" || o.Status == "cancelled" {
-		return a, ErrIncomplete
+		return a, failedResponse(o.Error)
 	}
 	var text strings.Builder
 	complete := o.Status == "" || o.Status == "completed"
 	for _, raw := range o.Output {
 		var item struct {
-			Type, Status, Name string
-			ID                 string `json:"call_id"`
-			Arguments          json.RawMessage
-			Content            []struct{ Type, Text string }
+			Type, Status, Name, Phase string
+			ID                        string `json:"call_id"`
+			Arguments                 json.RawMessage
+			Content                   []struct{ Type, Text string }
 		}
 		if err := json.Unmarshal(raw, &item); err != nil {
 			return a, err
@@ -206,11 +221,19 @@ func (o responseOutput) answer(fallback string) (answer, error) {
 			}
 			a.calls = append(a.calls, ToolCall{item.ID, item.Name, argumentText(item.Arguments)})
 		case "message":
+			// A response that stopped early is usable only if its answer was
+			// written to the end. Commentary announces more work.
+			if !complete && item.Phase == "commentary" {
+				continue
+			}
+			if !complete && item.Status != "completed" {
+				return a, ErrIncomplete
+			}
 			for _, part := range item.Content {
 				if part.Type == "refusal" {
 					return a, ErrContentFiltered
 				}
-				if part.Type == "output_text" && (complete || item.Status == "completed") {
+				if part.Type == "output_text" {
 					text.WriteString(part.Text)
 				}
 			}
