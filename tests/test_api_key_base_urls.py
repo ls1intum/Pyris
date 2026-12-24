@@ -627,7 +627,10 @@ def test_the_pipeline_variants_need_a_key():
         )
 
 
-def test_a_health_check_announces_only_the_installation_of_its_key(two_keys):
+def test_a_health_check_announces_only_the_installation_of_its_key(
+    two_keys, monkeypatch
+):
+    monkeypatch.setenv("PYRIS_VERSION", "v3.10.0")
     _, limited = two_keys
     client = _client()
     with (
@@ -648,6 +651,7 @@ def test_a_health_check_announces_only_the_installation_of_its_key(two_keys):
     assert rejected.status_code == 403
     assert accepted.status_code == 200
     assert without.status_code == 200
+    assert accepted.json()["version"] == "v3.10.0"
     # the worker is told which key the announcement came with, so that it can check the jobs it claims
     register.assert_called_once_with(OWN + "/", "second-token", limited)
 
