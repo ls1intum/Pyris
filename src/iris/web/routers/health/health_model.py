@@ -29,5 +29,6 @@ class IrisHealthResponse(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
     is_healthy: bool = Field(alias="isHealthy")
+    version: Optional[str] = None
     boot_id: str = Field(default=BOOT_ID, alias="bootId")
     modules: dict[str, ModuleStatus] = Field(default_factory=dict)

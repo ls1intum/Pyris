@@ -102,5 +102,6 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: PYRIS_VERSION=${{ inputs.release || steps.image.outputs.sha }}
           tags: ghcr.io/ls1intum/pyris:${{ steps.image.outputs.tag }}
           labels: org.opencontainers.image.revision=${{ steps.image.outputs.sha }}

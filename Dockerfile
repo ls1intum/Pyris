@@ -39,6 +39,9 @@ RUN curl -fsSL \
 
 ENV INTENT_MODEL_DIR=/app/models/global_search_intent/onnx
 
+ARG PYRIS_VERSION
+ENV PYRIS_VERSION=$PYRIS_VERSION
+
 # Specify the command to run on container start
 # Note: Logging is configured programmatically in iris.main via setup_logging()
 CMD ["poetry", "run", "uvicorn", "iris.main:app", "--host", "0.0.0.0", "--port", "8000"]

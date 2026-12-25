@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Callable
 
 from fastapi import APIRouter, Request, Response, status
@@ -48,4 +49,8 @@ def health(
     logger.debug("Health check results: %s", results)
     overall_ok = all(m.status != ServiceStatus.DOWN for m in results.values())
     response.status_code = status.HTTP_200_OK
-    return IrisHealthResponse(isHealthy=overall_ok, modules=results)
+    return IrisHealthResponse(
+        isHealthy=overall_ok,
+        modules=results,
+        version=os.getenv("PYRIS_VERSION") or None,
+    )
