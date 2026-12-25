@@ -1,7 +1,12 @@
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import Field
 
+from iris.domain.chat.solution_choice_dto import (
+    SolutionChoice,
+    SolutionOfferDTO,
+    SolutionRequestDTO,
+)
 from iris.domain.data.compaction_dto import CompactionDTO
 from iris.domain.status.activity_dto import ActivityDTO
 from iris.domain.status.status_update_dto import StatusUpdateDTO
@@ -12,6 +17,17 @@ class ChatStatusUpdateDTO(StatusUpdateDTO):
     """Status update that Pyris sends to Artemis while a chat run is in progress."""
 
     result: Optional[str] = None
+    solution_offer: Optional[SolutionOfferDTO] = Field(
+        alias="solutionOffer", default=None
+    )
+    # The choice the answer carries out for the offer it answers, clicked or typed; Artemis stores it on the answer.
+    solution_outcome: Optional[
+        SolutionChoice | Literal["UNRELATED", "UNCLASSIFIED"]
+    ] = Field(alias="solutionOutcome", default=None)
+    # Records the request classification for both groups, including unavailable classifiers.
+    solution_request: Optional[SolutionRequestDTO] = Field(
+        alias="solutionRequest", default=None
+    )
     final: Optional[bool] = Field(alias="final", default=None)
     partial_result: Optional[str] = Field(alias="partialResult", default=None)
     partial_seq: Optional[int] = Field(alias="partialSeq", default=None)

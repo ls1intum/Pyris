@@ -1,8 +1,9 @@
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import Field, model_validator
 
 from iris.common.pyris_message import PyrisMessage
+from iris.domain.chat.solution_choice_dto import SolutionChoice, SolutionOfferDTO
 from iris.domain.data.course_dto import CourseDTO
 from iris.domain.data.lecture_context_dto import (
     CombinedViewContextDTO,
@@ -44,6 +45,27 @@ class ChatPipelineExecutionDTO(PipelineExecutionDTO):
         alias="programmingExerciseSubmission", default=None
     )
     text_exercise_submission: str = Field(alias="textExerciseSubmission", default="")
+    # Artemis decides from the history where the latest message stands in the solution workflow.
+    # The offer the message answers, by click or text; None if it answers none.
+    answered_offer: Optional[SolutionOfferDTO] = Field(
+        alias="answeredOffer", default=None
+    )
+    # The button clicked on that offer; without it the reply is classified.
+    solution_choice: Optional[SolutionChoice] = Field(
+        alias="solutionChoice", default=None
+    )
+    # The message follows the request to summarize the solution in the student's own words.
+    explains_solution: bool = Field(alias="explainsSolution", default=False)
+    # The group of the study, sent by Artemis only in a study exercise: OFFER lets the student choose
+    # the solution, CONTROL gives the same reasoning for a solution request but refuses.
+    # None outside the study, where Iris answers as usual.
+    solution_group: Optional[Literal["OFFER", "CONTROL"]] = Field(
+        alias="solutionGroup", default=None
+    )
+    # The answer that delivered the solution, for the push check.
+    delivered_solution_message_id: Optional[int] = Field(
+        alias="deliveredSolutionMessageId", default=None
+    )
 
     @model_validator(mode="after")
     def extract_lecture_unit_id_from_combined_view_context(self):

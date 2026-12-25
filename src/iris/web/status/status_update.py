@@ -382,8 +382,10 @@ class ChatRunCallback(StatusCallback):
         initial_state_unused_removed=None,
         *,
         auth_token: CallbackToken,
+        answers_offer: bool = False,
         **_kwargs,
     ):
+        self._answers_offer = answers_offer
         del initial_state_unused_removed
         url = f"{base_url}/{self.api_url}/chat/runs/{run_id}/status"
         super().__init__(
@@ -399,6 +401,16 @@ class ChatRunCallback(StatusCallback):
         self._delivered_tokens: list[TokenUsageDTO] = []
         # Ids of the steps already saved on an earlier assistant message of this run.
         self._activity_ids_on_messages: set[str] = set()
+
+    def confirm_solution_choice(self) -> dict[str, str]:
+        """Confirm a typed acceptance for this run and retrieve only its solution files."""
+        response = requests.post(
+            self.url.removesuffix("/status") + "/show-solution",
+            headers={"Authorization": self._auth_token.authorization_header()},
+            timeout=COMMAND_TIMEOUT_SECONDS,
+        )
+        response.raise_for_status()
+        return response.json()
 
     def _new_message_activities(
         self, activities: list[ActivityDTO]
@@ -426,6 +438,9 @@ class ChatRunCallback(StatusCallback):
         activities=None,
         activity_seq=None,
         suggested_context=None,
+        solution_offer=None,
+        solution_outcome=None,
+        solution_request=None,
     ) -> bool:
         fields = {
             "result": final_result,
@@ -442,6 +457,12 @@ class ChatRunCallback(StatusCallback):
             fields["activity_seq"] = activity_seq
         if suggested_context is not None:
             fields["suggested_context"] = suggested_context
+        if solution_offer is not None:
+            fields["solution_offer"] = solution_offer
+        if solution_outcome is not None:
+            fields["solution_outcome"] = solution_outcome
+        if solution_request is not None:
+            fields["solution_request"] = solution_request
 
         success = self._send_chat_fields(fields, attempts=self._DELIVERY_RETRY_ATTEMPTS)
         if not success:
@@ -552,6 +573,9 @@ class ChatRunCallback(StatusCallback):
             return False
 
         fields, carried_result = self._merge_undelivered_result(fields)
+        # Only a failed offer response needs Artemis to reopen a click or allow a typed retry.
+        if self._answers_offer and run_state == RunStateEnum.FAILED:
+            fields.setdefault("solution_outcome", "UNCLASSIFIED")
         new_tokens: list[TokenUsageDTO] = []
         if "tokens" in fields:
             new_tokens = self._undelivered_tokens(fields["tokens"])

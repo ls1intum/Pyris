@@ -768,6 +768,10 @@ def _make_dto(stream_response_marker, chat_mode=IrisChatMode.LECTURE):
 
     return SimpleNamespace(
         chat_history=[],
+        answered_offer=None,
+        solution_choice=None,
+        explains_solution=False,
+        solution_group=None,
         user=SimpleNamespace(id=1, lang_key="en"),
         course=SimpleNamespace(
             id=7,

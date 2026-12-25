@@ -92,6 +92,7 @@ def run_chat_pipeline_worker(
     set_request_id(request_id)
     try:
         callback = ChatRunCallback(
+            answers_offer=dto.answered_offer is not None,
             run_id=dto.settings.callback_run_id,
             auth_token=dto.settings.authentication_token,
             base_url=dto.settings.artemis_base_url,

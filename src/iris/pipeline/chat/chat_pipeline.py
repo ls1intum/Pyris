@@ -12,14 +12,27 @@ from iris.common.logging_config import get_logger
 from iris.common.pipeline_enum import PipelineEnum
 from iris.common.reply_language import reply_language
 from iris.common.timing import timed_span
+from iris.config import settings
 from iris.domain.chat.chat_pipeline_execution_dto import ChatPipelineExecutionDTO
 from iris.domain.status.activity_dto import ActivityDTO, ActivityKind
 from iris.pipeline.chat.iris_chat_mode import IrisChatMode
+from iris.pipeline.chat.solution_choice import (
+    SOLUTION_APPLIED_EVENT,
+    SolutionChoiceTurn,
+    context_offer,
+    plan_turn,
+    reference_solution,
+    solution_applied,
+    solution_request,
+)
 from iris.pipeline.prompts.environment import prompt_environment
 from iris.pipeline.session_title_generation_pipeline import (
     SessionTitleGenerationPipeline,
 )
-from iris.tools.chat_tool_providers import CHAT_TOOL_PROVIDERS
+from iris.tools.chat_tool_providers import (
+    CHAT_TOOL_PROVIDERS,
+    provide_switch_chat_context,
+)
 from iris.tools.combined_view_point_out import get_combined_view_context
 from iris.tools.current_view_content import CONTENT_BLOCKS_KEY
 from iris.tracing import TracedThreadPoolExecutor, observe
@@ -213,6 +226,8 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
 
     chat_mode: IrisChatMode
     event: Optional[str]
+    # Replaced per run in __call__; the default is the ordinary tutoring turn and is never mutated.
+    solution_choice: SolutionChoiceTurn = SolutionChoiceTurn()
     session_title_pipeline: SessionTitleGenerationPipeline
     citation_pipeline: CitationPipeline
     suggestion_pipeline: Optional[InteractionSuggestionPipeline]
@@ -328,7 +343,11 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
             result = state.result
 
             # If Programming Exercise, refine response using guide prompt
-            if _effective_chat_mode(state, self.chat_mode) == IrisChatMode.EXERCISE:
+            # Once the student asked for the solution, the guide would turn the answer back into a refusal.
+            if (
+                _effective_chat_mode(state, self.chat_mode) == IrisChatMode.EXERCISE
+                and not self.solution_choice.solution_unlocked
+            ):
                 with timed_span("ChatPipeline", "refine_response", state.start_time):
                     result = self._refine_response(state)
 
@@ -369,6 +388,11 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
                     activities=activities,
                     activity_seq=activity_seq,
                     suggested_context=state.pending_context_switch,
+                    # A turn of the workflow never switches, so the offer is bound to this run's exercise.
+                    solution_offer=context_offer(state.dto, self.solution_choice.mode),
+                    solution_outcome=self.solution_choice.choice
+                    or self.solution_choice.reply_status,
+                    solution_request=solution_request(state.dto, self.solution_choice),
                 )
             logger.info(
                 "Chat first result delivered | mode=%s elapsed_ms=%.0f",
@@ -390,10 +414,10 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
                 logger.error("Error generating deferred session title", exc_info=e)
 
             # Generate and send suggestions separately (async from user's perspective)
-            if self.chat_mode in [
-                IrisChatMode.COURSE,
-                IrisChatMode.EXERCISE,
-            ]:
+            if (
+                self.chat_mode in [IrisChatMode.COURSE, IrisChatMode.EXERCISE]
+                and self.solution_choice.suggests_follow_ups
+            ):
                 with timed_span("ChatPipeline", "suggestions", state.start_time):
                     self._generate_suggestions(state, result)
 
@@ -427,8 +451,7 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
         dto = state.dto
         course_id = dto.course.id
         base_url = dto.settings.artemis_base_url if dto.settings else None
-        # The two availability checks are independent Weaviate round trips;
-        # run them concurrently so the agent can start sooner.
+        # Availability checks can run while a study message is classified.
         with TracedThreadPoolExecutor(max_workers=2) as executor:
             lecture_tool_future = executor.submit(
                 should_allow_lecture_tool, state.db, course_id
@@ -436,8 +459,26 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
             faq_tool_future = executor.submit(
                 should_allow_faq_tool, state.db, course_id, base_url
             )
+            self.solution_choice = plan_turn(
+                dto,
+                settings.solution_choice,
+                chat_mode=self.chat_mode,
+                event=self.event,
+                local=state.local,
+            )
             state.allow_lecture_tool = lecture_tool_future.result()
             state.allow_faq_tool = faq_tool_future.result()
+        # Tracked first, so a failing confirmation still reports the classifier usage.
+        for usage in self.solution_choice.tokens:
+            usage.pipeline = self.get_token_pipeline(state)
+            self._track_tokens(state, usage)
+        if (
+            self.solution_choice.choice == "SHOW_SOLUTION"
+            and dto.solution_choice is None
+        ):
+            dto.programming_exercise.solution_repository = (
+                state.callback.confirm_solution_choice()
+            )
 
         # Extract lecture contexts from DTO and store in state
         lecture_contexts = self._parse_lecture_context(dto)
@@ -465,6 +506,11 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
 
         tools: list[Callable] = []
         for provider in CHAT_TOOL_PROVIDERS:
+            if (
+                self.solution_choice.stays_in_exercise
+                and provider is provide_switch_chat_context
+            ):
+                continue
             tool = provider(state)
             if tool is not None:
                 tools.append(tool)
@@ -500,6 +546,9 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
         # of the cached prefix. Per-message values go to build_turn_context_message.
         template_context: dict[str, Any] = {
             "chat_mode": self.chat_mode,
+            "solution_unlocked": self.solution_choice.solution_unlocked,
+            "solution_decision": self.solution_choice.mode in ("offer", "refuse"),
+            "stays_in_exercise": self.solution_choice.stays_in_exercise,
             "support_level": _support_level(dto),
             "user_language": dto.user.lang_key,
             "custom_instructions": format_custom_instructions(
@@ -550,6 +599,12 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
         return self.turn_context_template.render(
             {
                 "chat_mode": self.chat_mode,
+                "solution_choice_mode": self.solution_choice.mode,
+                "reference_solution": (
+                    reference_solution(dto)
+                    if self.solution_choice.mode == "solution"
+                    else None
+                ),
                 "current_date": datetime_to_string(datetime.now(tz=pytz.UTC)),
                 "current_view_blocks": self._build_current_view(state),
                 "current_view_is_combined": any(
@@ -1067,7 +1122,19 @@ class ChatPipeline(AbstractAgentPipeline[ChatPipelineExecutionDTO, Variant]):
 
             # Delegate to parent class for standardized execution
             local = dto.settings is not None and dto.settings.is_local()
-            super().__call__(dto, variant, callback, local=local)
+            # After a successful build, Iris writes only if the push applied the delivered
+            # solution; otherwise the run ends without a message and without the agent.
+            usage = []
+            self.tokens = usage
+            if event == SOLUTION_APPLIED_EVENT:
+                applied, usage = solution_applied(dto, settings.solution_choice, local)
+                self.tokens = usage
+                for token in usage:
+                    token.pipeline = self.get_token_pipeline(None)
+                if not applied:
+                    callback.finish(tokens=usage)
+                    return
+            super().__call__(dto, variant, callback, local=local, initial_tokens=usage)
 
         except Exception as e:
             logger.error(
