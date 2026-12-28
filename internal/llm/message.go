@@ -7,3 +7,7 @@ func ImageMessage(text, encoded string) Message {
 	}
 	return Message{"role": "user", "content": []any{map[string]any{"type": "text", "text": text}, image}}
 }
+
+func TextMessage(role, text string) Message {
+	return Message{"role": role, "content": text}
+}

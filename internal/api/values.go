@@ -10,3 +10,10 @@ func Value[T any](p *T) T {
 }
 
 func Ptr[T any](v T) *T { return &v }
+
+func TextOr(text *string, fallback string) string {
+	if text != nil && *text != "" {
+		return *text
+	}
+	return fallback
+}

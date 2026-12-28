@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ls1intum/Pyris/internal/pythontext"
 	"github.com/ls1intum/Pyris/internal/search/material"
 )
 
@@ -34,11 +35,7 @@ func formatVideoTimestamp(start, end float64) string {
 	if whole < end {
 		return strconv.FormatFloat(whole, 'f', 0, 64)
 	}
-	s := strconv.FormatFloat(start, 'g', -1, 64)
-	if !strings.ContainsAny(s, ".e") {
-		s += ".0"
-	}
-	return s
+	return pythontext.Float(start)
 }
 
 func FormatLectureContent(content material.LectureContent, registry *Registry) string {

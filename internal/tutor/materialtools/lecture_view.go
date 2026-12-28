@@ -1,0 +1,128 @@
+package materialtools
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/ls1intum/Pyris/internal/api"
+	"github.com/ls1intum/Pyris/internal/pythontext"
+	"github.com/ls1intum/Pyris/internal/search/citation"
+	"github.com/ls1intum/Pyris/internal/search/material"
+	"github.com/ls1intum/Pyris/internal/tutor/agent"
+	"github.com/ls1intum/Pyris/internal/tutor/prompts"
+)
+
+type LectureView struct {
+	Slides         []material.SlidePosition
+	Videos         []material.VideoPosition
+	Combined       *api.CombinedViewContextDTO
+	CombinedUnitID int
+	moved          bool
+	Contents       []string
+}
+
+func ParseLectureView(contexts []api.ChatPipelineExecutionDTO_Context_Item) LectureView {
+	var view LectureView
+	add := func(slides *api.SlidesContextDTO, video *api.VideoContextDTO) {
+		if slides != nil {
+			view.Slides = append(view.Slides, material.SlidePosition{LectureUnitID: slides.LectureUnitId, Page: slides.Page})
+		}
+		if video != nil {
+			view.Videos = append(view.Videos, material.VideoPosition{LectureUnitID: video.LectureUnitId, Timestamp: video.Timestamp})
+		}
+	}
+	for _, ctx := range contexts {
+		raw, _ := ctx.MarshalJSON()
+		var tag struct{ Type string }
+		_ = json.Unmarshal(raw, &tag)
+		switch tag.Type {
+		case "slides":
+			if slides, err := ctx.AsSlidesContextDTO(); err == nil {
+				add(&slides, nil)
+			}
+		case "video":
+			if video, err := ctx.AsVideoContextDTO(); err == nil {
+				add(nil, &video)
+			}
+		case "combinedView":
+			if combined, err := ctx.AsCombinedViewContextDTO(); err == nil {
+				if view.Combined == nil {
+					view.Combined = &combined
+					switch {
+					case combined.Slides != nil:
+						view.CombinedUnitID = combined.Slides.LectureUnitId
+					case combined.Video != nil:
+						view.CombinedUnitID = combined.Video.LectureUnitId
+					}
+				}
+				add(combined.Slides, combined.Video)
+			}
+		}
+	}
+	return view
+}
+
+func (v *LectureView) Describe(content material.LectureContent, citations *citation.Registry) []string {
+	var positions []string
+	pageChunks := make(map[material.SlidePosition][]material.Passage)
+	for _, chunk := range content.PageChunks {
+		if chunk.PageNumber != nil {
+			key := material.SlidePosition{LectureUnitID: chunk.LectureUnitID, Page: *chunk.PageNumber}
+			pageChunks[key] = append(pageChunks[key], chunk)
+		}
+	}
+	for _, page := range v.Slides {
+		chunks := pageChunks[page]
+		if len(chunks) == 0 {
+			continue
+		}
+		label := "an unnumbered page"
+		first := chunks[0]
+		if printed := first.DisplayPageNumber; printed != nil && *printed > 0 {
+			label = fmt.Sprintf("page %d", *printed)
+		}
+		position := fmt.Sprintf("The student is currently viewing %s of the lecture slides of the lecture unit %s (lecture unit ID: %d).",
+			label, first.LectureUnitName, page.LectureUnitID)
+		var rendered []string
+		for _, chunk := range chunks {
+			rendered = append(rendered, citation.SourceIDLine(citations.RegisterPageChunk(chunk))+citation.Frame(chunk.Text))
+		}
+		positions = append(positions, position)
+		v.Contents = append(v.Contents, position+" The content of this slide:\n---\n"+strings.Join(rendered, "\n")+"\n---")
+	}
+
+	for _, timestamp := range v.Videos {
+		var rendered []string
+		var name string
+		for _, segment := range content.Transcriptions {
+			if segment.LectureUnitID != timestamp.LectureUnitID || !segmentContains(segment, timestamp.Timestamp) {
+				continue
+			}
+			name = segment.LectureUnitName
+			rendered = append(rendered, citation.SourceIDLine(citations.RegisterTranscription(segment))+citation.Frame(segment.Text))
+		}
+		if len(rendered) == 0 {
+			continue
+		}
+		position := fmt.Sprintf("The student is currently at %s seconds in the lecture video of the lecture unit %s (lecture unit ID: %d).",
+			pythontext.Float(timestamp.Timestamp), name, timestamp.LectureUnitID)
+		positions = append(positions, position)
+		v.Contents = append(v.Contents, position+" The transcript at this point:\n---\n"+strings.Join(rendered, "\n")+"\n---")
+	}
+	return positions
+}
+
+func (v *LectureView) CurrentPosition() agent.Tool {
+	const name = "read_students_current_position"
+	return agent.ToolWithoutArguments(name, prompts.ToolDescription(name), func() any {
+		switch {
+		case v.moved:
+			return "You already moved the student's view in this answer, so the position this tool described is no longer the one they are looking at. What you pointed them to is what they see now. Use the lecture content retrieval tool for anything else."
+		case len(v.Contents) == 0:
+			return "The material at the student's current position is not available, so there is nothing to read here. Use the lecture content retrieval tool instead."
+		default:
+			return strings.Join(v.Contents, "\n\n")
+		}
+	})
+}

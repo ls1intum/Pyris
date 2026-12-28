@@ -1,0 +1,54 @@
+package artemistools
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/ls1intum/Pyris/internal/pythontext"
+	"github.com/ls1intum/Pyris/internal/tutor/agent"
+	"github.com/ls1intum/Pyris/internal/tutor/prompts"
+)
+
+func RepositoryFiles(repository map[string]string) agent.Tool {
+	return agent.ToolWithoutArguments("repository_files", prompts.ToolDescription("repository_files"), func() any {
+		if len(repository) == 0 {
+			return "No repository content available."
+		}
+		names := slices.Sorted(maps.Keys(repository))
+		for i := range names {
+			names[i] = "- " + names[i]
+		}
+		return strings.Join(names, "\n------------\n")
+	})
+}
+
+func FileLookup(repository map[string]string, numberLines bool) agent.Tool {
+	description := prompts.ToolDescription("file_lookup")
+	if numberLines {
+		description = prompts.ToolDescription("file_lookup_numbered")
+	}
+	return agent.Tool{
+		Name: "file_lookup", Description: description, Parameters: []agent.Parameter{{Name: "file_path", Kind: "string"}},
+		Invoke: func(_ context.Context, args agent.Arguments) (any, error) {
+			if len(repository) == 0 {
+				return "No repository content available. File content cannot be retrieved.", nil
+			}
+			path := args.Text("file_path")
+			text, found := repository[path]
+			if !found {
+				return "File not found or does not exist in the repository.", nil
+			}
+			if numberLines {
+				var numbered strings.Builder
+				for i, line := range pythontext.SplitLines(text) {
+					fmt.Fprintf(&numbered, "%4d| %s\n", i+1, strings.TrimRight(line, pythontext.LineTerminators))
+				}
+				text = strings.TrimSuffix(numbered.String(), "\n")
+			}
+			return path + ":\n" + text + "\n", nil
+		},
+	}
+}

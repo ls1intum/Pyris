@@ -54,7 +54,7 @@ func serve(shutdown context.Context, cfg *config.Config, addr string) error {
 	models := llm.New(cfg, client)
 	retrieval := search.New(cfg, db, models)
 	defer retrieval.Close()
-	app := server.New(ctx, cfg, client, tutor.New(cfg, models, retrieval), ingest.New(cfg, db, models), retrieval, db.Ready)
+	app := server.New(ctx, cfg, client, tutor.New(models, retrieval), ingest.New(cfg, db, models), retrieval, db.Ready)
 	httpServer := &http.Server{
 		Handler: app.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx },
