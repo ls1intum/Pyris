@@ -3,13 +3,15 @@ package ingest
 import (
 	"context"
 	"sync"
+
+	"github.com/ls1intum/Pyris/internal/ingest/courseindex"
 )
 
 // keyedLocks serializes mutations for one unit or FAQ while allowing other
 // units and expensive preparation for the same unit to proceed independently.
 type keyedLocks struct {
 	mu      sync.Mutex
-	entries map[identity]*lockEntry
+	entries map[courseindex.Owner]*lockEntry
 }
 
 type lockEntry struct {
@@ -17,10 +19,10 @@ type lockEntry struct {
 	token chan struct{}
 }
 
-func (l *keyedLocks) acquire(ctx context.Context, id identity) (func(), error) {
+func (l *keyedLocks) acquire(ctx context.Context, id courseindex.Owner) (func(), error) {
 	l.mu.Lock()
 	if l.entries == nil {
-		l.entries = make(map[identity]*lockEntry)
+		l.entries = make(map[courseindex.Owner]*lockEntry)
 	}
 	entry := l.entries[id]
 	if entry == nil {

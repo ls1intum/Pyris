@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ls1intum/Pyris/internal/api"
+	"github.com/ls1intum/Pyris/internal/ingest/courseindex"
+	"github.com/ls1intum/Pyris/internal/ingest/job"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
@@ -20,16 +22,16 @@ var unitProperties = append(slices.Clone(metadataFields),
 	"ingestion_run_id", "expected_chunk_counts", "ingestion_pipeline_version", "quality_score", "quality_flags",
 )
 
-func (s *Service) commitLecture(ctx context.Context, p *runProgress, input api.LectureUnitPageDTO, plan lecturePlan) error {
+func (s *Service) commitLecture(ctx context.Context, p *job.Progress, input api.LectureUnitPageDTO, plan lecturePlan) error {
 	release, err := s.locks.acquire(ctx, plan.id)
 	if err != nil {
 		return err
 	}
 	defer release()
 
-	units, err := s.mutationRows(ctx, vector.LectureUnits, plan.id, vector.Filter{}, unitProperties)
+	units, err := s.index().AllOwned(ctx, vector.LectureUnits, plan.id, vector.Filter{}, unitProperties)
 	if err != nil {
-		return stableFailure(ctx, auditFailed, "Could not refresh the lecture unit metadata.", err)
+		return job.Failure(ctx, job.AuditFailed, "Could not refresh the lecture unit metadata.", err)
 	}
 	latest := map[string]any{}
 	if len(units) > 0 {
@@ -37,19 +39,19 @@ func (s *Service) commitLecture(ctx context.Context, p *runProgress, input api.L
 	}
 	snapshot, err := s.latestVisibility(ctx, plan.id, latest)
 	if err != nil {
-		return stableFailure(ctx, auditFailed, "Could not refresh the lecture slide visibility.", err)
+		return job.Failure(ctx, job.AuditFailed, "Could not refresh the lecture slide visibility.", err)
 	}
-	if plan.pdf.present {
-		setVisibility(plan.summary.segments.objects, snapshot)
+	if plan.pdf.Present {
+		setVisibility(plan.summary.Segments.Prepared, snapshot)
 	}
 	properties, err := lectureProperties(input, plan, latest, snapshot)
 	if err != nil {
-		return stableFailure(ctx, writeFailed, "Could not prepare the lecture unit record.", err)
+		return job.Failure(ctx, job.WriteFailed, "Could not prepare the lecture unit record.", err)
 	}
-	unit := vector.Object{ID: uuid.NewString(), Properties: properties, Vector: plan.summary.vector}
+	unit := vector.Object{ID: uuid.NewString(), Properties: properties, Vector: plan.summary.Vector}
 	mutations := []lectureMutation{
-		{vector.LectureUnitSegments, plan.summary.segments},
-		{vector.LectureUnits, sourcePlan{replaced: true, objects: []vector.Object{unit}}},
+		{vector.LectureUnitSegments, plan.summary.Segments},
+		{vector.LectureUnits, courseindex.Replacement{Replaced: true, Prepared: []vector.Object{unit}}},
 	}
 	for _, mutation := range mutations {
 		if err := s.write(ctx, plan.id, mutation); err != nil {
@@ -62,19 +64,19 @@ func (s *Service) commitLecture(ctx context.Context, p *runProgress, input api.L
 		}
 	}
 
-	p.phase("audit")
+	p.Phase("audit")
 	if err := s.audit(ctx, input, plan, unit.ID); err != nil {
-		return stableFailure(ctx, auditFailed, "Could not verify the indexed lecture unit.", err)
+		return job.Failure(ctx, job.AuditFailed, "Could not verify the indexed lecture unit.", err)
 	}
 	return ctx.Err()
 }
 
-func (s *Service) latestVisibility(ctx context.Context, key identity, unit map[string]any) (slideVisibility, error) {
+func (s *Service) latestVisibility(ctx context.Context, key courseindex.Owner, unit map[string]any) (slideVisibility, error) {
 	snapshot, err := decodeVisibility(unit["slide_visibility"])
 	if err != nil || unit["slide_visibility"] != nil {
 		return snapshot, err
 	}
-	pages, err := s.mutationRows(ctx, vector.Lectures, key, vector.Filter{}, []string{"page_number", "hidden_until"})
+	pages, err := s.index().AllOwned(ctx, vector.Lectures, key, vector.Filter{}, []string{"page_number", "hidden_until"})
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +105,7 @@ func setVisibility(objects []vector.Object, snapshot slideVisibility) {
 }
 
 func lectureProperties(input api.LectureUnitPageDTO, plan lecturePlan, latest map[string]any, snapshot slideVisibility) (map[string]any, error) {
-	properties := plan.id.ownedProperties()
+	properties := plan.id.Properties()
 	updatedMetadata := metadata(input.CourseName, input.CourseDescription, input.LectureName, input.LectureUnitName, input.LectureUnitLink, input.VideoLink)
 	for property := range updatedMetadata {
 		if latest[property] != plan.previous.Properties[property] {
@@ -111,15 +113,15 @@ func lectureProperties(input api.LectureUnitPageDTO, plan lecturePlan, latest ma
 		}
 	}
 	maps.Copy(properties, updatedMetadata)
-	lang := plan.pdf.language
-	if plan.transcript.language != "" {
-		lang = plan.transcript.language
+	lang := plan.pdf.Language
+	if plan.transcript.Language != "" {
+		lang = plan.transcript.Language
 	}
 	if declared := strings.TrimSpace(api.Value(input.CourseLanguage)); declared != "" {
 		lang = declared
 	}
 	properties["course_language"] = lang
-	properties["lecture_unit_summary"] = plan.summary.text
+	properties["lecture_unit_summary"] = plan.summary.Text
 	properties["content_fingerprint"] = input.ContentFingerprint
 	properties["ingestion_run_id"] = plan.runID
 	properties["release_date"] = latest["release_date"]
@@ -133,5 +135,5 @@ func lectureProperties(input api.LectureUnitPageDTO, plan lecturePlan, latest ma
 		return nil, err
 	}
 	properties["slide_visibility"] = string(serialized)
-	return properties, plan.pdf.describe(properties)
+	return properties, plan.pdf.Describe(properties)
 }

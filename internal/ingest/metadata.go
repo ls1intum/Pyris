@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/ls1intum/Pyris/internal/api"
+	"github.com/ls1intum/Pyris/internal/ingest/courseindex"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
@@ -24,14 +25,14 @@ func (s *Service) Metadata(ctx context.Context, dto api.LectureUnitMetadataUpdat
 	if err := s.db.Ensure(ctx); err != nil {
 		return false, err
 	}
-	key := identity{baseURL: dto.BaseUrl, courseID: dto.CourseId, lectureID: dto.LectureId, unitID: dto.LectureUnitId}
+	key := courseindex.Owner{BaseURL: dto.BaseUrl, CourseID: dto.CourseId, LectureID: dto.LectureId, UnitID: dto.LectureUnitId}
 	release, err := s.locks.acquire(ctx, key)
 	if err != nil {
 		return false, err
 	}
 	defer release()
 
-	units, err := s.mutationRows(ctx, vector.LectureUnits, key, vector.Filter{}, metadataFields)
+	units, err := s.index().AllOwned(ctx, vector.LectureUnits, key, vector.Filter{}, metadataFields)
 	if err != nil {
 		return false, err
 	}

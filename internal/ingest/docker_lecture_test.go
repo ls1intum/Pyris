@@ -14,17 +14,20 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ls1intum/Pyris/internal/api"
+	"github.com/ls1intum/Pyris/internal/ingest/courseindex"
+	"github.com/ls1intum/Pyris/internal/ingest/ingesttest"
+	"github.com/ls1intum/Pyris/internal/ingest/slides"
 	"github.com/ls1intum/Pyris/internal/llm"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
 func TestDockerLectureLifecycle(t *testing.T) {
 	cfg := dockerConfig(t)
-	requireCommand(t, "mutool")
+	ingesttest.RequireCommand(t, "mutool")
 	transport := &rejectingWriteTransport{delegate: http.DefaultTransport}
 	db := vector.New(cfg.Weaviate, &http.Client{Transport: transport})
 	t.Cleanup(func() { _ = db.Close() })
-	m := &fakeModels{}
+	m := &ingesttest.Models{}
 	svc := &Service{cfg: &cfg, db: db, models: m}
 	stem := uuid.NewString()
 	baseURL, foreignURL := "https://artemis-"+stem+".invalid", "https://staging.artemis-"+stem+".invalid"
@@ -38,11 +41,11 @@ func TestDockerLectureLifecycle(t *testing.T) {
 		PyrisLectureUnit: api.LectureUnitPageDTO{
 			CourseId: course, LectureId: lecture, LectureUnitId: unit, CourseName: api.Ptr("Programming"),
 			LectureName: api.Ptr("Type systems"), CourseLanguage: api.Ptr("de"), AttachmentVersion: api.Ptr(4),
-			ContentFingerprint: api.Ptr("pdf-transcript-v1"), PdfFile: api.Ptr(fixturePDF([]string{"Types and programs", ""})),
+			ContentFingerprint: api.Ptr("pdf-transcript-v1"), PdfFile: api.Ptr(ingesttest.PDF([]string{"Types and programs", ""})),
 			Transcription: &api.TranscriptionDTO{Language: api.Ptr("en"), Segments: &segments},
 		},
 	}
-	report := &recordedProgress{}
+	report := &ingesttest.Reporter{}
 	fields, err := svc.Lecture(t.Context(), req, report)
 	if err != nil {
 		t.Fatalf("first lecture ingestion: %v (%v)", err, errors.Unwrap(err))
@@ -51,31 +54,31 @@ func TestDockerLectureLifecycle(t *testing.T) {
 	if !ok || !slices.Equal(display, []int{1, 1}) {
 		t.Fatalf("display pages = %#v", fields["displayPageNumbers"])
 	}
-	if len(report.progress) == 0 || report.progress[len(report.progress)-1]["stageName"] != "audit" {
-		t.Fatalf("missing audit stage: %v", report.progress)
+	if len(report.Frames) == 0 || report.Frames[len(report.Frames)-1]["stageName"] != "audit" {
+		t.Fatalf("missing audit stage: %v", report.Frames)
 	}
 	entry := assertCensus(t, svc, baseURL, course, "pdf-transcript-v1")
 	if entry.ChunkCount < 2 || entry.TranscriptionCount != 1 || entry.SegmentCount != 2 ||
 		entry.GenerationCount != 1 || entry.UnitRowCount != 1 || api.Value(entry.CourseLanguage) != "de" ||
-		api.Value(entry.ChunkPageMax) != 2 || api.Value(entry.PipelineVersion) != PipelineVersion ||
+		api.Value(entry.ChunkPageMax) != 2 || api.Value(entry.PipelineVersion) != slides.PipelineVersion ||
 		api.Value(entry.ExpectedChunkCount) != entry.ChunkCount {
 		t.Fatalf("initial lecture census entry = %#v", entry)
 	}
 
-	beforeChat, beforeEmbed := m.calls.Load(), m.embeds.Load()
+	beforeChat, beforeEmbed := m.ChatCalls.Load(), m.EmbedCalls.Load()
 	if _, err := svc.Lecture(t.Context(), req, report); err != nil {
 		t.Fatalf("unchanged replay: %v (%v)", err, errors.Unwrap(err))
 	}
-	if m.calls.Load() != beforeChat || m.embeds.Load() != beforeEmbed {
+	if m.ChatCalls.Load() != beforeChat || m.EmbedCalls.Load() != beforeEmbed {
 		t.Fatal("unchanged lecture called a model despite complete source and summary rows")
 	}
 
-	key := lectureIdentity(baseURL, req.PyrisLectureUnit)
-	old, _, err := svc.ownedRows(t.Context(), vector.Lectures, key, vector.Filter{}, 100, "attachment_version")
+	key := courseindex.UnitOwner(baseURL, req.PyrisLectureUnit)
+	old, _, err := svc.index().Owned(t.Context(), vector.Lectures, key, vector.Filter{}, 100, "attachment_version")
 	if err != nil || len(old) != entry.ChunkCount {
 		t.Fatalf("old chunks: %d %v", len(old), err)
 	}
-	unitRows, _, err := svc.ownedRows(t.Context(), vector.LectureUnits, key, vector.Filter{}, 10, "lecture_unit_summary")
+	unitRows, _, err := svc.index().Owned(t.Context(), vector.LectureUnits, key, vector.Filter{}, 10, "lecture_unit_summary")
 	if err != nil || len(unitRows) != 1 {
 		t.Fatalf("indexed lecture unit rows: %v %v", unitRows, err)
 	}
@@ -103,7 +106,7 @@ func TestDockerLectureLifecycle(t *testing.T) {
 		patched.Properties["lecture_unit_summary"] != oldUnit.Properties["lecture_unit_summary"] {
 		t.Fatalf("partial update changed the summary or vector: %#v %v", patched, err)
 	}
-	if !sameDate(patched.Properties["release_date"], &future) {
+	if !courseindex.SameDate(patched.Properties["release_date"], &future) {
 		t.Fatalf("release date missing after update: %#v", patched.Properties)
 	}
 
@@ -111,7 +114,7 @@ func TestDockerLectureLifecycle(t *testing.T) {
 	foreign.Settings.ArtemisBaseUrl = foreignURL
 	foreign.PyrisLectureUnit.PdfFile = nil
 	foreign.PyrisLectureUnit.ContentFingerprint = api.Ptr("foreign")
-	if _, err := svc.Lecture(t.Context(), foreign, &recordedProgress{}); err != nil {
+	if _, err := svc.Lecture(t.Context(), foreign, &ingesttest.Reporter{}); err != nil {
 		t.Fatalf("ingest matching IDs from another instance: %v (%v)", err, errors.Unwrap(err))
 	}
 
@@ -119,7 +122,7 @@ func TestDockerLectureLifecycle(t *testing.T) {
 	replacement.PyrisLectureUnit.AttachmentVersion = api.Ptr(5)
 	replacement.PyrisLectureUnit.ContentFingerprint = api.Ptr("pdf-transcript-v2")
 	transport.damagePages.Store(true)
-	if _, err := svc.Lecture(t.Context(), replacement, &recordedProgress{}); err == nil ||
+	if _, err := svc.Lecture(t.Context(), replacement, &ingesttest.Reporter{}); err == nil ||
 		!strings.Contains(fmt.Sprint(errors.Unwrap(err)), "did not index page_text_content") {
 		t.Fatalf("ingestion accepted a write whose indexed text differed: %v (%v)", err, errors.Unwrap(err))
 	}
@@ -130,23 +133,23 @@ func TestDockerLectureLifecycle(t *testing.T) {
 	}
 	transport.damagePages.Store(false)
 	transport.rejectUnits.Store(true)
-	if _, err := svc.Lecture(t.Context(), replacement, &recordedProgress{}); err == nil {
+	if _, err := svc.Lecture(t.Context(), replacement, &ingesttest.Reporter{}); err == nil {
 		t.Fatal("ingestion reported success after a unit-record write failure")
 	}
 	transport.rejectUnits.Store(false)
-	visions := m.visions.Load()
-	if _, err := svc.Lecture(t.Context(), replacement, &recordedProgress{}); err != nil {
+	visions := m.VisionCalls.Load()
+	if _, err := svc.Lecture(t.Context(), replacement, &ingesttest.Reporter{}); err != nil {
 		t.Fatalf("recovery ingestion: %v (%v)", err, errors.Unwrap(err))
 	}
-	if again := m.visions.Load() - visions; again != 0 {
+	if again := m.VisionCalls.Load() - visions; again != 0 {
 		t.Errorf("the retry of a changed PDF interpreted %d finished slides again", again)
 	}
 	entry = assertCensus(t, svc, baseURL, course, "pdf-transcript-v2")
 	if entry.GenerationCount != 1 || entry.UnitRowCount != 1 || api.Value(entry.ChunkVersionMin) != 5 {
 		t.Fatalf("retry did not converge = %#v", entry)
 	}
-	rows, _, err := svc.ownedRows(t.Context(), vector.Lectures, key, vector.Equal("page_number", 1), 100, "hidden_until")
-	if err != nil || len(rows) == 0 || !sameDate(rows[0].Properties["hidden_until"], &future) {
+	rows, _, err := svc.index().Owned(t.Context(), vector.Lectures, key, vector.Equal("page_number", 1), 100, "hidden_until")
+	if err != nil || len(rows) == 0 || !courseindex.SameDate(rows[0].Properties["hidden_until"], &future) {
 		t.Fatalf("re-ingestion changed the hidden slide: %#v %v", rows, err)
 	}
 
@@ -155,19 +158,19 @@ func TestDockerLectureLifecycle(t *testing.T) {
 	if ok, err := svc.Visibility(t.Context(), visibility); err != nil || !ok {
 		t.Fatalf("clearing visibility = %v %v", ok, err)
 	}
-	rows, _, err = svc.ownedRows(t.Context(), vector.Lectures, key, vector.Equal("page_number", 1), 100, "hidden_until")
+	rows, _, err = svc.index().Owned(t.Context(), vector.Lectures, key, vector.Equal("page_number", 1), 100, "hidden_until")
 	if err != nil || len(rows) == 0 || rows[0].Properties["hidden_until"] != nil {
 		t.Fatalf("visibility clearing left a stale hidden timestamp: %#v %v", rows, err)
 	}
 
-	units, _, err := svc.ownedRows(t.Context(), vector.LectureUnits, key, vector.Filter{}, 2, "release_date")
+	units, _, err := svc.index().Owned(t.Context(), vector.LectureUnits, key, vector.Filter{}, 2, "release_date")
 	if err != nil || len(units) != 1 || units[0].Properties["release_date"] != nil {
 		t.Fatalf("visibility clearing left a stale unit release date: %#v %v", units, err)
 	}
 
 	replacement.PyrisLectureUnit.PdfFile = nil
 	replacement.PyrisLectureUnit.ContentFingerprint = api.Ptr("transcript-only")
-	if _, err := svc.Lecture(t.Context(), replacement, &recordedProgress{}); err != nil {
+	if _, err := svc.Lecture(t.Context(), replacement, &ingesttest.Reporter{}); err != nil {
 		t.Fatalf("remove PDF attachment: %v (%v)", err, errors.Unwrap(err))
 	}
 	entry = assertCensus(t, svc, baseURL, course, "transcript-only")
@@ -177,7 +180,7 @@ func TestDockerLectureLifecycle(t *testing.T) {
 	}
 	if _, err := svc.DeleteLectures(t.Context(), api.LecturesDeletionExecutionDto{
 		Settings: req.Settings, PyrisLectureUnits: []api.LectureUnitPageDTO{req.PyrisLectureUnit},
-	}, &recordedProgress{}); err != nil {
+	}, &ingesttest.Reporter{}); err != nil {
 		t.Fatal(err)
 	}
 	exists, err := svc.LectureExists(t.Context(), baseURL, course, lecture, unit)
@@ -189,61 +192,61 @@ func TestDockerLectureLifecycle(t *testing.T) {
 
 func TestDockerAdoptsUnstampedLecture(t *testing.T) {
 	cfg := dockerConfig(t)
-	requireCommand(t, "mutool")
+	ingesttest.RequireCommand(t, "mutool")
 	db := vector.New(cfg.Weaviate, nil)
 	t.Cleanup(func() { _ = db.Close() })
 	if err := db.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	m := &fakeModels{}
+	m := &ingesttest.Models{}
 	svc := &Service{cfg: &cfg, db: db, models: m}
-	key := identity{baseURL: "https://legacy-" + uuid.NewString() + ".invalid", courseID: 36, lectureID: 37, unitID: 38}
+	key := courseindex.Owner{BaseURL: "https://legacy-" + uuid.NewString() + ".invalid", CourseID: 36, LectureID: 37, UnitID: 38}
 	chunks := seedLegacyLecture(t, db, key)
 
 	req := api.IngestionPipelineExecutionDto{
-		Settings: api.PipelineExecutionSettingsDTO{ArtemisBaseUrl: key.baseURL},
+		Settings: api.PipelineExecutionSettingsDTO{ArtemisBaseUrl: key.BaseURL},
 		PyrisLectureUnit: api.LectureUnitPageDTO{
-			CourseId: key.courseID, LectureId: key.lectureID, LectureUnitId: key.unitID,
-			PdfFile: api.Ptr(fixturePDF([]string{"Short legacy page"})), CourseLanguage: api.Ptr("en"),
+			CourseId: key.CourseID, LectureId: key.LectureID, LectureUnitId: key.UnitID,
+			PdfFile: api.Ptr(ingesttest.PDF([]string{"Short legacy page"})), CourseLanguage: api.Ptr("en"),
 			AttachmentVersion: api.Ptr(4), ContentFingerprint: api.Ptr("adopted"),
 		},
 	}
-	report := &recordedProgress{}
+	report := &ingesttest.Reporter{}
 	if _, err := svc.Lecture(ctx, req, report); err != nil {
 		t.Fatalf("adopting unstamped rows: %v (%v)", err, errors.Unwrap(err))
 	}
-	if m.calls.Load() != 0 || m.embeds.Load() != 0 {
+	if m.ChatCalls.Load() != 0 || m.EmbedCalls.Load() != 0 {
 		t.Fatal("structurally unchanged unstamped rows required new model calls")
 	}
-	entry := assertCensus(t, svc, key.baseURL, key.courseID, "adopted")
+	entry := assertCensus(t, svc, key.BaseURL, key.CourseID, "adopted")
 	if entry.ChunkCount != 1 || entry.SegmentCount != 1 || api.Value(entry.PipelineVersion) != 1 {
 		t.Fatalf("legacy adoption incorrectly changed the older index version: %#v", entry)
 	}
 
 	// Simulate provider filtering that leaves this re-ingestion with only a
 	// short extract. The verified and higher-quality stored row must survive.
-	m.chat = func(context.Context, llm.ChatRequest) (llm.ChatResult, error) {
+	m.OnChat = func(context.Context, llm.ChatRequest) (llm.ChatResult, error) {
 		return llm.ChatResult{}, llm.ErrContentFiltered
 	}
 	req.PyrisLectureUnit.ForceReingest = api.Ptr(true)
 	if _, err := svc.Lecture(ctx, req, report); err != nil {
 		t.Fatalf("forced quality retention: %v (%v)", err, errors.Unwrap(err))
 	}
-	entry = assertCensus(t, svc, key.baseURL, key.courseID, "adopted")
-	if api.Value(entry.QualityScore) != 1 || api.Value(entry.PipelineVersion) != PipelineVersion ||
-		m.calls.Load() == 0 || m.embeds.Load() > 0 {
-		t.Fatalf("quality regression was not rejected: %#v, chat %d, embeddings %d", entry, m.calls.Load(), m.embeds.Load())
+	entry = assertCensus(t, svc, key.BaseURL, key.CourseID, "adopted")
+	if api.Value(entry.QualityScore) != 1 || api.Value(entry.PipelineVersion) != slides.PipelineVersion ||
+		m.ChatCalls.Load() == 0 || m.EmbedCalls.Load() > 0 {
+		t.Fatalf("quality regression was not rejected: %#v, chat %d, embeddings %d", entry, m.ChatCalls.Load(), m.EmbedCalls.Load())
 	}
 	if exists, err := db.Exists(ctx, vector.Lectures, chunks[0].ID); err != nil || !exists {
 		t.Fatalf("previous high-quality PDF row was lost: %v %v", exists, err)
 	}
 }
 
-func seedLegacyLecture(t *testing.T, db *vector.Client, key identity) []vector.Object {
+func seedLegacyLecture(t *testing.T, db *vector.Client, key courseindex.Owner) []vector.Object {
 	t.Helper()
 	makeObject := func(properties map[string]any) vector.Object {
-		owned := key.ownedProperties()
+		owned := key.Properties()
 		for k, v := range properties {
 			owned[k] = v
 		}
@@ -272,22 +275,22 @@ func seedLegacyLecture(t *testing.T, db *vector.Client, key identity) []vector.O
 
 func TestDockerLectureCancellationAndLatestMetadata(t *testing.T) {
 	cfg := dockerConfig(t)
-	requireCommand(t, "mutool")
+	ingesttest.RequireCommand(t, "mutool")
 	db := vector.New(cfg.Weaviate, nil)
 	t.Cleanup(func() { _ = db.Close() })
 	if err := db.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	m := &fakeModels{}
+	m := &ingesttest.Models{}
 	stem := uuid.NewString()
-	key := identity{baseURL: "https://changing-" + stem + ".invalid", courseID: 51, lectureID: 52, unitID: 53}
+	key := courseindex.Owner{BaseURL: "https://changing-" + stem + ".invalid", CourseID: 51, LectureID: 52, UnitID: 53}
 	chunks := seedLegacyLecture(t, db, key)
 	svc := &Service{cfg: &cfg, db: db, models: m}
 	req := api.IngestionPipelineExecutionDto{
-		Settings: api.PipelineExecutionSettingsDTO{ArtemisBaseUrl: key.baseURL},
+		Settings: api.PipelineExecutionSettingsDTO{ArtemisBaseUrl: key.BaseURL},
 		PyrisLectureUnit: api.LectureUnitPageDTO{
-			CourseId: key.courseID, LectureId: key.lectureID, LectureUnitId: key.unitID,
-			PdfFile: api.Ptr(fixturePDF([]string{"New course material"})), CourseLanguage: api.Ptr("en"),
+			CourseId: key.CourseID, LectureId: key.LectureID, LectureUnitId: key.UnitID,
+			PdfFile: api.Ptr(ingesttest.PDF([]string{"New course material"})), CourseLanguage: api.Ptr("en"),
 			AttachmentVersion: api.Ptr(5), ContentFingerprint: api.Ptr("new"),
 			CourseName: api.Ptr("Old name from claim"),
 		},
@@ -296,7 +299,7 @@ func TestDockerLectureCancellationAndLatestMetadata(t *testing.T) {
 		started, resume := make(chan struct{}), make(chan struct{})
 		result := make(chan error, 1)
 		var once sync.Once
-		m.chat = func(ctx context.Context, args llm.ChatRequest) (llm.ChatResult, error) {
+		m.OnChat = func(ctx context.Context, args llm.ChatRequest) (llm.ChatResult, error) {
 			if args.ResponseFormat != nil {
 				once.Do(func() { close(started) })
 				select {
@@ -305,10 +308,10 @@ func TestDockerLectureCancellationAndLatestMetadata(t *testing.T) {
 				case <-resume:
 				}
 			}
-			return (&fakeModels{}).Chat(ctx, args)
+			return (&ingesttest.Models{}).Chat(ctx, args)
 		}
 		go func() {
-			_, err := svc.Lecture(ctx, req, &recordedProgress{})
+			_, err := svc.Lecture(ctx, req, &ingesttest.Reporter{})
 			result <- err
 		}()
 		return started, resume, result
@@ -342,7 +345,7 @@ func TestDockerLectureCancellationAndLatestMetadata(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	metadata := api.LectureUnitMetadataUpdateDTO{
-		BaseUrl: key.baseURL, CourseId: key.courseID, LectureId: key.lectureID, LectureUnitId: key.unitID,
+		BaseUrl: key.BaseURL, CourseId: key.CourseID, LectureId: key.LectureID, LectureUnitId: key.UnitID,
 		CourseName: api.Ptr("New name from metadata webhook"),
 	}
 	if found, err := svc.Metadata(ctx, metadata); err != nil || !found {
@@ -351,7 +354,7 @@ func TestDockerLectureCancellationAndLatestMetadata(t *testing.T) {
 	future := time.Date(2045, 1, 2, 0, 0, 0, 0, time.UTC)
 	slideVisibility := []api.SlideVisibilityDTO{{SlideNumber: 1, HiddenUntil: &future}}
 	if found, err := svc.Visibility(ctx, api.LectureUnitVisibilityUpdateDTO{
-		BaseUrl: key.baseURL, CourseId: key.courseID, LectureId: key.lectureID, LectureUnitId: key.unitID,
+		BaseUrl: key.BaseURL, CourseId: key.CourseID, LectureId: key.LectureID, LectureUnitId: key.UnitID,
 		Slides: &slideVisibility,
 	}); err != nil || !found {
 		t.Fatalf("concurrent visibility webhook = %v %v", found, err)
@@ -364,8 +367,8 @@ func TestDockerLectureCancellationAndLatestMetadata(t *testing.T) {
 	if err != nil || unit.Properties["course_name"] != api.Value(metadata.CourseName) {
 		t.Fatalf("concurrent metadata was overwritten: %#v %v", unit, err)
 	}
-	fresh, _, err := svc.ownedRows(t.Context(), vector.Lectures, key, vector.Filter{}, 100, "hidden_until")
-	if err != nil || len(fresh) == 0 || !sameDate(fresh[0].Properties["hidden_until"], &future) {
+	fresh, _, err := svc.index().Owned(t.Context(), vector.Lectures, key, vector.Filter{}, 100, "hidden_until")
+	if err != nil || len(fresh) == 0 || !courseindex.SameDate(fresh[0].Properties["hidden_until"], &future) {
 		t.Fatalf("concurrent slide visibility was overwritten: %#v %v", fresh, err)
 	}
 }

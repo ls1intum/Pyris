@@ -13,6 +13,7 @@ import (
 
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/config"
+	"github.com/ls1intum/Pyris/internal/ingest/slides"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
@@ -41,7 +42,7 @@ func assertCensus(t *testing.T, svc *Service, baseURL string, courseID int, expe
 	t.Helper()
 	got, err := svc.Census(t.Context(), baseURL, courseID)
 	if err != nil || len(got.Units) != 1 || api.Value(got.Units[0].ContentFingerprint) != expectedFingerprint ||
-		api.Value(got.CurrentPipelineVersion) != PipelineVersion || got.Truncated {
+		api.Value(got.CurrentPipelineVersion) != slides.PipelineVersion || got.Truncated {
 		t.Fatalf("lecture census = %#v %v", got, err)
 	}
 	return got.Units[0]

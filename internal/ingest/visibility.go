@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ls1intum/Pyris/internal/api"
+	"github.com/ls1intum/Pyris/internal/ingest/courseindex"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
@@ -49,14 +50,14 @@ func (s *Service) Visibility(ctx context.Context, dto api.LectureUnitVisibilityU
 	if err := s.db.Ensure(ctx); err != nil {
 		return false, err
 	}
-	key := identity{baseURL: dto.BaseUrl, courseID: dto.CourseId, lectureID: dto.LectureId, unitID: dto.LectureUnitId}
+	key := courseindex.Owner{BaseURL: dto.BaseUrl, CourseID: dto.CourseId, LectureID: dto.LectureId, UnitID: dto.LectureUnitId}
 	release, err := s.locks.acquire(ctx, key)
 	if err != nil {
 		return false, err
 	}
 	defer release()
 
-	units, err := s.mutationRows(ctx, vector.LectureUnits, key, vector.Filter{}, []string{"release_date", "slide_visibility"})
+	units, err := s.index().AllOwned(ctx, vector.LectureUnits, key, vector.Filter{}, []string{"release_date", "slide_visibility"})
 	if err != nil || len(units) == 0 {
 		return false, err
 	}
@@ -90,7 +91,7 @@ func (s *Service) Visibility(ctx context.Context, dto api.LectureUnitVisibilityU
 	if len(patches) == 0 {
 		// Also clears a deny left by an interrupted visibility update.
 		for i, unit := range units {
-			if sameDate(unit.Properties["release_date"], dto.ReleaseDate) && sameVisibility(original[i], combined) {
+			if courseindex.SameDate(unit.Properties["release_date"], dto.ReleaseDate) && sameVisibility(original[i], combined) {
 				continue
 			}
 			properties := map[string]any{"release_date": dto.ReleaseDate, "slide_visibility": string(serialized)}
@@ -128,7 +129,7 @@ type visibilityPatch struct {
 	hiddenUntil    *time.Time
 }
 
-func (s *Service) visibilityPatches(ctx context.Context, key identity, changes slideVisibility) ([]visibilityPatch, error) {
+func (s *Service) visibilityPatches(ctx context.Context, key courseindex.Owner, changes slideVisibility) ([]visibilityPatch, error) {
 	var patches []visibilityPatch
 	if len(changes) == 0 {
 		return patches, nil
@@ -139,14 +140,14 @@ func (s *Service) visibilityPatches(ctx context.Context, key identity, changes s
 	}
 	properties := []string{"page_number", "hidden_until"}
 	for _, collection := range []string{vector.Lectures, vector.LectureUnitSegments} {
-		rows, capped, err := s.ownedRows(ctx, collection, key, vector.ContainsAny("page_number", pages), s.scanLimit(), properties...)
+		rows, capped, err := s.index().Owned(ctx, collection, key, vector.ContainsAny("page_number", pages), s.index().RowLimit(), properties...)
 		if err != nil {
 			return nil, err
 		}
 		if capped {
 			rows = nil
 			for _, page := range pages {
-				pageRows, err := s.mutationRows(ctx, collection, key, vector.Equal("page_number", page), properties)
+				pageRows, err := s.index().AllOwned(ctx, collection, key, vector.Equal("page_number", page), properties)
 				if err != nil {
 					return nil, err
 				}
@@ -155,7 +156,7 @@ func (s *Service) visibilityPatches(ctx context.Context, key identity, changes s
 		}
 		for _, row := range rows {
 			page, _ := row.Properties["page_number"].(int)
-			if wanted, changed := changes[page]; changed && !sameDate(row.Properties["hidden_until"], wanted) {
+			if wanted, changed := changes[page]; changed && !courseindex.SameDate(row.Properties["hidden_until"], wanted) {
 				patches = append(patches, visibilityPatch{collection, row.ID, wanted})
 			}
 		}

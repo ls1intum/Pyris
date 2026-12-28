@@ -6,6 +6,8 @@ import (
 
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/callback"
+	"github.com/ls1intum/Pyris/internal/ingest/courseindex"
+	"github.com/ls1intum/Pyris/internal/ingest/job"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
@@ -13,24 +15,24 @@ func (s *Service) DeleteLectures(ctx context.Context, dto api.LecturesDeletionEx
 	cb.Progress(nil)
 	ctx = vector.WithRetry(ctx)
 	if err := s.db.Ensure(ctx); err != nil {
-		return nil, stableFailure(ctx, purgeFailed, "Could not prepare the lecture index.", err)
+		return nil, job.Failure(ctx, job.PurgeFailed, "Could not prepare the lecture index.", err)
 	}
 	var failures []error
 	for _, unit := range dto.PyrisLectureUnits {
-		key := lectureIdentity(dto.Settings.ArtemisBaseUrl, unit)
+		key := courseindex.UnitOwner(dto.Settings.ArtemisBaseUrl, unit)
 		release, err := s.locks.acquire(ctx, key)
 		if err != nil {
 			return nil, err
 		}
 		for _, collection := range []string{vector.Lectures, vector.LectureTranscriptions, vector.LectureUnitSegments, vector.LectureUnits} {
-			if err := s.purge(ctx, collection, key, nil); err != nil {
+			if err := s.index().Purge(ctx, collection, key, nil); err != nil {
 				failures = append(failures, err)
 			}
 		}
 		release()
 	}
 	if len(failures) > 0 {
-		return nil, stableFailure(ctx, purgeFailed, "Could not remove all lecture content.", errors.Join(failures...))
+		return nil, job.Failure(ctx, job.PurgeFailed, "Could not remove all lecture content.", errors.Join(failures...))
 	}
 	return nil, nil
 }

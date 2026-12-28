@@ -1,0 +1,61 @@
+package ingesttest
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync/atomic"
+
+	"github.com/ls1intum/Pyris/internal/ingest/job"
+	"github.com/ls1intum/Pyris/internal/llm"
+)
+
+type Models struct {
+	OnChat          func(context.Context, llm.ChatRequest) (llm.ChatResult, error)
+	OnEmbed         func([]string) ([][]float32, error)
+	OnTranscribe    func(context.Context, string) (llm.Transcript, error)
+	ChatCalls       atomic.Int64
+	VisionCalls     atomic.Int64
+	EmbedCalls      atomic.Int64
+	TranscribeCalls atomic.Int64
+}
+
+func (m *Models) Chat(ctx context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
+	m.ChatCalls.Add(1)
+	if req.ResponseFormat != nil {
+		m.VisionCalls.Add(1)
+	}
+	if m.OnChat != nil {
+		return m.OnChat(ctx, req)
+	}
+	switch {
+	case req.Role.Name == "vision_chat":
+		return llm.ChatResult{Text: "1"}, nil
+	case req.ResponseFormat != nil:
+		return llm.ChatResult{Text: `{"display_page_number":1,"academic_description":"This slide explains type systems."}`}, nil
+	case req.Role.Pipeline == job.SlidePipeline:
+		return llm.ChatResult{Text: strings.Repeat("Type systems ensure values have predictable behavior. ", 12)}, nil
+	default:
+		return llm.ChatResult{Text: "A verified summary of type systems."}, nil
+	}
+}
+
+func (m *Models) Embed(_ context.Context, _ llm.Role, texts []string, _ bool) ([][]float32, error) {
+	m.EmbedCalls.Add(1)
+	if m.OnEmbed != nil {
+		return m.OnEmbed(texts)
+	}
+	embeddings := make([][]float32, len(texts))
+	for i := range texts {
+		embeddings[i] = []float32{1, 0.1, 0.2}
+	}
+	return embeddings, nil
+}
+
+func (m *Models) Transcribe(ctx context.Context, path, _, _ string) (llm.Transcript, error) {
+	m.TranscribeCalls.Add(1)
+	if m.OnTranscribe != nil {
+		return m.OnTranscribe(ctx, path)
+	}
+	return llm.Transcript{}, errors.New("unexpected Whisper request")
+}

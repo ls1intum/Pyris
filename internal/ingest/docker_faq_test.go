@@ -10,6 +10,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ls1intum/Pyris/internal/api"
+	"github.com/ls1intum/Pyris/internal/ingest/courseindex"
+	"github.com/ls1intum/Pyris/internal/ingest/ingesttest"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
@@ -20,12 +22,12 @@ func TestDockerFAQIsolation(t *testing.T) {
 	if err := db.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	m := &fakeModels{}
+	m := &ingesttest.Models{}
 	svc := &Service{cfg: &cfg, db: db, models: m}
 	stem := uuid.NewString()
 	baseURL, foreign := "https://artemis-"+stem+".example", "https://test.artemis-"+stem+".example"
 	const course, faq = 2147483717, 2147483777
-	identity := identity{baseURL: baseURL, courseID: course, unitID: faq, faq: true}
+	identity := courseindex.Owner{BaseURL: baseURL, CourseID: course, UnitID: faq, IsFAQ: true}
 	makeRow := func(url, stamp string) vector.Object {
 		props := map[string]any{"course_id": course, "faq_id": faq, "question_title": "How does indexing work?"}
 		if url != "" {
@@ -54,8 +56,8 @@ func TestDockerFAQIsolation(t *testing.T) {
 			CourseId: course, FaqId: faq, QuestionTitle: api.Ptr("New question"), ContentFingerprint: api.Ptr("new-stamp"),
 		},
 	}
-	m.embed = func([]string) ([][]float32, error) { return nil, errors.New("embedding unavailable") }
-	p := &recordedProgress{}
+	m.OnEmbed = func([]string) ([][]float32, error) { return nil, errors.New("embedding unavailable") }
+	p := &ingesttest.Reporter{}
 	if _, err := svc.IngestFAQ(t.Context(), req, p); err == nil {
 		t.Fatal("FAQ ingestion unexpectedly succeeded")
 	}
@@ -65,7 +67,7 @@ func TestDockerFAQIsolation(t *testing.T) {
 		}
 	}
 
-	m.embed = nil
+	m.OnEmbed = nil
 	if _, err := svc.IngestFAQ(t.Context(), req, p); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +80,7 @@ func TestDockerFAQIsolation(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("FAQ state after ingestion = %v %v", found, err)
 	}
-	rows, _, err := svc.ownedRows(t.Context(), vector.FAQs, identity, vector.Filter{}, 10, "question_answer")
+	rows, _, err := svc.index().Owned(t.Context(), vector.FAQs, identity, vector.Filter{}, 10, "question_answer")
 	if err != nil || len(rows) != 1 || rows[0].Properties["question_answer"] != "" {
 		t.Fatalf("optional FAQ answer was not indexed: %#v %v", rows, err)
 	}
@@ -110,7 +112,7 @@ func TestDockerFAQDeletionWaitsForEarlierIngestion(t *testing.T) {
 	var once sync.Once
 	complete := func() { once.Do(func() { close(completed) }) }
 	t.Cleanup(complete)
-	m := &fakeModels{embed: func([]string) ([][]float32, error) {
+	m := &ingesttest.Models{OnEmbed: func([]string) ([][]float32, error) {
 		close(started)
 		<-completed
 		return [][]float32{{1, 0.1, 0.2}}, nil
@@ -123,7 +125,7 @@ func TestDockerFAQDeletionWaitsForEarlierIngestion(t *testing.T) {
 	go func() {
 		_, err := svc.IngestFAQ(ctx, api.FaqIngestionPipelineExecutionDto{
 			Settings: scope, PyrisFaqWebhookDTO: faq,
-		}, &recordedProgress{})
+		}, &ingesttest.Reporter{})
 		inserted <- err
 	}()
 	select {
@@ -137,12 +139,12 @@ func TestDockerFAQDeletionWaitsForEarlierIngestion(t *testing.T) {
 	go func() {
 		_, err := svc.DeleteFAQ(ctx, api.FaqDeletionExecutionDto{
 			Settings: scope, PyrisFaqWebhookDTO: faq,
-		}, &recordedProgress{})
+		}, &ingesttest.Reporter{})
 		deleted <- err
 	}()
 
 	// Observe the wait on the same per-FAQ lock before allowing the write.
-	key := faqIdentity(scope.ArtemisBaseUrl, faq)
+	key := courseindex.FAQOwner(scope.ArtemisBaseUrl, faq)
 	for {
 		svc.locks.mu.Lock()
 		waiting := svc.locks.entries[key] != nil && svc.locks.entries[key].users == 2
