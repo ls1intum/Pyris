@@ -98,7 +98,7 @@ func FormatFAQs(faqs []material.FAQ, registry *Registry) string {
 	var out strings.Builder
 	for _, faq := range faqs {
 		if registry != nil {
-			out.WriteString(SourceIDLine(registry.RegisterFAQ(faq)))
+			out.WriteString(SourceIDLine(registry.registerFAQ(faq)))
 		}
 		out.WriteString(formatFAQ(faq))
 		if registry != nil {

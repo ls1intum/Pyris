@@ -59,9 +59,9 @@ type Group struct {
 	Segments []api.TranscriptionSegmentDTO
 }
 
-// GroupBySlide groups the segments of a transcript. The groups have the order
+// groupBySlide groups the segments of a transcript. The groups have the order
 // in which the slides appear first.
-func GroupBySlide(transcript *api.TranscriptionDTO) []Group {
+func groupBySlide(transcript *api.TranscriptionDTO) []Group {
 	if transcript == nil {
 		return nil
 	}
@@ -98,7 +98,7 @@ func (p *Preparer) Prepare(ctx context.Context, progress *job.Progress, owner co
 	if capped {
 		return Plan{}, job.Failure(ctx, "PAGE_RANGE_FETCH_CAPPED", "Could not confirm the entire transcript page range.", fmt.Errorf("transcript lookup reached its row limit"))
 	}
-	plan := Plan{Replacement: courseindex.Replacement{Stored: stored}, Groups: GroupBySlide(unit.Transcription)}
+	plan := Plan{Replacement: courseindex.Replacement{Stored: stored}, Groups: groupBySlide(unit.Transcription)}
 	if unit.Transcription != nil && unit.Transcription.Segments != nil {
 		plan.Language = api.Value(unit.Transcription.Language)
 		if plan.Language == "" {

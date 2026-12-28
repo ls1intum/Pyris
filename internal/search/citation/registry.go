@@ -115,8 +115,8 @@ func (r *Registry) RegisterTranscription(segment material.Passage) int {
 	})
 }
 
-// RegisterFAQ returns the source ID for an FAQ, or 0 if it is empty.
-func (r *Registry) RegisterFAQ(faq material.FAQ) int {
+// registerFAQ returns the source ID for an FAQ, or 0 if it is empty.
+func (r *Registry) registerFAQ(faq material.FAQ) int {
 	content := strings.TrimSpace(faq.QuestionTitle + " " + faq.QuestionAnswer)
 	if faq.FAQID == 0 || content == "" {
 		return 0

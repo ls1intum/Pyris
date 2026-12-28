@@ -20,7 +20,7 @@ func TestTranscriptTimingFromInterleavedSlides(t *testing.T) {
 		{SlideNumber: api.Ptr(5), StartTime: 7, EndTime: 8, Text: "This is another slide."},
 		{SlideNumber: api.Ptr(4), StartTime: 10, EndTime: 12, Text: strings.Repeat("界", 625)},
 	}
-	groups := GroupBySlide(&api.TranscriptionDTO{Segments: &input})
+	groups := groupBySlide(&api.TranscriptionDTO{Segments: &input})
 	preparer := &Preparer{}
 	chunks, err := preparer.splitByTopic(t.Context(), llm.Role{}, groups[0])
 	if err != nil {
@@ -40,7 +40,7 @@ func TestTranscriptRequiresAllContentWithinPage(t *testing.T) {
 		{SlideNumber: api.Ptr(1), StartTime: 0, EndTime: 2, Text: "One part"},
 		{SlideNumber: api.Ptr(1), StartTime: 3, EndTime: 4, Text: "Second part"},
 	}
-	groups := GroupBySlide(&api.TranscriptionDTO{Segments: &source})
+	groups := groupBySlide(&api.TranscriptionDTO{Segments: &source})
 	rows := []vector.Hit{
 		{Properties: map[string]any{"ingestion_run_id": "run", "page_number": 1, "content_fingerprint": stamp,
 			"segment_start_time": 0.0, "segment_end_time": 2.0, "segment_text": "One part"}},
@@ -60,7 +60,7 @@ func TestTranscriptRequiresAllContentWithinPage(t *testing.T) {
 // service are kept, although it stored the times of the whole slide for some
 // chunks. Without a fingerprint, the times have to fit.
 func TestStampedTranscriptIgnoresInexactTimes(t *testing.T) {
-	groups := GroupBySlide(&api.TranscriptionDTO{Segments: &[]api.TranscriptionSegmentDTO{
+	groups := groupBySlide(&api.TranscriptionDTO{Segments: &[]api.TranscriptionSegmentDTO{
 		{StartTime: 1, EndTime: 4, Text: "First part.", SlideNumber: api.Ptr(1)},
 		{StartTime: 4, EndTime: 9, Text: "Second part.", SlideNumber: api.Ptr(1)},
 	}})
