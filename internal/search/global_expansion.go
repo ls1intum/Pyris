@@ -4,12 +4,13 @@ import (
 	"context"
 
 	"github.com/ls1intum/Pyris/internal/guard"
+	"github.com/ls1intum/Pyris/internal/search/material"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
 func (s *Service) expandGlobal(ctx context.Context, p visibilityPolicy, anchors []searchCandidate) ([]searchCandidate, error) {
-	keys := make([]unitKey, 0, min(len(anchors), s.cfg.GlobalSearchExpandMaxUnits))
-	best := make(map[unitKey]float64)
+	keys := make([]material.UnitKey, 0, min(len(anchors), s.cfg.GlobalSearchExpandMaxUnits))
+	best := make(map[material.UnitKey]float64)
 	for _, candidate := range anchors {
 		if candidate.lecture == nil {
 			continue
@@ -28,12 +29,12 @@ func (s *Service) expandGlobal(ctx context.Context, p visibilityPolicy, anchors 
 	group, searchCtx := guard.WithContext(ctx)
 	var segments, transcripts []vector.Hit
 	group.Go(func() error {
-		rows, err := s.expandCollection(searchCtx, vector.LectureUnitSegments, keys, segmentProperties, vector.Filter{})
+		rows, err := s.expandCollection(searchCtx, vector.LectureUnitSegments, keys, material.SegmentProperties, vector.Filter{})
 		segments = rows
 		return err
 	})
 	group.Go(func() error {
-		rows, err := s.expandCollection(searchCtx, vector.LectureTranscriptions, keys, transcriptionProperties, vector.Equal("page_number", -1))
+		rows, err := s.expandCollection(searchCtx, vector.LectureTranscriptions, keys, material.TranscriptionProperties, vector.Equal("page_number", -1))
 		transcripts = rows
 		return err
 	})
@@ -48,7 +49,7 @@ func (s *Service) expandGlobal(ctx context.Context, p visibilityPolicy, anchors 
 	for _, anchor := range anchors {
 		seen[snippetKey(anchor)] = true
 	}
-	perUnit := make(map[unitKey]int)
+	perUnit := make(map[material.UnitKey]int)
 	for _, item := range siblings {
 		key := snippetKey(item)
 		score, wanted := best[item.unit]
@@ -63,7 +64,7 @@ func (s *Service) expandGlobal(ctx context.Context, p visibilityPolicy, anchors 
 	return anchors, nil
 }
 
-func (s *Service) expandCollection(ctx context.Context, collection string, keys []unitKey, fields []string, extra vector.Filter) ([]vector.Hit, error) {
+func (s *Service) expandCollection(ctx context.Context, collection string, keys []material.UnitKey, fields []string, extra vector.Filter) ([]vector.Hit, error) {
 	remaining := s.cfg.GlobalSearchExpandFetchLimit
 	var hits []vector.Hit
 	// Fetch in anchor order so lower-ranked units cannot exhaust the shared
@@ -72,7 +73,7 @@ func (s *Service) expandCollection(ctx context.Context, collection string, keys 
 		if remaining <= 0 {
 			break
 		}
-		scope := Scope{BaseURL: key.baseURL, CourseID: key.courseID, LectureID: &key.lectureID, LectureUnitID: &key.unitID}
+		scope := material.Scope{BaseURL: key.BaseURL, CourseID: key.CourseID, LectureID: &key.LectureID, LectureUnitID: &key.LectureUnitID}
 		rows, err := s.db.Search(ctx, collection, vector.Query{
 			Filter:     vector.And(s.scopeFilter(collection, scope), extra),
 			Properties: fields, Limit: remaining,
@@ -82,7 +83,7 @@ func (s *Service) expandCollection(ctx context.Context, collection string, keys 
 		}
 		remaining -= len(rows)
 		for _, row := range rows {
-			if scope.matches(row.Properties) {
+			if scope.Matches(row.Properties) {
 				hits = append(hits, row)
 			}
 		}

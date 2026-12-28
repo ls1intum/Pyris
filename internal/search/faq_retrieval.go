@@ -5,10 +5,11 @@ import (
 	"log/slog"
 
 	"github.com/ls1intum/Pyris/internal/llm"
+	"github.com/ls1intum/Pyris/internal/search/material"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-func (s *Service) HasFAQs(ctx context.Context, scope Scope) bool {
+func (s *Service) HasFAQs(ctx context.Context, scope material.Scope) bool {
 	rows, budgetSpent, err := s.faqs(ctx, scope, vector.Query{Limit: 1})
 	if err != nil {
 		slog.WarnContext(ctx, "FAQ lookup failed; continuing without FAQ retrieval", "error", err)
@@ -17,8 +18,8 @@ func (s *Service) HasFAQs(ctx context.Context, scope Scope) bool {
 	return len(rows) > 0 || budgetSpent
 }
 
-func (s *Service) RetrieveFAQs(ctx context.Context, scope Scope, query string, limit int, alpha float64, local bool) ([]FAQ, error) {
-	if !scope.valid() || limit <= 0 {
+func (s *Service) RetrieveFAQs(ctx context.Context, scope material.Scope, query string, limit int, alpha float64, local bool) ([]material.FAQ, error) {
+	if !scope.Valid() || limit <= 0 {
 		return nil, nil
 	}
 	request := vector.Query{Properties: faqProperties, Limit: limit}
@@ -36,8 +37,8 @@ func (s *Service) RetrieveFAQs(ctx context.Context, scope Scope, query string, l
 	return objects, err
 }
 
-func (s *Service) faqs(ctx context.Context, scope Scope, query vector.Query) ([]FAQ, bool, error) {
-	if !scope.valid() {
+func (s *Service) faqs(ctx context.Context, scope material.Scope, query vector.Query) ([]material.FAQ, bool, error) {
+	if !scope.Valid() {
 		return nil, false, nil
 	}
 	scope.LectureID, scope.LectureUnitID = nil, nil
@@ -45,7 +46,7 @@ func (s *Service) faqs(ctx context.Context, scope Scope, query vector.Query) ([]
 		query.Properties = []string{"base_url", "course_id"}
 	}
 	query.Filter = s.scopeFilter(vector.FAQs, scope)
-	result := make([]FAQ, 0, query.Limit)
+	result := make([]material.FAQ, 0, query.Limit)
 	// Legacy word tokenization may return other instances. Preserve rank order
 	// across pages while accepting only exact owner matches.
 	for page := range 5 {
@@ -55,14 +56,14 @@ func (s *Service) faqs(ctx context.Context, scope Scope, query vector.Query) ([]
 			return nil, false, err
 		}
 		for _, hit := range hits {
-			if !scope.matches(hit.Properties) {
+			if !scope.Matches(hit.Properties) {
 				continue
 			}
 			id, _ := hit.Properties["faq_id"].(int)
-			result = append(result, FAQ{
+			result = append(result, material.FAQ{
 				UUID: hit.ID, BaseURL: scope.BaseURL, CourseID: scope.CourseID, FAQID: id,
-				QuestionTitle:  getString(hit.Properties, "question_title"),
-				QuestionAnswer: getString(hit.Properties, "question_answer"),
+				QuestionTitle:  material.Text(hit.Properties, "question_title"),
+				QuestionAnswer: material.Text(hit.Properties, "question_answer"),
 			})
 			if len(result) == query.Limit {
 				return result, false, nil
@@ -74,3 +75,5 @@ func (s *Service) faqs(ctx context.Context, scope Scope, query vector.Query) ([]
 	}
 	return result, true, nil
 }
+
+var faqProperties = []string{"base_url", "course_id", "faq_id", "question_title", "question_answer"}

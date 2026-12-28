@@ -1,4 +1,4 @@
-package search
+package answer
 
 import (
 	"slices"
@@ -29,14 +29,14 @@ func TestAnswerAttribution(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, used := parseAnswer(tt.raw, 3)
-			if got != tt.text || !slices.Equal(readingOrder(got, used), tt.used) {
-				t.Fatalf("parse = %q, %v; want %q, %v", got, readingOrder(got, used), tt.text, tt.used)
+			got, used := Parse(tt.raw, 3)
+			if got != tt.text || !slices.Equal(ReadingOrder(got, used), tt.used) {
+				t.Fatalf("parse = %q, %v; want %q, %v", got, ReadingOrder(got, used), tt.text, tt.used)
 			}
 		})
 	}
 	answer := "matrix[1][2] is indexed. [3][2] Later.[1][3]"
-	got := renumberMarkers(answer, []int{2, 1, 0})
+	got := RenumberMarkers(answer, []int{2, 1, 0})
 	if got != "matrix[1][2] is indexed. [1][2] Later.[3][1]" {
 		t.Fatalf("renumbered answer %q", got)
 	}

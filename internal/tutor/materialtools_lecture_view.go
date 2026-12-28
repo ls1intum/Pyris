@@ -7,12 +7,13 @@ import (
 	"strings"
 
 	"github.com/ls1intum/Pyris/internal/api"
-	"github.com/ls1intum/Pyris/internal/search"
+	"github.com/ls1intum/Pyris/internal/search/citation"
+	"github.com/ls1intum/Pyris/internal/search/material"
 )
 
 type lectureView struct {
-	pages        []search.ContextPage
-	timestamps   []search.ContextTimestamp
+	pages        []material.SlidePosition
+	timestamps   []material.VideoPosition
 	combined     *api.CombinedViewContextDTO
 	combinedUnit int
 	moved        bool
@@ -23,10 +24,10 @@ func parseLectureView(contexts []api.ChatPipelineExecutionDTO_Context_Item) lect
 	var view lectureView
 	add := func(slides *api.SlidesContextDTO, video *api.VideoContextDTO) {
 		if slides != nil {
-			view.pages = append(view.pages, search.ContextPage{LectureUnitID: slides.LectureUnitId, Page: slides.Page})
+			view.pages = append(view.pages, material.SlidePosition{LectureUnitID: slides.LectureUnitId, Page: slides.Page})
 		}
 		if video != nil {
-			view.timestamps = append(view.timestamps, search.ContextTimestamp{LectureUnitID: video.LectureUnitId, Timestamp: video.Timestamp})
+			view.timestamps = append(view.timestamps, material.VideoPosition{LectureUnitID: video.LectureUnitId, Timestamp: video.Timestamp})
 		}
 	}
 	for _, ctx := range contexts {
@@ -60,12 +61,12 @@ func parseLectureView(contexts []api.ChatPipelineExecutionDTO_Context_Item) lect
 	return view
 }
 
-func (v *lectureView) buildPositions(content search.LectureContent, citations *search.CitationRegistry) []string {
+func (v *lectureView) buildPositions(content material.LectureContent, citations *citation.Registry) []string {
 	var positions []string
-	pageChunks := make(map[search.ContextPage][]search.Passage)
+	pageChunks := make(map[material.SlidePosition][]material.Passage)
 	for _, chunk := range content.PageChunks {
 		if chunk.PageNumber != nil {
-			key := search.ContextPage{LectureUnitID: chunk.LectureUnitID, Page: *chunk.PageNumber}
+			key := material.SlidePosition{LectureUnitID: chunk.LectureUnitID, Page: *chunk.PageNumber}
 			pageChunks[key] = append(pageChunks[key], chunk)
 		}
 	}
@@ -83,7 +84,7 @@ func (v *lectureView) buildPositions(content search.LectureContent, citations *s
 			label, first.LectureUnitName, page.LectureUnitID)
 		var rendered []string
 		for _, chunk := range chunks {
-			rendered = append(rendered, search.SourceIDLine(citations.RegisterPageChunk(chunk))+search.FramedContent(chunk.Text))
+			rendered = append(rendered, citation.SourceIDLine(citations.RegisterPageChunk(chunk))+citation.Frame(chunk.Text))
 		}
 		positions = append(positions, position)
 		v.blocks = append(v.blocks, position+" The content of this slide:\n---\n"+strings.Join(rendered, "\n")+"\n---")
@@ -97,7 +98,7 @@ func (v *lectureView) buildPositions(content search.LectureContent, citations *s
 				continue
 			}
 			name = segment.LectureUnitName
-			rendered = append(rendered, search.SourceIDLine(citations.RegisterTranscription(segment))+search.FramedContent(segment.Text))
+			rendered = append(rendered, citation.SourceIDLine(citations.RegisterTranscription(segment))+citation.Frame(segment.Text))
 		}
 		if len(rendered) == 0 {
 			continue

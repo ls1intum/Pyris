@@ -1,4 +1,4 @@
-package search
+package entity
 
 import (
 	"reflect"
@@ -21,16 +21,16 @@ func TestEntityCardAndSemesterDeduplication(t *testing.T) {
 		t.Fatalf("rendered card = %q, want %q", got, want)
 	}
 	olderDate, recentDate := time.Now().Add(-400*24*time.Hour), time.Now().Add(-10*24*time.Hour)
-	older := entitySource{EntityType: "exercise", Title: "Quiz (WS 23/24)", Course: &api.CourseInfo{Id: 1, Name: "Algorithms (WS 23/24)"}, referenceDate: &olderDate}
-	recent := entitySource{EntityType: "exercise", Title: "Quiz (SS 24)", Course: &api.CourseInfo{Id: 2, Name: "Algorithms (SS 24)"}, referenceDate: &recentDate}
-	items := []entitySource{older, recent}
-	if got := dedupeSemesterTwins(items, "quiz deadline"); !reflect.DeepEqual(got, []entitySource{recent}) {
+	older := Source{EntityType: "exercise", Title: "Quiz (WS 23/24)", Course: &api.CourseInfo{Id: 1, Name: "Algorithms (WS 23/24)"}, referenceDate: &olderDate}
+	recent := Source{EntityType: "exercise", Title: "Quiz (SS 24)", Course: &api.CourseInfo{Id: 2, Name: "Algorithms (SS 24)"}, referenceDate: &recentDate}
+	items := []Source{older, recent}
+	if got := DropSemesterTwins(items, "quiz deadline"); !reflect.DeepEqual(got, []Source{recent}) {
 		t.Fatalf("date preference = %#v", got)
 	}
-	if got := dedupeSemesterTwins(items, "quiz deadline WS 23/24"); !reflect.DeepEqual(got, items) {
+	if got := DropSemesterTwins(items, "quiz deadline WS 23/24"); !reflect.DeepEqual(got, items) {
 		t.Fatalf("semester-qualified query lost a course copy: %#v", got)
 	}
-	if got := dedupeSemesterTwins(append(items, older), "quiz deadline"); len(got) != 3 {
+	if got := DropSemesterTwins(append(items, older), "quiz deadline"); len(got) != 3 {
 		t.Fatalf("ambiguous twin grouping lost a course copy: %#v", got)
 	}
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/callback"
 	"github.com/ls1intum/Pyris/internal/llm"
-	"github.com/ls1intum/Pyris/internal/search"
+	"github.com/ls1intum/Pyris/internal/search/material"
 )
 
 func TestCourseChatRAGAndStreaming(t *testing.T) {
@@ -69,25 +69,25 @@ func TestCourseChatRAGAndStreaming(t *testing.T) {
 			return llm.ChatResult{}, fmt.Errorf("unexpected role %+v", req.Role)
 		}
 	}
-	material := fakeMaterial{lectures: true, faqs: true, language: "Deutsch."}
-	material.lookup = func(_ context.Context, scope search.Scope, query string, local bool) (search.LectureContent, error) {
+	retrieval := fakeMaterial{lectures: true, faqs: true, language: "Deutsch."}
+	retrieval.lookup = func(_ context.Context, scope material.Scope, query string, local bool) (material.LectureContent, error) {
 		if scope.CourseID != 7 || scope.BaseURL != "https://artemis.invalid" || query != "base case recursion" || local {
 			t.Errorf("unexpected scope %+v, query %q, local %v", scope, query, local)
 		}
-		return search.LectureContent{PageChunks: []search.Passage{{
+		return material.LectureContent{PageChunks: []material.Passage{{
 			UUID: "slide", LectureUnitID: 8, LectureUnitName: "Recursion", LectureID: 6, LectureName: "Basics",
 			PageNumber: api.Ptr(3), DisplayPageNumber: api.Ptr(1), Text: "Recursion terminates at the base case.",
 		}}}, nil
 	}
-	material.faq = func(scope search.Scope, query string, limit int, alpha float64, local bool) []search.FAQ {
+	retrieval.faq = func(scope material.Scope, query string, limit int, alpha float64, local bool) []material.FAQ {
 		if scope.CourseID != 7 || query != "exam registration deadline" || limit != 10 || alpha != 0.9 || local {
 			t.Errorf("unexpected FAQ lookup %+v, %q, %d, %f, %v", scope, query, limit, alpha, local)
 		}
-		return []search.FAQ{{FAQID: 40, QuestionTitle: "When is the exam?", QuestionAnswer: "Registration closes on Friday."}}
+		return []material.FAQ{{FAQID: 40, QuestionTitle: "When is the exam?", QuestionAnswer: "Registration closes on Friday."}}
 	}
 
 	reporter := &recordingReporter{}
-	service := Service{models: model, retrieval: material}
+	service := Service{models: model, retrieval: retrieval}
 	finish, err := service.Chat(context.Background(), dto, "", reporter)
 	if err != nil {
 		t.Fatal(err)
@@ -133,22 +133,22 @@ func TestLecturePointOutUsesDeckIndexAndInvalidatesLiveView(t *testing.T) {
 		"context":[{"type":"combinedView","slides":{"type":"slides","page":2,"lectureUnitId":27},"video":{"type":"video","timestamp":50.5,"lectureUnitId":27}}]
 	}`)
 	client := fakeMaterial{lectures: true}
-	client.location = func(scope search.Scope, pages []search.ContextPage, times []search.ContextTimestamp) search.LectureContent {
+	client.location = func(scope material.Scope, pages []material.SlidePosition, times []material.VideoPosition) material.LectureContent {
 		if scope.CourseID != 7 || len(pages) != 1 || pages[0].Page != 2 || len(times) != 1 || times[0].Timestamp != 50.5 {
 			t.Errorf("invalid viewing context: %+v %+v", pages, times)
 		}
-		return search.LectureContent{PageChunks: []search.Passage{{
+		return material.LectureContent{PageChunks: []material.Passage{{
 			UUID: "current", LectureUnitID: 27, LectureUnitName: "Part 1", PageNumber: api.Ptr(2),
 			DisplayPageNumber: api.Ptr(8), Text: "current slide text",
 		}}}
 	}
-	client.lookup = func(_ context.Context, scope search.Scope, _ string, local bool) (search.LectureContent, error) {
+	client.lookup = func(_ context.Context, scope material.Scope, _ string, local bool) (material.LectureContent, error) {
 		if api.Value(scope.LectureID) != 17 || api.Value(scope.LectureUnitID) != 27 || !local {
 			t.Errorf("invalid lecture retrieval scope: %+v (local %v)", scope, local)
 		}
-		return search.LectureContent{
-			PageChunks:     []search.Passage{{UUID: "target", LectureUnitID: 27, PageNumber: api.Ptr(9), DisplayPageNumber: api.Ptr(11), Text: "target slide text"}},
-			Transcriptions: []search.Passage{{UUID: "recording", LectureUnitID: 27, SegmentStartTime: 53.0, SegmentEndTime: 54.0, Text: "transcript"}},
+		return material.LectureContent{
+			PageChunks:     []material.Passage{{UUID: "target", LectureUnitID: 27, PageNumber: api.Ptr(9), DisplayPageNumber: api.Ptr(11), Text: "target slide text"}},
+			Transcriptions: []material.Passage{{UUID: "recording", LectureUnitID: 27, SegmentStartTime: 53.0, SegmentEndTime: 54.0, Text: "transcript"}},
 		}, nil
 	}
 	mainCalls := 0
@@ -418,12 +418,12 @@ func TestChatDoesNotCiteToolContentCutByBudget(t *testing.T) {
 			return reply(req, "", llm.ToolCall{ID: "retrieve", Name: "lecture_content_retrieval", Arguments: `{"query":"recursion"}`}), nil
 		},
 	}
-	material := fakeMaterial{lectures: true, lookup: func(_ context.Context, _ search.Scope, _ string, _ bool) (search.LectureContent, error) {
-		return search.LectureContent{PageChunks: []search.Passage{{
+	retrieval := fakeMaterial{lectures: true, lookup: func(_ context.Context, _ material.Scope, _ string, _ bool) (material.LectureContent, error) {
+		return material.LectureContent{PageChunks: []material.Passage{{
 			UUID: "source", LectureUnitID: 1, PageNumber: api.Ptr(1), Text: strings.Repeat("A full body of material. ", 25),
 		}}}, nil
 	}}
-	service := Service{models: model, retrieval: material}
+	service := Service{models: model, retrieval: retrieval}
 	reporter := &recordingReporter{}
 	if _, err := service.Chat(context.Background(), api.ChatPipelineExecutionDTO{ChatMode: api.LECTURECHAT}, "", reporter); err != nil {
 		t.Fatal(err)
@@ -435,14 +435,14 @@ func TestChatDoesNotCiteToolContentCutByBudget(t *testing.T) {
 
 func TestLectureRetrievalSearchLimitResetsWhenChangingContext(t *testing.T) {
 	calls := 0
-	material := fakeMaterial{lectures: true, lookup: func(_ context.Context, scope search.Scope, _ string, _ bool) (search.LectureContent, error) {
+	retrieval := fakeMaterial{lectures: true, lookup: func(_ context.Context, scope material.Scope, _ string, _ bool) (material.LectureContent, error) {
 		calls++
 		if calls <= 3 && api.Value(scope.LectureID) != 8 || calls >= 4 && api.Value(scope.LectureID) != 9 {
 			t.Errorf("retrieval call %d resolved old lecture: %+v", calls, scope)
 		}
-		return search.LectureContent{PageChunks: []search.Passage{{UUID: fmt.Sprint(calls)}}}, nil
+		return material.LectureContent{PageChunks: []material.Passage{{UUID: fmt.Sprint(calls)}}}, nil
 	}}
-	service := Service{retrieval: material}
+	service := Service{retrieval: retrieval}
 	c := chatRun{run: run{svc: &service}, dto: api.ChatPipelineExecutionDTO{
 		ChatMode: api.LECTURECHAT, Lecture: &api.PyrisLectureDTO{Id: 8},
 		Course: api.CourseDTO{Id: 7, Lectures: &[]api.PyrisLectureDTO{{Id: 8}, {Id: 9}}},
@@ -491,7 +491,7 @@ func TestQuizGeneratesParallelGroundedQuestionsAndMergesLaterCall(t *testing.T) 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	var materialCalls int
-	retrieval := fakeMaterial{lectures: true, quiz: func(scope search.Scope) string {
+	retrieval := fakeMaterial{lectures: true, quiz: func(scope material.Scope) string {
 		materialCalls++
 		if scope.LectureID == nil || *scope.LectureID != 6 || scope.LectureUnitID != nil {
 			t.Errorf("incorrect quiz grounding scope: %+v", scope)

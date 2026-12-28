@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/ls1intum/Pyris/internal/api"
-	"github.com/ls1intum/Pyris/internal/search"
+	"github.com/ls1intum/Pyris/internal/search/material"
 )
 
 const hiddenAnswer = "[message hidden - user opted out of AI]"
@@ -13,7 +13,7 @@ const hiddenAnswer = "[message hidden - user opted out of AI]"
 func (r *run) discussionMaterial(ctx context.Context, courseID int) materialTools {
 	scope := r.scope(courseID)
 	lectures, faqs := r.materialAvailability(ctx, scope)
-	return materialTools{run: r, scope: func() search.Scope { return scope }, allowLecture: lectures, allowFAQ: faqs}
+	return materialTools{run: r, scope: func() material.Scope { return scope }, allowLecture: lectures, allowFAQ: faqs}
 }
 
 func discussionTools(tools []tool, material materialTools, course api.CourseDTO) []tool {

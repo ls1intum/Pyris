@@ -8,8 +8,9 @@ import (
 
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/config"
-	"github.com/ls1intum/Pyris/internal/intent"
 	"github.com/ls1intum/Pyris/internal/llm"
+	"github.com/ls1intum/Pyris/internal/search/entity"
+	"github.com/ls1intum/Pyris/internal/search/intent"
 )
 
 func TestAnswerStreamSentinelAndRetry(t *testing.T) {
@@ -65,12 +66,12 @@ func (s *searchModels) Chat(_ context.Context, req llm.ChatRequest) (llm.ChatRes
 }
 
 func TestGlobalRefusalFallbackAndBudget(t *testing.T) {
-	entity := api.EntityCandidateDTO{EntityType: "exam", Title: api.Ptr("Midterm"), EntityId: api.Ptr(1)}
+	candidate := api.EntityCandidateDTO{EntityType: "exam", Title: api.Ptr("Midterm"), EntityId: api.Ptr(1)}
 	usage := []llm.Usage{{NumOutputTokens: 25, PipelineID: globalBillingPipeline}}
 	request := api.GlobalSearchRequestDTO{
 		Query: "where can I find the midterm?", SearchesNothing: api.Ptr(true),
 		Settings:         api.PipelineExecutionSettingsDTO{ArtemisBaseUrl: "https://artemis.invalid", StreamResponse: api.Ptr(true)},
-		EntityCandidates: api.Ptr([]api.EntityCandidateDTO{entity}),
+		EntityCandidates: api.Ptr([]api.EntityCandidateDTO{candidate}),
 	}
 	tests := []struct {
 		name         string
@@ -102,7 +103,7 @@ func TestGlobalRefusalFallbackAndBudget(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if api.Value(fields["answer"].(*string)) != tt.wantText || len(fields["entitySources"].([]entitySource)) != tt.wantEntities ||
+			if api.Value(fields["answer"].(*string)) != tt.wantText || len(fields["entitySources"].([]entity.Source)) != tt.wantEntities ||
 				len(fields["tokens"].([]llm.Usage)) != len(tt.outcomes) || reporter.resets != tt.wantReset {
 				t.Fatalf("result = %#v; reporter=%#v", fields, reporter)
 			}

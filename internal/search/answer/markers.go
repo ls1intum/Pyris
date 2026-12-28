@@ -1,4 +1,4 @@
-package search
+package answer
 
 import (
 	"maps"
@@ -34,7 +34,7 @@ func rewriteMarkers(text string, rewrite func([]int) []int) string {
 	})
 }
 
-func readingOrder(answer string, used map[int]bool) []int {
+func ReadingOrder(answer string, used map[int]bool) []int {
 	order := make([]int, 0, len(used))
 	seen := make(map[int]bool, len(used))
 	for _, chain := range claimMarkers.FindAllString(answer, -1) {
@@ -54,7 +54,7 @@ func readingOrder(answer string, used map[int]bool) []int {
 	return order
 }
 
-func renumberMarkers(answer string, order []int) string {
+func RenumberMarkers(answer string, order []int) string {
 	renumber := make(map[int]int, len(order))
 	for i, old := range order {
 		renumber[old+1] = i + 1

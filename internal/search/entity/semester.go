@@ -1,4 +1,4 @@
-package search
+package entity
 
 import (
 	"regexp"
@@ -22,7 +22,7 @@ func stripSemester(text string) string {
 	}
 }
 
-func dedupeSemesterTwins(sources []entitySource, query string) []entitySource {
+func DropSemesterTwins(sources []Source, query string) []Source {
 	if len(sources) == 0 || datedQuery.MatchString(query) {
 		return sources
 	}
@@ -32,7 +32,7 @@ func dedupeSemesterTwins(sources []entitySource, query string) []entitySource {
 		present bool
 	}
 	type twinGroup struct {
-		byCourse map[courseKey][]entitySource
+		byCourse map[courseKey][]Source
 		courses  []courseKey
 	}
 	groups := make(map[twinKey]*twinGroup)
@@ -47,7 +47,7 @@ func dedupeSemesterTwins(sources []entitySource, query string) []entitySource {
 		key := twinKey{source.EntityType, course, title}
 		group := groups[key]
 		if group == nil {
-			group = &twinGroup{byCourse: make(map[courseKey][]entitySource)}
+			group = &twinGroup{byCourse: make(map[courseKey][]Source)}
 			groups[key] = group
 			order = append(order, key)
 		}
@@ -57,7 +57,7 @@ func dedupeSemesterTwins(sources []entitySource, query string) []entitySource {
 		group.byCourse[owner] = append(group.byCourse[owner], source)
 	}
 	now := time.Now()
-	result := make([]entitySource, 0, len(sources))
+	result := make([]Source, 0, len(sources))
 	for _, key := range order {
 		group := groups[key]
 		unique := len(group.courses) > 1
@@ -83,7 +83,7 @@ func dedupeSemesterTwins(sources []entitySource, query string) []entitySource {
 	return result
 }
 
-func prefersSemester(challenger, incumbent entitySource, now time.Time) bool {
+func prefersSemester(challenger, incumbent Source, now time.Time) bool {
 	a, b := challenger.referenceDate, incumbent.referenceDate
 	if a == nil || b == nil {
 		return a != nil

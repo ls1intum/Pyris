@@ -1,4 +1,4 @@
-package search
+package pythontext
 
 import (
 	"fmt"
@@ -6,7 +6,7 @@ import (
 	"unicode"
 )
 
-func quoteTitle(title string) string {
+func Repr(title string) string {
 	delimiter := '\''
 	if strings.ContainsRune(title, '\'') && !strings.ContainsRune(title, '"') {
 		delimiter = '"'
@@ -38,7 +38,7 @@ func quoteTitle(title string) string {
 	return out.String()
 }
 
-func prefixChars(text string, limit int) string {
+func Prefix(text string, limit int) string {
 	// Match the Python character limit without allocating a rune slice.
 	for i := range text {
 		if limit == 0 {

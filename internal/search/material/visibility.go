@@ -1,4 +1,4 @@
-package search
+package material
 
 import (
 	"encoding/json"
@@ -26,16 +26,16 @@ func visibleAt(raw any, now time.Time) bool {
 	return false
 }
 
-func unitReleased(hit vector.Hit, now time.Time) bool {
+func UnitReleased(hit vector.Hit, now time.Time) bool {
 	return visibleAt(hit.Properties["release_date"], now)
 }
 
-func slideVisible(hit vector.Hit, now time.Time) bool {
+func SlideVisible(hit vector.Hit, now time.Time) bool {
 	return visibleAt(hit.Properties["hidden_until"], now)
 }
 
-func transcriptionVisible(hit, unit vector.Hit, slides []vector.Hit, now time.Time) bool {
-	page := getInt(hit.Properties, "page_number")
+func TranscriptionVisible(hit, unit vector.Hit, slides []vector.Hit, now time.Time) bool {
+	page := Number(hit.Properties, "page_number")
 	if page == nil {
 		return false
 	}
@@ -44,7 +44,7 @@ func transcriptionVisible(hit, unit vector.Hit, slides []vector.Hit, now time.Ti
 	}
 	if len(slides) > 0 {
 		for _, slide := range slides {
-			if !slideVisible(slide, now) {
+			if !SlideVisible(slide, now) {
 				return false
 			}
 		}

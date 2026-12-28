@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ls1intum/Pyris/internal/llm"
+	"github.com/ls1intum/Pyris/internal/pythontext"
 )
 
 const (
@@ -38,7 +39,7 @@ func (s *Service) rankGlobal(ctx context.Context, q globalQuery, recalled, entit
 		if text == "" && candidate.lecture != nil {
 			text = candidate.lecture.LectureUnit.Name
 		}
-		texts[i] = prefixChars(text, 2000)
+		texts[i] = pythontext.Prefix(text, 2000)
 	}
 	timeout := time.Duration(s.cfg.GlobalSearchRerankListTimeoutS * float64(time.Second))
 	if q.forAnswer {
@@ -100,7 +101,7 @@ func (s *Service) rankGlobal(ctx context.Context, q globalQuery, recalled, entit
 		for _, candidate := range selected {
 			if candidate.entity != nil {
 				pointer := *candidate.entity
-				pointer.viaPointerTier = true
+				pointer.ViaPointerTier = true
 				candidate.entity = &pointer
 				result = append(result, candidate)
 				cards++

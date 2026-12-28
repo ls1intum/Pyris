@@ -8,6 +8,7 @@ import (
 
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/guard"
+	"github.com/ls1intum/Pyris/internal/search/material"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
@@ -74,7 +75,7 @@ func (s *Service) hybridLanes(ctx context.Context, p visibilityPolicy, hybrid *v
 	group.Go(func() error {
 		rows, err := s.db.Search(searchCtx, vector.LectureUnitSegments, vector.Query{
 			Filter:     vector.And(s.db.InstanceFilter(vector.LectureUnitSegments, p.baseURL), courseFilter),
-			Properties: segmentProperties, Limit: depth, Autocut: auto, Hybrid: hybrid,
+			Properties: material.SegmentProperties, Limit: depth, Autocut: auto, Hybrid: hybrid,
 		})
 		segments = rows
 		return err
@@ -82,7 +83,7 @@ func (s *Service) hybridLanes(ctx context.Context, p visibilityPolicy, hybrid *v
 	group.Go(func() error {
 		rows, err := s.db.Search(searchCtx, vector.LectureTranscriptions, vector.Query{
 			Filter:     vector.And(s.db.InstanceFilter(vector.LectureTranscriptions, p.baseURL), courseFilter, vector.Equal("page_number", -1)),
-			Properties: transcriptionProperties, Limit: depth, Autocut: auto, Hybrid: hybrid,
+			Properties: material.TranscriptionProperties, Limit: depth, Autocut: auto, Hybrid: hybrid,
 		})
 		transcripts = rows
 		return err
@@ -94,8 +95,8 @@ func (s *Service) hybridLanes(ctx context.Context, p visibilityPolicy, hybrid *v
 func ownedGlobalHits(hits []vector.Hit, p visibilityPolicy, allowed, excluded map[int]bool) []vector.Hit {
 	owned := hits[:0]
 	for _, hit := range hits {
-		if key, ok := unitFor(hit); ok && key.baseURL == p.baseURL &&
-			(p.allowed == nil || allowed[key.courseID]) && !excluded[key.courseID] {
+		if key, ok := material.UnitOf(hit); ok && key.BaseURL == p.baseURL &&
+			(p.allowed == nil || allowed[key.CourseID]) && !excluded[key.CourseID] {
 			owned = append(owned, hit)
 		}
 	}
@@ -103,30 +104,30 @@ func ownedGlobalHits(hits []vector.Hit, p visibilityPolicy, allowed, excluded ma
 }
 
 func (s *Service) mapGlobalHits(ctx context.Context, p visibilityPolicy, segments, transcripts []vector.Hit) ([]searchCandidate, error) {
-	allUnits := collectUnitKeys(p.baseURL, segments, transcripts)
-	pages := make(map[pageKey]bool)
+	allUnits := material.UnitsOf(p.baseURL, segments, transcripts)
+	pages := make(map[material.PageKey]bool)
 	for _, hit := range segments {
-		key, ok := unitFor(hit)
-		page := displayPage(hit.Properties)
-		if ok && key.baseURL == p.baseURL && page != nil && *page > 0 {
-			pages[pageKey{key, *page}] = true
+		key, ok := material.UnitOf(hit)
+		page := material.DisplayPage(hit.Properties)
+		if ok && key.BaseURL == p.baseURL && page != nil && *page > 0 {
+			pages[material.PageKey{Unit: key, Page: *page}] = true
 		}
 	}
 	group, fetchCtx := guard.WithContext(ctx)
-	var units map[unitKey]vector.Hit
+	var units map[material.UnitKey]vector.Hit
 	var syncHits []vector.Hit
-	var slides map[pageKey][]vector.Hit
+	var slides map[material.PageKey][]vector.Hit
 	group.Go(func() error {
-		rows, err := s.unitMetadata(fetchCtx, p.baseURL, allUnits, globalUnitProperties)
+		rows, err := s.unitMetadata(fetchCtx, p.baseURL, allUnits, material.UnitLabelProperties)
 		units = rows
 		return err
 	})
 	if len(pages) != 0 {
-		syncUnits, numbers := splitPages(pages)
+		syncUnits, numbers := material.UnitsAndPages(pages)
 		group.Go(func() error {
 			rows, err := s.db.Search(fetchCtx, vector.LectureTranscriptions, vector.Query{
 				Filter:     vector.And(s.keysFilter(vector.LectureTranscriptions, p.baseURL, syncUnits), vector.ContainsAny("page_number", numbers)),
-				Properties: append([]string{"page_number", "segment_start_time"}, unitKeys...), Limit: retrievalCeiling,
+				Properties: append([]string{"page_number", "segment_start_time"}, material.UnitKeyProperties...), Limit: retrievalCeiling,
 			})
 			syncHits = rows
 			return err
@@ -140,17 +141,17 @@ func (s *Service) mapGlobalHits(ctx context.Context, p visibilityPolicy, segment
 	if err := group.Wait(); err != nil {
 		return nil, err
 	}
-	startByDisplay := make(map[pageKey]float64)
+	startByDisplay := make(map[material.PageKey]float64)
 	for _, hit := range syncHits {
-		key, owned := unitFor(hit)
-		page := getInt(hit.Properties, "page_number")
+		key, owned := material.UnitOf(hit)
+		page := material.Number(hit.Properties, "page_number")
 		start, hasStart := hit.Properties["segment_start_time"].(float64)
 		if !owned || page == nil || !hasStart {
 			continue
 		}
-		position := pageKey{key, *page}
+		position := material.PageKey{Unit: key, Page: *page}
 		unit, exists := units[key]
-		if !pages[position] || !exists || !transcriptionVisible(hit, unit, slides[position], p.now) {
+		if !pages[position] || !exists || !material.TranscriptionVisible(hit, unit, slides[position], p.now) {
 			continue
 		}
 		if previous, found := startByDisplay[position]; !found || start < previous {
@@ -159,20 +160,20 @@ func (s *Service) mapGlobalHits(ctx context.Context, p visibilityPolicy, segment
 	}
 	mapped := make([]searchCandidate, 0, len(segments)+len(transcripts))
 	for _, hit := range segments {
-		key, _ := unitFor(hit)
+		key, _ := material.UnitOf(hit)
 		unit, found := units[key]
-		page := getInt(hit.Properties, "page_number")
-		snippet := getString(hit.Properties, "segment_summary")
-		if !found || !p.permitsRelease(unit, key) || !slideVisible(hit, p.now) ||
+		page := material.Number(hit.Properties, "page_number")
+		snippet := material.Text(hit.Properties, "segment_summary")
+		if !found || !p.permitsRelease(unit, key) || !material.SlideVisible(hit, p.now) ||
 			page == nil || *page < 0 || !usableSnippet(snippet) {
 			continue
 		}
 		location := api.LectureUnitInfo{
 			SourceType: "lecture_unit_slide", PageNumber: *page, DisplayMeta: api.Ptr(fmt.Sprintf("p. %d", *page)),
-			QueryParams: map[string]any{"unit": key.unitID, "page": *page},
+			QueryParams: map[string]any{"unit": key.LectureUnitID, "page": *page},
 		}
-		if display := displayPage(hit.Properties); display != nil {
-			if start, ok := startByDisplay[pageKey{key, *display}]; ok {
+		if display := material.DisplayPage(hit.Properties); display != nil {
+			if start, ok := startByDisplay[material.PageKey{Unit: key, Page: *display}]; ok {
 				location.SourceType = "lecture_unit_slide_video"
 				location.QueryParams["timestamp"] = start
 				location.DisplayMeta = api.Ptr(fmt.Sprintf("p. %d · %s", *page, videoPosition(start)))
@@ -181,20 +182,20 @@ func (s *Service) mapGlobalHits(ctx context.Context, p visibilityPolicy, segment
 		mapped = append(mapped, searchCandidate{score: hit.Score, unit: key, lecture: materialResult(key, unit, location, snippet)})
 	}
 	for _, hit := range transcripts {
-		key, _ := unitFor(hit)
+		key, _ := material.UnitOf(hit)
 		unit, found := units[key]
-		page := getInt(hit.Properties, "page_number")
+		page := material.Number(hit.Properties, "page_number")
 		start, hasStart := hit.Properties["segment_start_time"].(float64)
-		snippet := getString(hit.Properties, "segment_summary")
+		snippet := material.Text(hit.Properties, "segment_summary")
 		if snippet == "" {
-			snippet = getString(hit.Properties, "segment_text")
+			snippet = material.Text(hit.Properties, "segment_text")
 		}
 		if !found || !p.permitsRelease(unit, key) || !hasStart || page == nil || *page != -1 || !usableSnippet(snippet) {
 			continue
 		}
 		location := api.LectureUnitInfo{
 			SourceType: "lecture_unit_video", PageNumber: -1, DisplayMeta: api.Ptr(videoPosition(start)),
-			QueryParams: map[string]any{"unit": key.unitID, "timestamp": start},
+			QueryParams: map[string]any{"unit": key.LectureUnitID, "timestamp": start},
 		}
 		mapped = append(mapped, searchCandidate{score: hit.Score, unit: key, lecture: materialResult(key, unit, location, snippet)})
 	}
@@ -202,19 +203,19 @@ func (s *Service) mapGlobalHits(ctx context.Context, p visibilityPolicy, segment
 	return mapped, nil
 }
 
-func materialResult(key unitKey, unit vector.Hit, location api.LectureUnitInfo, snippet string) *api.LectureSearchResultDTO {
+func materialResult(key material.UnitKey, unit vector.Hit, location api.LectureUnitInfo, snippet string) *api.LectureSearchResultDTO {
 	metadata := unit.Properties
-	lectureName := getString(metadata, "lecture_name")
+	lectureName := material.Text(metadata, "lecture_name")
 	unitName, hasUnitName := metadata["lecture_unit_name"].(string)
 	if !hasUnitName {
 		unitName = lectureName
 	}
-	location.Id = key.unitID
+	location.Id = key.LectureUnitID
 	location.Name = unitName
-	location.Link = fmt.Sprintf("/courses/%d/lectures/%d", key.courseID, key.lectureID)
+	location.Link = fmt.Sprintf("/courses/%d/lectures/%d", key.CourseID, key.LectureID)
 	return &api.LectureSearchResultDTO{
-		Course:      api.CourseInfo{Id: key.courseID, Name: getString(metadata, "course_name")},
-		Lecture:     api.LectureInfo{Id: key.lectureID, Name: lectureName},
+		Course:      api.CourseInfo{Id: key.CourseID, Name: material.Text(metadata, "course_name")},
+		Lecture:     api.LectureInfo{Id: key.LectureID, Name: lectureName},
 		LectureUnit: location,
 		Snippet:     snippet,
 	}

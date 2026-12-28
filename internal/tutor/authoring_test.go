@@ -10,7 +10,7 @@ import (
 
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/llm"
-	"github.com/ls1intum/Pyris/internal/search"
+	"github.com/ls1intum/Pyris/internal/search/material"
 )
 
 func TestFAQRewriteRetrievesCourseMaterialAndBillsConsistency(t *testing.T) {
@@ -32,11 +32,11 @@ func TestFAQRewriteRetrievesCourseMaterialAndBillsConsistency(t *testing.T) {
 			return llm.ChatResult{}, fmt.Errorf("unexpected role %v", req.Role)
 		}
 	}}
-	material := fakeMaterial{faq: func(scope search.Scope, query string, limit int, alpha float64, local bool) []search.FAQ {
+	material := fakeMaterial{faq: func(scope material.Scope, query string, limit int, alpha float64, local bool) []material.FAQ {
 		if scope.BaseURL != "https://artemis.invalid" || scope.CourseID != 3 || query != "The exam is on Tuesday." || limit != 10 || alpha != 0.75 || !local {
 			t.Errorf("bad FAQ lookup scope=%+v query=%s limit=%d alpha=%f local=%v", scope, query, limit, alpha, local)
 		}
-		return []search.FAQ{{
+		return []material.FAQ{{
 			FAQID: 9, QuestionTitle: "When is the exam?", QuestionAnswer: "The exam is on Wednesday.",
 			CourseID: 3, BaseURL: scope.BaseURL,
 		}}
@@ -72,8 +72,8 @@ func TestConsistentFAQIgnoresUnusedFields(t *testing.T) {
 			}
 			return reply(req, "Rewritten."), nil
 		}}
-		service := Service{models: model, retrieval: fakeMaterial{faq: func(search.Scope, string, int, float64, bool) []search.FAQ {
-			return []search.FAQ{{FAQID: 9, CourseID: 3}}
+		service := Service{models: model, retrieval: fakeMaterial{faq: func(material.Scope, string, int, float64, bool) []material.FAQ {
+			return []material.FAQ{{FAQID: 9, CourseID: 3}}
 		}}}
 		dto := apiJSON[api.RewritingPipelineExecutionDTO](t, `{"execution":{"settings":{"variant":"faq"}},"courseId":3,"toBeRewritten":"Text"}`)
 		fields, err := service.Rewrite(t.Context(), dto, &recordingReporter{})

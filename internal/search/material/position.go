@@ -1,4 +1,4 @@
-package search
+package material
 
 import (
 	"maps"
@@ -7,42 +7,42 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-type ContextPage struct {
+type SlidePosition struct {
 	LectureUnitID int
 	Page          int
 }
 
-type ContextTimestamp struct {
+type VideoPosition struct {
 	LectureUnitID int
 	Timestamp     float64
 }
 
 // Include every part of the Artemis identity in the join, even when a query
 // already has an instance and unit ID filter.
-type unitKey struct {
-	baseURL                     string
-	courseID, lectureID, unitID int
+type UnitKey struct {
+	BaseURL                            string
+	CourseID, LectureID, LectureUnitID int
 }
 
-type pageKey struct {
-	unit unitKey
-	page int
+type PageKey struct {
+	Unit UnitKey
+	Page int
 }
 
-func unitFor(hit vector.Hit) (unitKey, bool) {
+func UnitOf(hit vector.Hit) (UnitKey, bool) {
 	props := hit.Properties
 	owner, hasOwner := props["base_url"].(string)
 	course, hasCourse := props["course_id"].(int)
 	lecture, hasLecture := props["lecture_id"].(int)
 	unit, hasUnit := props["lecture_unit_id"].(int)
-	return unitKey{owner, course, lecture, unit}, hasOwner && hasCourse && hasLecture && hasUnit
+	return UnitKey{owner, course, lecture, unit}, hasOwner && hasCourse && hasLecture && hasUnit
 }
 
-func collectUnitKeys(baseURL string, lists ...[]vector.Hit) map[unitKey]bool {
-	keys := make(map[unitKey]bool)
+func UnitsOf(baseURL string, lists ...[]vector.Hit) map[UnitKey]bool {
+	keys := make(map[UnitKey]bool)
 	for _, list := range lists {
 		for _, hit := range list {
-			if key, ok := unitFor(hit); ok && key.baseURL == baseURL {
+			if key, ok := UnitOf(hit); ok && key.BaseURL == baseURL {
 				keys[key] = true
 			}
 		}
@@ -50,20 +50,20 @@ func collectUnitKeys(baseURL string, lists ...[]vector.Hit) map[unitKey]bool {
 	return keys
 }
 
-func unitIDs(keys map[unitKey]bool) []int {
+func UnitIDs(keys map[UnitKey]bool) []int {
 	ids := make(map[int]struct{})
 	for key := range keys {
-		ids[key.unitID] = struct{}{}
+		ids[key.LectureUnitID] = struct{}{}
 	}
 	return slices.Sorted(maps.Keys(ids))
 }
 
-func splitPages(positions map[pageKey]bool) (map[unitKey]bool, []int) {
-	units := make(map[unitKey]bool)
+func UnitsAndPages(positions map[PageKey]bool) (map[UnitKey]bool, []int) {
+	units := make(map[UnitKey]bool)
 	numbers := make(map[int]struct{})
 	for position := range positions {
-		units[position.unit] = true
-		numbers[position.page] = struct{}{}
+		units[position.Unit] = true
+		numbers[position.Page] = struct{}{}
 	}
 	return units, slices.Sorted(maps.Keys(numbers))
 }

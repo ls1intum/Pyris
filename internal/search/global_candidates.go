@@ -11,6 +11,9 @@ import (
 
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/llm"
+	"github.com/ls1intum/Pyris/internal/pythontext"
+	"github.com/ls1intum/Pyris/internal/search/entity"
+	"github.com/ls1intum/Pyris/internal/search/material"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
@@ -26,15 +29,15 @@ type globalQuery struct {
 	limit            int
 	local, forAnswer bool
 	policy           visibilityPolicy
-	entities         []entitySource
+	entities         []entity.Source
 	onRanking        func()
 }
 
 type searchCandidate struct {
 	score   float64
-	unit    unitKey
+	unit    material.UnitKey
 	lecture *api.LectureSearchResultDTO
-	entity  *entitySource
+	entity  *entity.Source
 }
 
 func (c searchCandidate) snippet() string {
@@ -85,7 +88,7 @@ func (s *Service) globalCandidates(ctx context.Context, q globalQuery) ([]search
 	} else if q.forAnswer {
 		alphas = []float64{.5, .1}
 	}
-	entities := dedupeSemesterTwins(q.entities, q.query)
+	entities := entity.DropSemesterTwins(q.entities, q.query)
 	entities = entities[:min(len(entities), entityMax)]
 	entityPool := make([]searchCandidate, len(entities))
 	for i := range entities {
@@ -136,7 +139,7 @@ func sortCandidates(items []searchCandidate) {
 }
 
 func snippetKey(c searchCandidate) string {
-	return strings.TrimSpace(foldSnippet.String(prefixChars(c.snippet(), 100)))
+	return strings.TrimSpace(foldSnippet.String(pythontext.Prefix(c.snippet(), 100)))
 }
 
 func dedupeSnippets(scored []searchCandidate) []searchCandidate {

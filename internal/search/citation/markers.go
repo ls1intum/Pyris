@@ -1,4 +1,4 @@
-package search
+package citation
 
 import (
 	"regexp"
@@ -15,7 +15,7 @@ var (
 	pendingMarker      = regexp.MustCompile(`\[(?:s(?:r(?:c(?::\d*)?)?)?)?\z|\[c(?:i(?:t(?:e(?::[^\]\n]*)?)?)?)?\z`)
 )
 
-type CitationLabel struct {
+type Label struct {
 	Keyword string
 	Summary string
 }
@@ -32,15 +32,15 @@ func mapProse(text string, transform func(string) string) string {
 	return out.String()
 }
 
-func StripCiteBlocks(text string) string { return citeBlock.ReplaceAllString(text, "") }
+func stripCiteBlocks(text string) string { return citeBlock.ReplaceAllString(text, "") }
 
 func StripSourceMarkers(text string) string {
-	return mapProse(StripCiteBlocks(text), func(prose string) string {
+	return mapProse(stripCiteBlocks(text), func(prose string) string {
 		return brokenSourceMarker.ReplaceAllString(markerChain.ReplaceAllString(prose, ""), "")
 	})
 }
 
-func CitedSourceIDs(text string, registry *CitationRegistry) []int {
+func CitedIDs(text string, registry *Registry) []int {
 	var ids []int
 	seen := make(map[int]bool)
 	mapProse(text, func(prose string) string {
@@ -59,8 +59,8 @@ func CitedSourceIDs(text string, registry *CitationRegistry) []int {
 	return ids
 }
 
-func RenderCitations(text string, registry *CitationRegistry, labels map[int]CitationLabel) string {
-	return mapProse(StripCiteBlocks(text), func(prose string) string {
+func Render(text string, registry *Registry, labels map[int]Label) string {
+	return mapProse(stripCiteBlocks(text), func(prose string) string {
 		converted := markerChain.ReplaceAllStringFunc(prose, func(chain string) string {
 			var blocks strings.Builder
 			seen := make(map[int]bool)
@@ -82,7 +82,7 @@ func RenderCitations(text string, registry *CitationRegistry, labels map[int]Cit
 	})
 }
 
-func CitationFreeDraft(text string) string {
+func CleanDraft(text string) string {
 	draft := StripSourceMarkers(text)
 	spans := markdownCode.FindAllStringIndex(draft, -1)
 	if len(spans) > 0 && spans[len(spans)-1][1] == len(draft) {

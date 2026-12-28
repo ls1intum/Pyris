@@ -16,11 +16,15 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/callback"
 	"github.com/ls1intum/Pyris/internal/config"
-	"github.com/ls1intum/Pyris/internal/intent"
 	"github.com/ls1intum/Pyris/internal/llm"
+	"github.com/ls1intum/Pyris/internal/search/citation"
+	"github.com/ls1intum/Pyris/internal/search/entity"
+	"github.com/ls1intum/Pyris/internal/search/intent"
+	"github.com/ls1intum/Pyris/internal/search/material"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
@@ -121,14 +125,14 @@ func TestSearchWeaviate(t *testing.T) {
 		legacy := New(&cfg, db, llm.New(&cfg, mock.Client()))
 		t.Cleanup(func() { _ = legacy.Close() })
 		legacy.db = legacyOwnerFilter{db}
-		scope := Scope{BaseURL: owner, CourseID: searchCourse, LectureID: api.Ptr(searchLecture)}
+		scope := material.Scope{BaseURL: owner, CourseID: searchCourse, LectureID: api.Ptr(searchLecture)}
 		if !legacy.HasLectures(t.Context(), scope) || !legacy.HasFAQs(t.Context(), scope) {
 			t.Fatal("owned lecture or FAQ tool was unavailable")
 		}
 		if lang, err := legacy.CourseMaterialLanguage(t.Context(), scope); lang != "de" || err != nil {
 			t.Fatalf("course material language = %q, %v", lang, err)
 		}
-		absent := Scope{BaseURL: owner, CourseID: searchCourse + 2}
+		absent := material.Scope{BaseURL: owner, CourseID: searchCourse + 2}
 		if legacy.HasLectures(t.Context(), absent) || legacy.HasFAQs(t.Context(), absent) {
 			t.Fatal("foreign content enabled tools for an empty course")
 		}
@@ -140,14 +144,14 @@ func TestSearchWeaviate(t *testing.T) {
 		if provider.embeds.Load()-before != 1 || len(content.PageChunks) == 0 || len(content.Segments) == 0 || len(content.Transcriptions) == 0 {
 			t.Fatalf("retrieval should share one embedding and return all lanes: %#v", content)
 		}
-		rendered := FormatLectureContent(content, nil)
+		rendered := citation.FormatLectureContent(content, nil)
 		if !strings.Contains(rendered, "Page: 7, point-out id: 2") ||
 			strings.Contains(rendered, fixture.foreignText) || strings.Contains(rendered, fixture.overlayTranscript) {
 			t.Fatalf("unsafe or malformed lecture tool output:\n%s", rendered)
 		}
 		current, err := legacy.ContextContent(t.Context(), scope,
-			[]ContextPage{{searchUnit, 2}, {searchUnit + 1, 1}, {searchUnit + 2, 4}},
-			[]ContextTimestamp{{searchUnit, 20}, {searchUnit + 2, 20}})
+			[]material.SlidePosition{{LectureUnitID: searchUnit, Page: 2}, {LectureUnitID: searchUnit + 1, Page: 1}, {LectureUnitID: searchUnit + 2, Page: 4}},
+			[]material.VideoPosition{{LectureUnitID: searchUnit, Timestamp: 20}, {LectureUnitID: searchUnit + 2, Timestamp: 20}})
 		if err != nil || len(current.PageChunks) != 1 || len(current.Transcriptions) != 1 ||
 			current.Transcriptions[0].Text != fixture.nextTranscript || current.PageChunks[0].Text != fixture.pageText {
 			t.Fatalf("half-open timestamp or context visibility regression: %#v, %v", current, err)
@@ -178,7 +182,7 @@ func TestSearchWeaviate(t *testing.T) {
 		service := New(&split, db, llm.New(&split, mock.Client()))
 		t.Cleanup(func() { _ = service.Close() })
 		before := provider.embeds.Load()
-		scope := Scope{BaseURL: owner, CourseID: searchCourse}
+		scope := material.Scope{BaseURL: owner, CourseID: searchCourse}
 		faqs, err := service.RetrieveFAQs(t.Context(), scope, "Deadline", 10, .9, true)
 		if err != nil || len(faqs) != 1 || faqs[0].QuestionAnswer != fixture.faqAnswer || provider.embeds.Load() != before {
 			t.Fatalf("local keyword fallback returned %#v, error %v, embedding calls %d", faqs, err, provider.embeds.Load()-before)
@@ -224,7 +228,7 @@ func TestSearchWeaviate(t *testing.T) {
 			service := New(&c, db, llm.New(&c, campus.Client()))
 			service.intent = fixedIntent(intent.TriggerAI)
 			t.Cleanup(func() { _ = service.Close() })
-			scope := Scope{BaseURL: owner, CourseID: searchCourse}
+			scope := material.Scope{BaseURL: owner, CourseID: searchCourse}
 			content, err := service.RetrieveLecture(t.Context(), scope, "Stacks", true)
 			if err != nil || len(content.PageChunks) == 0 || len(content.Segments) == 0 {
 				t.Fatalf("local chat retrieval: %v, %#v", err, content)
@@ -315,13 +319,13 @@ func TestSearchWeaviate(t *testing.T) {
 	})
 
 	t.Run("a long recording without slides sends a bounded list to the reranker", func(t *testing.T) {
-		key := unitKey{owner, searchCourse + 20, searchLecture, searchUnit + 200}
+		key := material.UnitKey{BaseURL: owner, CourseID: searchCourse + 20, LectureID: searchLecture, LectureUnitID: searchUnit + 200}
 		rows := func(count int, properties func(i int) map[string]any) []vector.Object {
 			objects := make([]vector.Object, count)
 			for i := range objects {
 				fields := properties(i)
-				fields["base_url"], fields["base_url_exact"] = key.baseURL, key.baseURL
-				fields["course_id"], fields["lecture_id"], fields["lecture_unit_id"] = key.courseID, key.lectureID, key.unitID
+				fields["base_url"], fields["base_url_exact"] = key.BaseURL, key.BaseURL
+				fields["course_id"], fields["lecture_id"], fields["lecture_unit_id"] = key.CourseID, key.LectureID, key.LectureUnitID
 				objects[i] = vector.Object{ID: uuid.NewString(), Vector: []float32{1, 0, 0}, Properties: fields}
 			}
 			return objects
@@ -344,7 +348,7 @@ func TestSearchWeaviate(t *testing.T) {
 			}
 		}
 		provider.documents.Store(0)
-		content, err := s.RetrieveLecture(t.Context(), Scope{BaseURL: owner, CourseID: key.courseID}, "recording", false)
+		content, err := s.RetrieveLecture(t.Context(), material.Scope{BaseURL: owner, CourseID: key.CourseID}, "recording", false)
 		if err != nil || len(content.Segments) != 2 || len(content.Transcriptions) != lectureTop {
 			t.Fatalf("segments %d, transcripts %d, %v", len(content.Segments), len(content.Transcriptions), err)
 		}
@@ -448,18 +452,18 @@ func loadSearchFixture(t *testing.T, db *vector.Client, owner, foreign string) s
 		foreignText:        "STACKS FOREIGN INSTANCE MARKER",
 		faqAnswer:          "The deadline is next Monday.",
 	}
-	seed := func(collection string, key unitKey, properties map[string]any) {
+	seed := func(collection string, key material.UnitKey, properties map[string]any) {
 		t.Helper()
-		properties["base_url"], properties["course_id"] = key.baseURL, key.courseID
+		properties["base_url"], properties["course_id"] = key.BaseURL, key.CourseID
 		if collection != vector.FAQs {
-			properties["base_url_exact"], properties["lecture_id"], properties["lecture_unit_id"] = key.baseURL, key.lectureID, key.unitID
+			properties["base_url_exact"], properties["lecture_id"], properties["lecture_unit_id"] = key.BaseURL, key.LectureID, key.LectureUnitID
 		}
 		err := db.Write(t.Context(), collection, []vector.Object{{ID: uuid.NewString(), Properties: properties, Vector: []float32{1, 0, 0}}})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	unit := func(key unitKey, name string, release any) {
+	unit := func(key material.UnitKey, name string, release any) {
 		values := map[string]any{
 			"course_name": "Algorithms", "course_language": "de", "lecture_name": name,
 			"lecture_unit_name": name + " unit",
@@ -469,7 +473,7 @@ func loadSearchFixture(t *testing.T, db *vector.Client, owner, foreign string) s
 		}
 		seed(vector.LectureUnits, key, values)
 	}
-	slide := func(key unitKey, physical, display int, text, summary string, hidden any) {
+	slide := func(key material.UnitKey, physical, display int, text, summary string, hidden any) {
 		body := func(contentType, content string) map[string]any {
 			props := map[string]any{"page_number": physical, "display_page_number": display, contentType: content}
 			if hidden != nil {
@@ -480,19 +484,19 @@ func loadSearchFixture(t *testing.T, db *vector.Client, owner, foreign string) s
 		seed(vector.Lectures, key, body("page_text_content", text))
 		seed(vector.LectureUnitSegments, key, body("segment_summary", summary))
 	}
-	speech := func(key unitKey, page int, start, end float64, text string) {
+	speech := func(key material.UnitKey, page int, start, end float64, text string) {
 		seed(vector.LectureTranscriptions, key, map[string]any{
 			"page_number": page, "segment_start_time": start, "segment_end_time": end,
 			"segment_text": text, "segment_summary": text, "language": "en",
 		})
 	}
-	released := unitKey{owner, searchCourse, searchLecture, searchUnit}
-	pending := unitKey{owner, searchCourse, searchLecture, searchUnit + 1}
-	overlay := unitKey{owner, searchCourse, searchLecture, searchUnit + 2}
-	video := unitKey{owner, searchCourse, searchLecture, searchUnit + 3}
-	excluded := unitKey{owner, searchCourse + 1, searchLecture, searchUnit + 4}
-	other := unitKey{foreign, searchCourse, searchLecture, searchUnit}
-	otherCourse := unitKey{foreign, searchCourse + 2, searchLecture, searchUnit + 5}
+	released := material.UnitKey{BaseURL: owner, CourseID: searchCourse, LectureID: searchLecture, LectureUnitID: searchUnit}
+	pending := material.UnitKey{BaseURL: owner, CourseID: searchCourse, LectureID: searchLecture, LectureUnitID: searchUnit + 1}
+	overlay := material.UnitKey{BaseURL: owner, CourseID: searchCourse, LectureID: searchLecture, LectureUnitID: searchUnit + 2}
+	video := material.UnitKey{BaseURL: owner, CourseID: searchCourse, LectureID: searchLecture, LectureUnitID: searchUnit + 3}
+	excluded := material.UnitKey{BaseURL: owner, CourseID: searchCourse + 1, LectureID: searchLecture, LectureUnitID: searchUnit + 4}
+	other := material.UnitKey{BaseURL: foreign, CourseID: searchCourse, LectureID: searchLecture, LectureUnitID: searchUnit}
+	otherCourse := material.UnitKey{BaseURL: foreign, CourseID: searchCourse + 2, LectureID: searchLecture, LectureUnitID: searchUnit + 5}
 	unit(released, "Stacks", nil)
 	unit(pending, "Unreleased", future)
 	unit(overlay, "Overlay", nil)
@@ -512,9 +516,9 @@ func loadSearchFixture(t *testing.T, db *vector.Client, owner, foreign string) s
 	speech(overlay, 15, 10, 30, f.overlayTranscript)
 	speech(video, -1, 15, 30, "Stack video-only passage.")
 	speech(other, 7, 1, 30, f.foreignText)
-	for _, key := range []unitKey{released, other, otherCourse} {
+	for _, key := range []material.UnitKey{released, other, otherCourse} {
 		answer := f.faqAnswer
-		if key.baseURL == foreign {
+		if key.BaseURL == foreign {
 			answer = f.foreignText
 		}
 		seed(vector.FAQs, key, map[string]any{"faq_id": searchUnit, "question_title": "Deadline", "question_answer": answer})
@@ -639,7 +643,7 @@ type searchFrame struct {
 	RunState, Stage, PartialResult string
 	Answer                         *string
 	Sources                        []api.LectureSearchResultDTO
-	EntitySources                  []entitySource
+	EntitySources                  []entity.Source
 	CitationSourceTypes            []string
 	Tokens                         []llm.Usage
 }

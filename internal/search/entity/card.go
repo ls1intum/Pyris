@@ -1,4 +1,4 @@
-package search
+package entity
 
 import (
 	"fmt"
@@ -8,9 +8,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/ls1intum/Pyris/internal/api"
+	"github.com/ls1intum/Pyris/internal/pythontext"
 )
 
-type entitySource struct {
+type Source struct {
 	EntityType   string          `json:"entityType"`
 	EntityID     *int            `json:"entityId"`
 	Course       *api.CourseInfo `json:"course"`
@@ -19,7 +20,7 @@ type entitySource struct {
 	Link         *string         `json:"link"`
 	ExerciseType *string         `json:"exerciseType"`
 
-	viaPointerTier bool
+	ViaPointerTier bool `json:"-"`
 	referenceDate  *time.Time
 }
 
@@ -29,8 +30,8 @@ var entityLabels = map[string]string{
 	"course": "Course", "post": "Post", "answer_post": "Post answer",
 }
 
-func renderEntities(candidates []api.EntityCandidateDTO) []entitySource {
-	result := make([]entitySource, 0, len(candidates))
+func Cards(candidates []api.EntityCandidateDTO) []Source {
+	result := make([]Source, 0, len(candidates))
 	for _, candidate := range candidates {
 		var course *api.CourseInfo
 		if name := api.Value(candidate.CourseName); candidate.CourseId != nil && name != "" {
@@ -44,7 +45,7 @@ func renderEntities(candidates []api.EntityCandidateDTO) []entitySource {
 				break
 			}
 		}
-		result = append(result, entitySource{
+		result = append(result, Source{
 			EntityType: candidate.EntityType, EntityID: candidate.EntityId, Course: course,
 			Title: strings.TrimSpace(api.Value(candidate.Title)), Snippet: renderEntityCard(candidate),
 			Link: candidate.Link, ExerciseType: candidate.ExerciseType, referenceDate: referenceDate,
@@ -62,13 +63,13 @@ func renderEntityCard(candidate api.EntityCandidateDTO) string {
 	title := strings.TrimSpace(api.Value(candidate.Title))
 	head := label
 	if title != "" {
-		head += ": " + quoteTitle(title)
+		head += ": " + pythontext.Repr(title)
 	}
 	if ext := api.Value(candidate.ExerciseType); kind == "exercise" && ext != "" {
-		head = fmt.Sprintf("%s exercise: %s", capitalize(ext), quoteTitle(title))
+		head = fmt.Sprintf("%s exercise: %s", capitalize(ext), pythontext.Repr(title))
 	}
 	if course := api.Value(candidate.CourseName); course != "" && kind != "course" {
-		head += " in course " + quoteTitle(strings.TrimSpace(course))
+		head += " in course " + pythontext.Repr(strings.TrimSpace(course))
 	}
 
 	var facts []string
@@ -119,7 +120,7 @@ func renderEntityCard(candidate api.EntityCandidateDTO) string {
 		passage = api.Value(candidate.Description)
 	}
 	if description := strings.TrimSpace(passage); description != "" {
-		parts = append(parts, prefixChars(description, 800))
+		parts = append(parts, pythontext.Prefix(description, 800))
 	} else if kind == "lecture" || kind == "lecture_unit" || kind == "exercise" {
 		noun := "lecture"
 		if kind == "exercise" {

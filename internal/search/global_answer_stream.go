@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/ls1intum/Pyris/internal/callback"
+	"github.com/ls1intum/Pyris/internal/search/answer"
 )
 
 type answerStream struct {
@@ -23,12 +24,12 @@ func (s *answerStream) delta(delta string) {
 	}
 	s.buffer += delta
 	text := strings.ToLower(strings.TrimSpace(s.buffer))
-	if strings.HasPrefix(text, noAnswer) {
+	if strings.HasPrefix(text, answer.NoAnswer) {
 		s.refused = true
 		s.buffer = ""
 		return
 	}
-	if strings.HasPrefix(noAnswer, text) {
+	if strings.HasPrefix(answer.NoAnswer, text) {
 		return
 	}
 	s.downstream.Delta(s.buffer, nil)

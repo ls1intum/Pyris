@@ -8,11 +8,11 @@ import (
 
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/llm"
-	"github.com/ls1intum/Pyris/internal/search"
+	"github.com/ls1intum/Pyris/internal/search/citation"
 )
 
 func chatDraft(text string) string {
-	draft := strings.ReplaceAll(search.CitationFreeDraft(text), quizPlaceholder, "")
+	draft := strings.ReplaceAll(citation.CleanDraft(text), quizPlaceholder, "")
 	for size := min(len(quizPlaceholder)-1, len(draft)); size > 0; size-- {
 		if strings.HasSuffix(draft, quizPlaceholder[:size]) {
 			draft = draft[:len(draft)-size]
@@ -28,8 +28,8 @@ func cleanCitationLabel(text string) string {
 
 func (c *chatRun) addCitations(ctx context.Context, answer, language string) string {
 	registry := c.material.citations
-	ids := search.CitedSourceIDs(answer, registry)
-	labels := map[int]search.CitationLabel{}
+	ids := citation.CitedIDs(answer, registry)
+	labels := map[int]citation.Label{}
 	if len(ids) != 0 && ctx.Err() == nil {
 		excerpts := make([]string, 0, len(ids))
 		for _, id := range ids {
@@ -55,11 +55,11 @@ func (c *chatRun) addCitations(ctx context.Context, answer, language string) str
 		}
 		if err == nil && json.Unmarshal([]byte(unwrapJSON(result.Text)), &rendered) == nil {
 			for _, label := range rendered.Labels {
-				labels[label.Source] = search.CitationLabel{
+				labels[label.Source] = citation.Label{
 					Keyword: cleanCitationLabel(label.Keyword), Summary: cleanCitationLabel(label.Summary),
 				}
 			}
 		}
 	}
-	return search.RenderCitations(answer, registry, labels)
+	return citation.Render(answer, registry, labels)
 }

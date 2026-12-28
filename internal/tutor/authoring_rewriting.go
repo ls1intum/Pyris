@@ -10,7 +10,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/callback"
 	"github.com/ls1intum/Pyris/internal/llm"
-	"github.com/ls1intum/Pyris/internal/search"
+	"github.com/ls1intum/Pyris/internal/search/material"
 )
 
 const rewritingBilling = "IRIS_REWRITING_PIPELINE"
@@ -85,7 +85,7 @@ type faqConsistency struct {
 	Improved    any             `json:"improved version"`
 }
 
-func (r *run) checkFAQConsistency(ctx context.Context, faqs []search.FAQ, answer string) (faqConsistency, error) {
+func (r *run) checkFAQConsistency(ctx context.Context, faqs []material.FAQ, answer string) (faqConsistency, error) {
 	promptFAQs := make([]map[string]any, len(faqs))
 	for i, faq := range faqs {
 		promptFAQs[i] = map[string]any{

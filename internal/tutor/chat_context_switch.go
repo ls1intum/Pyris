@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"github.com/ls1intum/Pyris/internal/api"
-	"github.com/ls1intum/Pyris/internal/search"
+	"github.com/ls1intum/Pyris/internal/search/material"
 )
 
 type suggestedContext struct {
@@ -14,7 +14,7 @@ type suggestedContext struct {
 	EntityID int              `json:"entityId"`
 }
 
-func (c *chatRun) lectureScope() search.Scope {
+func (c *chatRun) lectureScope() material.Scope {
 	scope := c.scope(c.dto.Course.Id)
 	if c.switchTo != nil {
 		if c.switchTo.Mode == api.LECTURECHAT {

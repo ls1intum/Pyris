@@ -9,6 +9,7 @@ import (
 
 	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/llm"
+	"github.com/ls1intum/Pyris/internal/search/material"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
@@ -21,55 +22,55 @@ const (
 	lectureTranscriptRows = 25
 )
 
-func (s *Service) RetrieveLecture(ctx context.Context, scope Scope, query string, local bool) (LectureContent, error) {
-	if !scope.valid() || strings.TrimSpace(query) == "" {
-		return LectureContent{}, nil
+func (s *Service) RetrieveLecture(ctx context.Context, scope material.Scope, query string, local bool) (material.LectureContent, error) {
+	if !scope.Valid() || strings.TrimSpace(query) == "" {
+		return material.LectureContent{}, nil
 	}
 	now := time.Now()
 	var unit *vector.Hit
 	var transcription *vector.Hit
 	group, lookupCtx := guard.WithContext(ctx)
 	group.Go(func() error {
-		hit, err := s.firstOwned(lookupCtx, vector.LectureUnits, scope, append([]string{"release_date"}, unitKeys...), func(hit vector.Hit) bool {
-			return unitReleased(hit, now)
+		hit, err := s.firstOwned(lookupCtx, vector.LectureUnits, scope, append([]string{"release_date"}, material.UnitKeyProperties...), func(hit vector.Hit) bool {
+			return material.UnitReleased(hit, now)
 		})
 		unit = hit
 		return err
 	})
 	group.Go(func() error {
-		hit, err := s.firstOwned(lookupCtx, vector.LectureTranscriptions, scope, unitKeys, nil)
+		hit, err := s.firstOwned(lookupCtx, vector.LectureTranscriptions, scope, material.UnitKeyProperties, nil)
 		transcription = hit
 		return err
 	})
 	if err := group.Wait(); err != nil || unit == nil {
-		return LectureContent{}, err
+		return material.LectureContent{}, err
 	}
 	hybrid := vector.Hybrid{Query: query}
 	if !local || !s.cfg.LocalLectureKeywordOnly() {
 		role := llm.Role{Pipeline: lecturePipeline, Name: "embedding", Local: local}
 		if err := s.checkLectureEmbeddings(role); err != nil {
-			return LectureContent{}, err
+			return material.LectureContent{}, err
 		}
 		embedding, err := s.embedQuery(ctx, role, query, false)
 		if err != nil {
-			return LectureContent{}, err
+			return material.LectureContent{}, err
 		}
 		hybrid.Vector, hybrid.Alpha = embedding, .9
 	}
 	cache := lectureMetadata{
-		units:         make(map[unitKey]vector.Hit),
-		slidePages:    make(map[pageKey][]vector.Hit),
-		checkedSlides: make(map[pageKey]bool),
+		units:         make(map[material.UnitKey]vector.Hit),
+		slidePages:    make(map[material.PageKey][]vector.Hit),
+		checkedSlides: make(map[material.PageKey]bool),
 	}
-	segments := recallLane{collection: vector.LectureUnitSegments, properties: segmentProperties, pipeline: segmentPipeline, summary: true}
-	slides := recallLane{collection: vector.Lectures, properties: slideProperties, pipeline: lecturePipeline}
-	transcripts := recallLane{collection: vector.LectureTranscriptions, properties: transcriptionProperties, pipeline: transcriptionPipeline}
+	segments := recallLane{collection: vector.LectureUnitSegments, properties: material.SegmentProperties, pipeline: segmentPipeline, summary: true}
+	slides := recallLane{collection: vector.Lectures, properties: material.SlideProperties, pipeline: lecturePipeline}
+	transcripts := recallLane{collection: vector.LectureTranscriptions, properties: material.TranscriptionProperties, pipeline: transcriptionPipeline}
 	lanes := []*recallLane{&segments, &slides}
 	if transcription != nil {
 		lanes = append(lanes, &transcripts)
 	}
 	if err := s.recallLecture(ctx, scope, now, &cache, lanes, &hybrid); err != nil {
-		return LectureContent{}, err
+		return material.LectureContent{}, err
 	}
 	ranks, _ := guard.WithContext(ctx)
 	for _, lane := range lanes {
@@ -79,27 +80,27 @@ func (s *Service) RetrieveLecture(ctx context.Context, scope Scope, query string
 		})
 	}
 	if err := ranks.Wait(); err != nil {
-		return LectureContent{}, err
+		return material.LectureContent{}, err
 	}
 	extraSlides, extraTranscripts, err := s.expandLectureSegments(ctx, scope, now, &cache, segments.passages, transcription != nil)
 	if err != nil {
-		return LectureContent{}, err
+		return material.LectureContent{}, err
 	}
 	finalRanks, _ := guard.WithContext(ctx)
 	finalRanks.Go(func() error {
-		passages := mergePassages(slides.passages, extraSlides)
+		passages := material.MergePassages(slides.passages, extraSlides)
 		slides.passages = s.rerankPassages(ctx, lecturePipeline, local, query, passages, false)
 		return ctx.Err()
 	})
 	finalRanks.Go(func() error {
-		passages := mergePassages(transcripts.passages, extraTranscripts)
+		passages := material.MergePassages(transcripts.passages, extraTranscripts)
 		transcripts.passages = s.rerankPassages(ctx, lecturePipeline, local, query, passages, false)
 		return ctx.Err()
 	})
 	if err := finalRanks.Wait(); err != nil {
-		return LectureContent{}, err
+		return material.LectureContent{}, err
 	}
-	return LectureContent{
+	return material.LectureContent{
 		Segments: segments.passages, Transcriptions: transcripts.passages, PageChunks: slides.passages,
 	}, nil
 }
@@ -135,10 +136,10 @@ type recallLane struct {
 	exhausted  bool
 	seen       map[string]bool
 	hits       []vector.Hit
-	passages   []Passage
+	passages   []material.Passage
 }
 
-func (s *Service) recallLecture(ctx context.Context, scope Scope, now time.Time, cache *lectureMetadata, lanes []*recallLane, hybrid *vector.Hybrid) error {
+func (s *Service) recallLecture(ctx context.Context, scope material.Scope, now time.Time, cache *lectureMetadata, lanes []*recallLane, hybrid *vector.Hybrid) error {
 	for _, lane := range lanes {
 		lane.seen = make(map[string]bool)
 	}
@@ -164,7 +165,7 @@ func (s *Service) recallLecture(ctx context.Context, scope Scope, now time.Time,
 				for _, hit := range hits {
 					if !lane.seen[hit.ID] {
 						lane.seen[hit.ID] = true
-						if scope.matches(hit.Properties) {
+						if scope.Matches(hit.Properties) {
 							lane.hits = append(lane.hits, hit)
 						}
 					}
@@ -179,10 +180,10 @@ func (s *Service) recallLecture(ctx context.Context, scope Scope, now time.Time,
 		if err := group.Wait(); err != nil {
 			return err
 		}
-		allKeys := make(map[unitKey]bool)
+		allKeys := make(map[material.UnitKey]bool)
 		var trans []vector.Hit
 		for _, lane := range lanes {
-			maps.Copy(allKeys, collectUnitKeys(scope.BaseURL, lane.hits))
+			maps.Copy(allKeys, material.UnitsOf(scope.BaseURL, lane.hits))
 			if lane.collection == vector.LectureTranscriptions {
 				trans = lane.hits
 			}

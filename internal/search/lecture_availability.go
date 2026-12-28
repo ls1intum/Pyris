@@ -4,11 +4,12 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/ls1intum/Pyris/internal/search/material"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-func (s *Service) HasLectures(ctx context.Context, scope Scope) bool {
-	hit, err := s.firstOwned(ctx, vector.LectureUnits, scope, unitKeys, nil)
+func (s *Service) HasLectures(ctx context.Context, scope material.Scope) bool {
+	hit, err := s.firstOwned(ctx, vector.LectureUnits, scope, material.UnitKeyProperties, nil)
 	if err != nil {
 		slog.WarnContext(ctx, "Lecture lookup failed; continuing without lecture retrieval", "error", err)
 		return false
@@ -16,16 +17,16 @@ func (s *Service) HasLectures(ctx context.Context, scope Scope) bool {
 	return hit != nil
 }
 
-func (s *Service) CourseMaterialLanguage(ctx context.Context, scope Scope) (string, error) {
-	hit, err := s.firstOwned(ctx, vector.LectureUnits, scope, append([]string{"course_language"}, unitKeys...), nil)
+func (s *Service) CourseMaterialLanguage(ctx context.Context, scope material.Scope) (string, error) {
+	hit, err := s.firstOwned(ctx, vector.LectureUnits, scope, append([]string{"course_language"}, material.UnitKeyProperties...), nil)
 	if err != nil || hit == nil {
 		return "", err
 	}
-	return getString(hit.Properties, "course_language"), nil
+	return material.Text(hit.Properties, "course_language"), nil
 }
 
-func (s *Service) firstOwned(ctx context.Context, collection string, scope Scope, properties []string, accept func(vector.Hit) bool) (*vector.Hit, error) {
-	if !scope.valid() {
+func (s *Service) firstOwned(ctx context.Context, collection string, scope material.Scope, properties []string, accept func(vector.Hit) bool) (*vector.Hit, error) {
+	if !scope.Valid() {
 		return nil, nil
 	}
 	query := vector.Query{Filter: s.scopeFilter(collection, scope), Properties: properties, Limit: 1}
@@ -35,7 +36,7 @@ func (s *Service) firstOwned(ctx context.Context, collection string, scope Scope
 			return nil, err
 		}
 		for _, hit := range hits {
-			if scope.matches(hit.Properties) && (accept == nil || accept(hit)) {
+			if scope.Matches(hit.Properties) && (accept == nil || accept(hit)) {
 				return &hit, nil
 			}
 		}

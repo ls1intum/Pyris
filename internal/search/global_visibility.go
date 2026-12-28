@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ls1intum/Pyris/internal/api"
+	"github.com/ls1intum/Pyris/internal/search/material"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
@@ -76,6 +77,6 @@ func (p visibilityPolicy) noCourses() bool {
 	return true
 }
 
-func (p visibilityPolicy) permitsRelease(unit vector.Hit, key unitKey) bool {
-	return key.baseURL == p.baseURL && (p.unrestricted || p.staff[key.courseID] || unitReleased(unit, p.now))
+func (p visibilityPolicy) permitsRelease(unit vector.Hit, key material.UnitKey) bool {
+	return key.BaseURL == p.baseURL && (p.unrestricted || p.staff[key.CourseID] || material.UnitReleased(unit, p.now))
 }

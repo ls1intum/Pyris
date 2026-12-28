@@ -5,7 +5,7 @@ import (
 
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/llm"
-	"github.com/ls1intum/Pyris/internal/search"
+	"github.com/ls1intum/Pyris/internal/search/citation"
 )
 
 func promptHistory(system, summary string, history []api.PyrisMessage, turnContext string, sanitize bool) []llm.Message {
@@ -13,7 +13,7 @@ func promptHistory(system, summary string, history []api.PyrisMessage, turnConte
 	prompt = append(prompt, textMessage("system", system))
 	if summary != "" {
 		if sanitize {
-			summary = search.StripSourceMarkers(summary)
+			summary = citation.StripSourceMarkers(summary)
 		}
 		prompt = append(prompt, textMessage("user", summaryMessage(summary)))
 	}
@@ -73,7 +73,7 @@ func historyMessage(message api.PyrisMessage, sanitize bool) llm.Message {
 			// Only answers contain our markers. A student may paste code
 			// such as arr[src:dst].
 			if sanitize && role == "assistant" {
-				text = search.StripSourceMarkers(text)
+				text = citation.StripSourceMarkers(text)
 			}
 			texts = append(texts, text)
 			parts = append(parts, map[string]any{"type": "text", "text": text})

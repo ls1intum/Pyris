@@ -6,7 +6,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/callback"
 	"github.com/ls1intum/Pyris/internal/llm"
-	"github.com/ls1intum/Pyris/internal/search"
+	"github.com/ls1intum/Pyris/internal/search/material"
 )
 
 type run struct {
@@ -33,8 +33,8 @@ func (r *run) sideRole(pipeline, variant, name string) llm.Role {
 	return llm.Role{Pipeline: pipeline, Variant: variant, Name: name, Local: r.local()}
 }
 
-func (r *run) scope(courseID int) search.Scope {
-	return search.Scope{BaseURL: r.settings.ArtemisBaseUrl, CourseID: courseID}
+func (r *run) scope(courseID int) material.Scope {
+	return material.Scope{BaseURL: r.settings.ArtemisBaseUrl, CourseID: courseID}
 }
 
 func (r *run) chat(ctx context.Context, req llm.ChatRequest) (llm.ChatResult, error) {

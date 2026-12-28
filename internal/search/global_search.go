@@ -5,8 +5,10 @@ import (
 
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/callback"
-	"github.com/ls1intum/Pyris/internal/intent"
 	"github.com/ls1intum/Pyris/internal/llm"
+	"github.com/ls1intum/Pyris/internal/search/answer"
+	"github.com/ls1intum/Pyris/internal/search/entity"
+	"github.com/ls1intum/Pyris/internal/search/intent"
 )
 
 func (s *Service) Global(ctx context.Context, dto api.GlobalSearchRequestDTO, reporter callback.Reporter) (callback.Fields, error) {
@@ -41,7 +43,7 @@ func (s *Service) Global(ctx context.Context, dto api.GlobalSearchRequestDTO, re
 		reporter.Progress(callback.Fields{})
 		stage("searching", nil)
 		q.forAnswer = true
-		q.entities = renderEntities(api.Value(dto.EntityCandidates))
+		q.entities = entity.Cards(api.Value(dto.EntityCandidates))
 		q.onRanking = func() { stage("ranking", nil) }
 	}
 	hits, err := s.globalCandidates(ctx, q)
@@ -58,7 +60,7 @@ func (s *Service) Global(ctx context.Context, dto api.GlobalSearchRequestDTO, re
 	stage("generating", nil)
 	allPointers := true
 	for _, hit := range hits {
-		if hit.entity == nil || !hit.entity.viaPointerTier {
+		if hit.entity == nil || !hit.entity.ViaPointerTier {
 			allPointers = false
 			break
 		}
@@ -76,11 +78,11 @@ func (s *Service) Global(ctx context.Context, dto api.GlobalSearchRequestDTO, re
 		return globalFields("", hits, nil, usage), nil
 	}
 	contextHits := hits
-	answer, used := parseAnswer(raw, len(contextHits))
-	if answer == "" && stream != nil {
+	answerText, used := answer.Parse(raw, len(contextHits))
+	if answerText == "" && stream != nil {
 		stream.reset()
 	}
-	if answer == "" && !allPointers && !deliberateRefusal(raw) {
+	if answerText == "" && !allPointers && !answer.IsRefusal(raw) {
 		entityHits := make([]searchCandidate, 0, len(hits))
 		for _, candidate := range hits {
 			if candidate.entity != nil {
@@ -97,11 +99,11 @@ func (s *Service) Global(ctx context.Context, dto api.GlobalSearchRequestDTO, re
 				return globalFields("", hits, nil, usage), nil
 			}
 			contextHits = entityHits
-			answer, used = parseAnswer(raw, len(contextHits))
+			answerText, used = answer.Parse(raw, len(contextHits))
 		}
 	}
-	order := readingOrder(answer, used)
-	return globalFields(renumberMarkers(answer, order), contextHits, order, usage), nil
+	order := answer.ReadingOrder(answerText, used)
+	return globalFields(answer.RenumberMarkers(answerText, order), contextHits, order, usage), nil
 }
 
 func globalFailure(ctx context.Context, err error) error {
@@ -115,7 +117,7 @@ func globalFailure(ctx context.Context, err error) error {
 // exhausted answer budget. An empty non-nil order returns no cited sources.
 func globalFields(answer string, context []searchCandidate, order []int, usage []llm.Usage) callback.Fields {
 	lectures := make([]api.LectureSearchResultDTO, 0, len(context))
-	entities := make([]entitySource, 0, len(context))
+	entities := make([]entity.Source, 0, len(context))
 	citations := make([]string, 0, len(order))
 	appendSource := func(candidate searchCandidate, cited bool) {
 		citationKind := "lecture"

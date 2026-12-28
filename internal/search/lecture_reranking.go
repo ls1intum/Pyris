@@ -7,10 +7,11 @@ import (
 	"time"
 
 	"github.com/ls1intum/Pyris/internal/llm"
+	"github.com/ls1intum/Pyris/internal/search/material"
 )
 
-func (s *Service) rerankPassages(ctx context.Context, pipeline string, local bool, query string, docs []Passage, summary bool) []Passage {
-	text := func(doc Passage) string {
+func (s *Service) rerankPassages(ctx context.Context, pipeline string, local bool, query string, docs []material.Passage, summary bool) []material.Passage {
+	text := func(doc material.Passage) string {
 		if summary {
 			return doc.Summary
 		}
@@ -18,7 +19,7 @@ func (s *Service) rerankPassages(ctx context.Context, pipeline string, local boo
 	}
 	// A row without text tells the model nothing, but it could take one of the
 	// few places in the result.
-	docs = slices.DeleteFunc(docs, func(doc Passage) bool { return text(doc) == "" })
+	docs = slices.DeleteFunc(docs, func(doc material.Passage) bool { return text(doc) == "" })
 	limit := min(lectureTop, len(docs))
 	if limit == 0 {
 		return docs
@@ -52,7 +53,7 @@ func (s *Service) rerankPassages(ctx context.Context, pipeline string, local boo
 		}
 		return docs[:limit]
 	}
-	ordered := make([]Passage, 0, limit)
+	ordered := make([]material.Passage, 0, limit)
 	seen := make(map[int]bool, limit)
 	for _, rank := range ranks {
 		if rank.Index >= 0 && rank.Index < len(docs) && !seen[rank.Index] {

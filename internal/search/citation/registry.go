@@ -1,4 +1,4 @@
-package search
+package citation
 
 import (
 	"fmt"
@@ -6,26 +6,28 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/ls1intum/Pyris/internal/search/material"
 )
 
 var sourceLine = regexp.MustCompile(`Source id: \[src:(\d+)\]\n`)
 
-type CitationSource struct {
+type Source struct {
 	ID                                        int
 	Type, EntityID, Page, Start, End, Content string
 	deliveryText                              string
 }
 
-func (s CitationSource) citeBlock(label CitationLabel) string {
+func (s Source) citeBlock(label Label) string {
 	return fmt.Sprintf("[cite:%s:%s:%s:%s:%s:%s:%s]",
 		s.Type, s.EntityID, s.Page, s.Start, s.End, label.Keyword, label.Summary)
 }
 
 // CitationRegistry assigns source identifiers for one agent turn.
-type CitationRegistry struct {
+type Registry struct {
 	mu              sync.Mutex
 	byKey           map[sourceKey]int
-	sources         []CitationSource
+	sources         []Source
 	requireDelivery bool
 	delivered       map[int]bool
 }
@@ -35,15 +37,15 @@ type sourceKey struct {
 	id   string
 }
 
-func NewCitationRegistry(requireDelivery bool) *CitationRegistry {
-	return &CitationRegistry{
+func NewRegistry(requireDelivery bool) *Registry {
+	return &Registry{
 		byKey:           make(map[sourceKey]int),
 		requireDelivery: requireDelivery,
 		delivered:       make(map[int]bool),
 	}
 }
 
-func (r *CitationRegistry) register(kind, key string, source CitationSource) int {
+func (r *Registry) register(kind, key string, source Source) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	identifier := sourceKey{kind, key}
@@ -56,58 +58,58 @@ func (r *CitationRegistry) register(kind, key string, source CitationSource) int
 	return source.ID
 }
 
-func (r *CitationRegistry) RegisterPageChunk(p Passage) int {
+func (r *Registry) RegisterPageChunk(p material.Passage) int {
 	if p.Text == "" || p.PageNumber == nil {
 		return 0
 	}
-	return r.register("slide", p.UUID, CitationSource{
+	return r.register("slide", p.UUID, Source{
 		Type: "L", EntityID: strconv.Itoa(p.LectureUnitID), Page: strconv.Itoa(*p.PageNumber),
-		Content: p.Text, deliveryText: FramedContent(p.Text),
+		Content: p.Text, deliveryText: Frame(p.Text),
 	})
 }
 
-func (r *CitationRegistry) RegisterTranscription(p Passage) int {
+func (r *Registry) RegisterTranscription(p material.Passage) int {
 	if p.Text == "" {
 		return 0
 	}
-	return r.register("transcription", p.UUID, CitationSource{
+	return r.register("transcription", p.UUID, Source{
 		Type: "L", EntityID: strconv.Itoa(p.LectureUnitID),
 		Start: strconv.Itoa(int(p.SegmentStartTime)), End: strconv.Itoa(int(p.SegmentEndTime)),
-		Content: p.Text, deliveryText: FramedContent(p.Text),
+		Content: p.Text, deliveryText: Frame(p.Text),
 	})
 }
 
-func (r *CitationRegistry) RegisterFAQ(faq FAQ) int {
+func (r *Registry) RegisterFAQ(faq material.FAQ) int {
 	content := strings.TrimSpace(faq.QuestionTitle + " " + faq.QuestionAnswer)
 	if faq.FAQID == 0 || content == "" {
 		return 0
 	}
 	entityID := strconv.Itoa(faq.FAQID)
-	return r.register("faq", entityID, CitationSource{
+	return r.register("faq", entityID, Source{
 		Type: "F", EntityID: entityID, Content: content, deliveryText: formatFAQ(faq),
 	})
 }
 
-func (r *CitationRegistry) Get(id int) (CitationSource, bool) {
+func (r *Registry) Get(id int) (Source, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if id <= 0 || id > len(r.sources) {
-		return CitationSource{}, false
+		return Source{}, false
 	}
 	return r.sources[id-1], true
 }
 
-func (r *CitationRegistry) Citable(id int) (CitationSource, bool) {
+func (r *Registry) Citable(id int) (Source, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if id <= 0 || id > len(r.sources) || r.requireDelivery && !r.delivered[id] {
-		return CitationSource{}, false
+		return Source{}, false
 	}
 	return r.sources[id-1], true
 }
 
 // MarkDelivered permits citations only to complete passages delivered to the model.
-func (r *CitationRegistry) MarkDelivered(message string) {
+func (r *Registry) MarkDelivered(message string) {
 	if !r.requireDelivery || !strings.Contains(message, "Source id: [src:") {
 		return
 	}

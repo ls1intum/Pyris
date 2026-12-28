@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/ls1intum/Pyris/internal/api"
-	"github.com/ls1intum/Pyris/internal/search"
+	"github.com/ls1intum/Pyris/internal/search/citation"
 )
 
 const quizPlaceholder = "[MCQ_RESULT]"
@@ -16,11 +16,11 @@ func insertQuiz(answer string, questions []quizQuestion, set bool) string {
 	}
 	cleaned := make([]quizQuestion, len(questions))
 	for i, q := range questions {
-		q.Question = api.Ptr(strings.TrimSpace(search.StripSourceMarkers(*q.Question)))
-		q.Explanation = strings.TrimSpace(search.StripSourceMarkers(q.Explanation))
+		q.Question = api.Ptr(strings.TrimSpace(citation.StripSourceMarkers(*q.Question)))
+		q.Explanation = strings.TrimSpace(citation.StripSourceMarkers(q.Explanation))
 		q.Options = append([]quizOption(nil), q.Options...)
 		for option := range q.Options {
-			q.Options[option].Text = strings.TrimSpace(search.StripSourceMarkers(q.Options[option].Text))
+			q.Options[option].Text = strings.TrimSpace(citation.StripSourceMarkers(q.Options[option].Text))
 		}
 		q.Source = nil
 		cleaned[i] = q

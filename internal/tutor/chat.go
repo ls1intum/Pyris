@@ -8,7 +8,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/callback"
 	"github.com/ls1intum/Pyris/internal/guard"
 	"github.com/ls1intum/Pyris/internal/llm"
-	"github.com/ls1intum/Pyris/internal/search"
+	"github.com/ls1intum/Pyris/internal/search/citation"
+	"github.com/ls1intum/Pyris/internal/search/material"
 )
 
 type chatRun struct {
@@ -48,7 +49,7 @@ func (s *Service) Chat(ctx context.Context, dto api.ChatPipelineExecutionDTO, ev
 	}
 	history = filterHistory(history)
 
-	c.material = materialTools{run: &c.run, scope: c.lectureScope, citations: search.NewCitationRegistry(true)}
+	c.material = materialTools{run: &c.run, scope: c.lectureScope, citations: citation.NewRegistry(true)}
 	positions := c.prepareMaterial(ctx)
 	system := c.systemPrompt()
 	req.Messages = promptHistory(system, summary, history, c.turnPrompt(event, positions), true)
@@ -65,7 +66,7 @@ func (s *Service) Chat(ctx context.Context, dto api.ChatPipelineExecutionDTO, ev
 
 	narrated := map[string]bool{}
 	narrate := func(text string) {
-		text = strings.TrimSpace(search.StripSourceMarkers(text))
+		text = strings.TrimSpace(citation.StripSourceMarkers(text))
 		if text == "" || narrated[text] {
 			return
 		}
@@ -157,7 +158,7 @@ func chatBilling(mode api.IrisChatMode) string {
 
 func (c *chatRun) prepareMaterial(ctx context.Context) []string {
 	scope := c.scope(c.dto.Course.Id)
-	var content search.LectureContent
+	var content material.LectureContent
 	var queries guard.WaitGroup
 	if len(c.view.pages)+len(c.view.timestamps) != 0 {
 		queries.Go(ctx, func() {

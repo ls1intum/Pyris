@@ -53,7 +53,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 FROM compile AS test-build
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     mkdir /tests && go test -mod=readonly -tags=intent_onnx -race -cover -c -o /tests/ \
-    ./internal/vector ./internal/ingest ./internal/search ./internal/intent
+    ./internal/vector ./internal/ingest ./internal/search ./internal/search/intent
 
 # yt-dlp uses Deno to run its bundled JavaScript challenges.
 FROM denoland/deno:bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 AS deno

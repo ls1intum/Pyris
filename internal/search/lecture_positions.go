@@ -5,16 +5,17 @@ import (
 	"time"
 
 	"github.com/ls1intum/Pyris/internal/guard"
+	"github.com/ls1intum/Pyris/internal/search/material"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-func (s *Service) ContextContent(ctx context.Context, scope Scope, pages []ContextPage, timestamps []ContextTimestamp) (LectureContent, error) {
-	if !scope.valid() || len(pages)+len(timestamps) == 0 {
-		return LectureContent{}, nil
+func (s *Service) ContextContent(ctx context.Context, scope material.Scope, pages []material.SlidePosition, timestamps []material.VideoPosition) (material.LectureContent, error) {
+	if !scope.Valid() || len(pages)+len(timestamps) == 0 {
+		return material.LectureContent{}, nil
 	}
 	now := time.Now()
 	pageFilters := make([]vector.Filter, 0, len(pages))
-	pagesWanted := make(map[ContextPage]bool, len(pages))
+	pagesWanted := make(map[material.SlidePosition]bool, len(pages))
 	for _, page := range pages {
 		if !pagesWanted[page] {
 			pagesWanted[page] = true
@@ -37,18 +38,18 @@ func (s *Service) ContextContent(ctx context.Context, scope Scope, pages []Conte
 	var chunks, transcripts []vector.Hit
 	group, fetchCtx := guard.WithContext(ctx)
 	group.Go(func() error {
-		rows, err := s.fetchPositions(fetchCtx, scope, vector.Lectures, slideProperties, pageFilters)
+		rows, err := s.fetchPositions(fetchCtx, scope, vector.Lectures, material.SlideProperties, pageFilters)
 		for _, row := range rows {
-			page := getInt(row.Properties, "page_number")
+			page := material.Number(row.Properties, "page_number")
 			unit, ok := row.Properties["lecture_unit_id"].(int)
-			if ok && page != nil && pagesWanted[ContextPage{unit, *page}] {
+			if ok && page != nil && pagesWanted[material.SlidePosition{LectureUnitID: unit, Page: *page}] {
 				chunks = append(chunks, row)
 			}
 		}
 		return err
 	})
 	group.Go(func() error {
-		rows, err := s.fetchPositions(fetchCtx, scope, vector.LectureTranscriptions, transcriptionProperties, timeFilters)
+		rows, err := s.fetchPositions(fetchCtx, scope, vector.LectureTranscriptions, material.TranscriptionProperties, timeFilters)
 		for _, row := range rows {
 			unit, _ := row.Properties["lecture_unit_id"].(int)
 			start, hasStart := row.Properties["segment_start_time"].(float64)
@@ -63,15 +64,15 @@ func (s *Service) ContextContent(ctx context.Context, scope Scope, pages []Conte
 		return err
 	})
 	if err := group.Wait(); err != nil {
-		return LectureContent{}, err
+		return material.LectureContent{}, err
 	}
 	cache := lectureMetadata{
-		units: make(map[unitKey]vector.Hit), slidePages: make(map[pageKey][]vector.Hit), checkedSlides: make(map[pageKey]bool),
+		units: make(map[material.UnitKey]vector.Hit), slidePages: make(map[material.PageKey][]vector.Hit), checkedSlides: make(map[material.PageKey]bool),
 	}
-	if err := s.fillLectureMetadata(ctx, scope.BaseURL, &cache, collectUnitKeys(scope.BaseURL, chunks, transcripts), transcripts); err != nil {
-		return LectureContent{}, err
+	if err := s.fillLectureMetadata(ctx, scope.BaseURL, &cache, material.UnitsOf(scope.BaseURL, chunks, transcripts), transcripts); err != nil {
+		return material.LectureContent{}, err
 	}
-	result := LectureContent{}
+	result := material.LectureContent{}
 	for _, hit := range chunks {
 		if passage, ok := cache.visiblePassage(hit, vector.Lectures, now); ok {
 			result.PageChunks = append(result.PageChunks, passage)
@@ -85,7 +86,7 @@ func (s *Service) ContextContent(ctx context.Context, scope Scope, pages []Conte
 	return result, nil
 }
 
-func (s *Service) fetchPositions(ctx context.Context, scope Scope, collection string, props []string, positions []vector.Filter) ([]vector.Hit, error) {
+func (s *Service) fetchPositions(ctx context.Context, scope material.Scope, collection string, props []string, positions []vector.Filter) ([]vector.Hit, error) {
 	if len(positions) == 0 {
 		return nil, nil
 	}
@@ -98,35 +99,35 @@ func (s *Service) fetchPositions(ctx context.Context, scope Scope, collection st
 	}
 	owned := hits[:0]
 	for _, hit := range hits {
-		if scope.matches(hit.Properties) {
+		if scope.Matches(hit.Properties) {
 			owned = append(owned, hit)
 		}
 	}
 	return owned, nil
 }
 
-func (s *Service) expandLectureSegments(ctx context.Context, scope Scope, now time.Time, cache *lectureMetadata, segments []Passage, withTranscripts bool) ([]Passage, []Passage, error) {
+func (s *Service) expandLectureSegments(ctx context.Context, scope material.Scope, now time.Time, cache *lectureMetadata, segments []material.Passage, withTranscripts bool) ([]material.Passage, []material.Passage, error) {
 	var slides, transcripts []vector.Hit
-	slideKeys := make([]pageKey, 0, len(segments))
-	transcriptKeys := make([]pageKey, 0, len(segments))
+	slideKeys := make([]material.PageKey, 0, len(segments))
+	transcriptKeys := make([]material.PageKey, 0, len(segments))
 	for _, segment := range segments {
-		key := unitKey{segment.BaseURL, segment.CourseID, segment.LectureID, segment.LectureUnitID}
+		key := material.UnitKey{BaseURL: segment.BaseURL, CourseID: segment.CourseID, LectureID: segment.LectureID, LectureUnitID: segment.LectureUnitID}
 		if segment.PageNumber != nil {
-			slideKeys = append(slideKeys, pageKey{key, *segment.PageNumber})
+			slideKeys = append(slideKeys, material.PageKey{Unit: key, Page: *segment.PageNumber})
 		}
 		if withTranscripts && segment.DisplayPageNumber != nil &&
 			(*segment.DisplayPageNumber != -1 || segment.PageNumber != nil && *segment.PageNumber == -1) {
-			transcriptKeys = append(transcriptKeys, pageKey{key, *segment.DisplayPageNumber})
+			transcriptKeys = append(transcriptKeys, material.PageKey{Unit: key, Page: *segment.DisplayPageNumber})
 		}
 	}
 	group, fetchCtx := guard.WithContext(ctx)
 	group.Go(func() error {
-		rows, err := s.fetchPositions(fetchCtx, scope, vector.Lectures, slideProperties, pageFilters(slideKeys))
+		rows, err := s.fetchPositions(fetchCtx, scope, vector.Lectures, material.SlideProperties, pageFilters(slideKeys))
 		slides = rows
 		return err
 	})
 	group.Go(func() error {
-		rows, err := s.fetchPositions(fetchCtx, scope, vector.LectureTranscriptions, transcriptionProperties, pageFilters(transcriptKeys))
+		rows, err := s.fetchPositions(fetchCtx, scope, vector.LectureTranscriptions, material.TranscriptionProperties, pageFilters(transcriptKeys))
 		transcripts = rows
 		return err
 	})
@@ -140,16 +141,16 @@ func (s *Service) expandLectureSegments(ctx context.Context, scope Scope, now ti
 		cache.visiblePositions(transcripts, vector.LectureTranscriptions, now, transcriptKeys), nil
 }
 
-func pageFilters(keys []pageKey) []vector.Filter {
+func pageFilters(keys []material.PageKey) []vector.Filter {
 	filters := make([]vector.Filter, 0, len(keys))
-	seen := make(map[pageKey]bool, len(keys))
+	seen := make(map[material.PageKey]bool, len(keys))
 	for _, key := range keys {
 		if !seen[key] {
 			seen[key] = true
 			filters = append(filters, vector.And(
-				vector.Equal("lecture_id", key.unit.lectureID),
-				vector.Equal("lecture_unit_id", key.unit.unitID),
-				vector.Equal("page_number", key.page),
+				vector.Equal("lecture_id", key.Unit.LectureID),
+				vector.Equal("lecture_unit_id", key.Unit.LectureUnitID),
+				vector.Equal("page_number", key.Page),
 			))
 		}
 	}

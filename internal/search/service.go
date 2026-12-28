@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/ls1intum/Pyris/internal/config"
-	"github.com/ls1intum/Pyris/internal/intent"
 	"github.com/ls1intum/Pyris/internal/llm"
+	"github.com/ls1intum/Pyris/internal/search/intent"
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 

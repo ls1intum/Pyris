@@ -1,4 +1,4 @@
-package search
+package answer
 
 import (
 	"encoding/json"
@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 )
 
-const noAnswer = "!none!"
+const NoAnswer = "!none!"
 
 var (
 	headerEcho      = regexp.MustCompile(`\s*[—-]\s*Course information\b`)
@@ -29,20 +29,20 @@ func cleanAnswerOutput(raw string) string {
 	if strings.HasPrefix(body, "json\n") || strings.HasPrefix(body, "json\r") {
 		return strings.TrimSpace(body[4:])
 	}
-	if strings.HasPrefix(body, "{") || strings.HasPrefix(strings.ToLower(body), noAnswer) {
+	if strings.HasPrefix(body, "{") || strings.HasPrefix(strings.ToLower(body), NoAnswer) {
 		return body
 	}
 	return raw
 }
 
-func deliberateRefusal(raw string) bool {
+func IsRefusal(raw string) bool {
 	cleaned := strings.ToLower(cleanAnswerOutput(raw))
 	cleaned = strings.TrimSpace(strings.TrimRight(cleaned, "."))
-	return strings.HasPrefix(cleaned, noAnswer) || strings.HasSuffix(cleaned, noAnswer)
+	return strings.HasPrefix(cleaned, NoAnswer) || strings.HasSuffix(cleaned, NoAnswer)
 }
 
-func parseAnswer(raw string, count int) (string, map[int]bool) {
-	if deliberateRefusal(raw) {
+func Parse(raw string, count int) (string, map[int]bool) {
+	if IsRefusal(raw) {
 		return "", nil
 	}
 	cleaned := cleanAnswerOutput(raw)

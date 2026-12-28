@@ -6,21 +6,22 @@ import (
 	"strings"
 
 	"github.com/ls1intum/Pyris/internal/guard"
-	"github.com/ls1intum/Pyris/internal/search"
+	"github.com/ls1intum/Pyris/internal/search/citation"
+	"github.com/ls1intum/Pyris/internal/search/material"
 )
 
 type materialTools struct {
 	run          *run
-	scope        func() search.Scope
-	citations    *search.CitationRegistry
-	content      search.LectureContent
+	scope        func() material.Scope
+	citations    *citation.Registry
+	content      material.LectureContent
 	searches     int
 	allowLecture bool
 	allowFAQ     bool
 	language     string
 }
 
-func (r *run) materialAvailability(ctx context.Context, scope search.Scope) (lectures, faqs bool) {
+func (r *run) materialAvailability(ctx context.Context, scope material.Scope) (lectures, faqs bool) {
 	var queries guard.WaitGroup
 	queries.Go(ctx, func() { lectures = r.svc.retrieval.HasLectures(ctx, scope) })
 	queries.Go(ctx, func() { faqs = r.svc.retrieval.HasFAQs(ctx, scope) })
@@ -30,7 +31,7 @@ func (r *run) materialAvailability(ctx context.Context, scope search.Scope) (lec
 
 func (m *materialTools) clear() {
 	m.searches = 0
-	m.content = search.LectureContent{}
+	m.content = material.LectureContent{}
 }
 
 func (m *materialTools) lectureTool() tool {
@@ -55,9 +56,9 @@ func (m *materialTools) lectureTool() tool {
 			if err != nil {
 				return nil, err
 			}
-			m.content = search.MergeLectureContent(m.content, content)
+			m.content = material.MergeLectureContent(m.content, content)
 			m.searches++
-			return search.FormatLectureContent(content, m.citations), nil
+			return citation.FormatLectureContent(content, m.citations), nil
 		},
 	}
 }
@@ -75,7 +76,7 @@ func (m *materialTools) faqTool() tool {
 			if err != nil {
 				return nil, err
 			}
-			return search.FormatFAQs(faqs, m.citations), nil
+			return citation.FormatFAQs(faqs, m.citations), nil
 		},
 	}
 }
