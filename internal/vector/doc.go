@@ -22,19 +22,19 @@
 //
 // # Several installations in one database
 //
-// One Pyris can serve several Artemis installations, so every row carries the
-// address of its installation. In older collections, Weaviate splits this
-// address into words, and a filter for one installation can also match a
-// similar address. [Client.InstanceFilter] and [Client.HasExactBaseURLs] deal
-// with this. A caller that changes or shows rows must check the address again
-// unless the match is exact.
+// One Pyris can serve several Artemis installations, so a row carries the
+// address of its installation. Only old FAQs can lack it. In older collections,
+// Weaviate splits this address into words, and a filter for one installation can
+// also match a similar address. [Client.InstanceFilter] and
+// [Client.HasExactBaseURLs] deal with this. A caller that changes or shows rows
+// must check the address again unless the match is exact.
 //
 // # Compatibility
 //
 // The names of collections and properties are shared with stored data and with
 // the Python version of Pyris, which must be able to read everything after a
-// rollback. [Client.EnsureSchema] only adds what is missing and never changes
-// or removes anything.
+// rollback. [Client.EnsureSchema] therefore only adds what is missing and never
+// removes anything.
 //
 // # Repetition
 //

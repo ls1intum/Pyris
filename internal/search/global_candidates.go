@@ -112,8 +112,8 @@ func (s *Service) findCandidates(ctx context.Context, query globalQuery) ([]sear
 			return nil, err
 		}
 	}
-	// An answer gets a second search that prefers keywords. It finds names that
-	// the embedding does not know.
+	// If the search for an answer finds nothing, it is repeated with almost only
+	// keywords. This finds names that the embedding does not know.
 	vectorWeights := []float64{.75}
 	if keywordOnly {
 		vectorWeights = []float64{0}

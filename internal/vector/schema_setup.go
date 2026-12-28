@@ -19,7 +19,12 @@ type schemaSetup struct {
 }
 
 // EnsureSchema creates missing collections and adds missing properties to
-// existing ones. Rows, vectors and descriptions are not changed.
+// existing ones.
+//
+// After its first success, a goroutine copies the address of the installation
+// in the rows of existing collections to the property base_url_exact and marks
+// the finished collections in their description, see
+// [Client.backfillExactURLs]. Other properties and the vectors do not change.
 //
 // Call it before every use of the database. It is fast once it has succeeded.
 // Parallel callers share one attempt. After a failure, the next call tries

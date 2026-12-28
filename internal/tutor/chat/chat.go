@@ -81,6 +81,8 @@ func (s *Service) Answer(ctx context.Context, request api.ChatPipelineExecutionD
 	if model.MaxInputTokens > 0 {
 		summary, history = conversation.AfterLatestSummary(api.Value(request.ChatHistory))
 		history = conversation.LatestWithin(history, model.MaxInputTokens)
+		// One result gets a tenth of the context, all results together a
+		// quarter. The budget counts bytes, so in tokens it is even smaller.
 		budget = &agent.OutputBudget{MaxResult: model.MaxInputTokens / 10, Remaining: model.MaxInputTokens / 4}
 	}
 	history = conversation.WithContent(history)

@@ -4,12 +4,17 @@ package agent
 
 import "unicode/utf8"
 
-// OutputBudget limits the size of tool results in bytes. A model has a limited
-// context, and a large repository file could fill it. Nil means no limit.
+// OutputBudget limits the size of the tool results in one answer. A model has a
+// limited context, and a large repository file could fill it. Nil means no
+// limit.
+//
+// The limits are in bytes. A token has at least one byte, so a result never has
+// more tokens than bytes, and nothing has to be counted.
 type OutputBudget struct {
 	// MaxResult is the limit for one result.
 	MaxResult int
-	// Remaining is what is left for all further results.
+	// Remaining is what is left for all further results. It becomes smaller
+	// with each result.
 	Remaining int
 }
 

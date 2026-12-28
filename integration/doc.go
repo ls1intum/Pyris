@@ -14,8 +14,8 @@
 //
 // # How it works
 //
-// [fakeArtemis] is the only other participant. It plays Artemis, receives the
-// callbacks and hands out lecture jobs, and it also plays the model provider
-// with fixed answers. [reference] is the Python service, [candidate] is the Go
-// service.
+// Besides the database, [fakeArtemis] is the only other participant. It plays
+// Artemis, receives the callbacks and hands out lecture jobs, and it also plays
+// the model provider with fixed answers. [reference] is the Python service,
+// [candidate] is the Go service.
 package integration

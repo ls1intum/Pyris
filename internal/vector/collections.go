@@ -47,7 +47,8 @@ type collectionSchema struct {
 	VectorConfig map[string]json.RawMessage `json:"vectorConfig,omitempty"`
 }
 
-// property returns a property that can only be used in filters.
+// property returns a property for filters and results. Keyword search does not
+// look at it.
 func property(name, dataType, description string) schemaProperty {
 	return schemaProperty{Name: name, DataType: []string{dataType}, Description: description}
 }
@@ -73,7 +74,7 @@ var (
 	pageNumber = property("page_number", "int", "The page number of the slide")
 	// displayNumber is the number that is printed on the slide.
 	displayNumber = property("display_page_number", "int", "Page number displayed on slide (extracted), -1 if not found")
-	// courseName is stored only where a prompt or a result shows it.
+	// courseName is stored with lecture units and FAQs.
 	courseName = property("course_name", "text", "The name of the course")
 	// courseLanguage is an ISO 639-1 code.
 	courseLanguage = property("course_language", "text", "The language of the course")

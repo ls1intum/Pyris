@@ -19,8 +19,12 @@ type Summary struct {
 	CoversThroughMessageID int `json:"coversThroughMessageId"`
 }
 
-// AfterLatestSummary returns the newest summary and the messages after it. A
-// summary that cannot be read, or that covers a message of another
+// AfterLatestSummary returns the summary that reaches furthest and the messages
+// after the last one it covers. This is not always the summary that was stored
+// last: two answers can be written at the same time, and a late summary must
+// not bring back messages that are already covered.
+//
+// A summary that cannot be read, or that covers a message of another
 // conversation, is ignored.
 func AfterLatestSummary(history []api.PyrisMessage) (string, []api.PyrisMessage) {
 	visible := WithoutSummaries(history)
@@ -63,6 +67,10 @@ func Size(message api.PyrisMessage) int {
 // LatestWithin removes the oldest messages until the rest fits into 60 percent
 // of the context. The remaining space is for the prompt, the tools and their
 // results. The last message always stays.
+//
+// Messages that are removed here are lost for the model. The setting
+// compaction_threshold_tokens of a model should therefore be below 60 percent,
+// so that the chat is summarized before.
 func LatestWithin(history []api.PyrisMessage, maxInputTokens int) []api.PyrisMessage {
 	limit := maxInputTokens * 3 / 5 * 4
 	sizes := make([]int, len(history))

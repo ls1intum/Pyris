@@ -72,8 +72,7 @@ func textMatches(rows []vector.Hit, segments []api.TranscriptionSegmentDTO, chec
 	}
 	// The Python service stored inexact times for a slide with several chunks.
 	// A fingerprint already proves that such rows belong to this transcript.
-	// Other old times can differ by a fraction of a millisecond, because the
-	// audio format rounds them.
+	// Other old times may differ by half a millisecond.
 	if checkTimes && math.Abs(start-segments[0].StartTime) > 0.0005 || checkTimes && math.Abs(end-segments[len(segments)-1].EndTime) > 0.0005 {
 		return false
 	}

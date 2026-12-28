@@ -1,7 +1,8 @@
 // Package agent lets a language model work with tools until it has an answer.
 //
-// All pipelines in tutor use it. A pipeline creates a [Run], prepares the
-// messages and the tools, and calls [Run.RunTools]:
+// All pipelines in tutor create a [Run]. Those in authoring only call models
+// with it. The others prepare the messages and the tools and call
+// [Run.RunTools]:
 //
 //   - The model answers, or it asks for one or more tools.
 //   - The arguments of each call are checked. Then the tool runs, and its

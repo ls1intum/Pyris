@@ -2,8 +2,9 @@
 // again.
 //
 // [Service] has one method for each request of Artemis. IngestLecture is called
-// by internal/worker, which takes the jobs from the queue of Artemis. All other
-// methods are called by internal/server.
+// by internal/worker, which takes the jobs from the queue of Artemis. The other
+// methods are called by internal/server. The command measure-census also calls
+// LectureCensus.
 //
 // # How a lecture unit is written
 //

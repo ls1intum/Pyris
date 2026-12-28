@@ -20,9 +20,9 @@ import (
 )
 
 // compactionBoundary returns the index of the first message that stays as it
-// is. The last four messages of the student stay, with everything between them.
-// It returns 0 if there is nothing to summarize, or if the message before the
-// boundary has no ID to refer to.
+// is. The last four messages of the student stay, with everything between them,
+// so that the model keeps the recent details. It returns 0 if there is nothing
+// to summarize, or if the message before the boundary has no ID to refer to.
 func compactionBoundary(history []api.PyrisMessage) int {
 	userTurns := 0
 	for i := len(history) - 1; i > 0; i-- {
@@ -47,13 +47,16 @@ var (
 	// excerptMarkupPattern matches space and the marks that enclose the excerpt
 	// or the summary.
 	excerptMarkupPattern = regexp.MustCompile("[<>«»\\s]+")
-	// summaryPattern finds the summary in the answer of the model.
+	// summaryPattern finds the summary in the answer of the model. An answer
+	// without the tags, for example a refusal, is not a summary. If it were
+	// stored, the messages that it should contain would be lost.
 	summaryPattern = regexp.MustCompile("(?s:<summary>(.*?)</summary>)")
 )
 
 // compactionInstruction returns the last message of the request for a summary.
 // excerpt is the beginning of the last answer that has to be included, or
-// empty.
+// empty. The number of messages alone is not enough: a model can miscount and
+// leave out the last answer.
 //
 // The conversation can contain attempts to change the behavior of the model.
 // The summary must record them as wishes, because it will be read as a fact
@@ -121,8 +124,10 @@ func (c *chatRun) startCompaction(ctx context.Context, model llm.Model, result a
 	if boundary == 0 {
 		return nil
 	}
-	// The older part must have at least a quarter of the threshold. A token is
-	// estimated as four bytes, so the bytes are compared with the threshold.
+	// The older part must have at least a quarter of the threshold. Otherwise, a
+	// chat whose recent messages alone are above the threshold would get a new
+	// summary after every message. A token is estimated as four bytes, so the
+	// bytes are compared with the threshold.
 	compactableBytes := 0
 	for _, message := range history[:boundary] {
 		compactableBytes += conversation.Size(message)
@@ -131,6 +136,8 @@ func (c *chatRun) startCompaction(ctx context.Context, model llm.Model, result a
 		return nil
 	}
 	last := history[boundary-1]
+	// Only an answer of Iris is quoted. The instruction speaks for Iris, and the
+	// text of a student must not become a part of it.
 	var excerpt string
 	if last.Sender == api.LLM && conversation.FirstContent(last).Text != nil {
 		content, _ := conversation.ModelMessage(last, true)["content"].(string)

@@ -31,6 +31,7 @@
 //   - [FeatureRegistry] is the result of [Config.CheckFeatures]. It answers
 //     which variants exist and refuses a request that cannot run.
 //
-// Nearly every package under internal reads a [Config]. The package itself only
-// uses internal/api.
+// The commands and the packages ingest, llm, search, server, telemetry, vector
+// and worker use it. The pipelines in tutor do not import it: llm gives them the
+// model for a role. The package itself only uses internal/api.
 package config

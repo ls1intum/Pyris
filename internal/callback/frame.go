@@ -8,9 +8,10 @@ import (
 	"github.com/ls1intum/Pyris/internal/llm"
 )
 
-// The names of the pipelines that need special treatment in this package. The
-// name is a part of the callback address and the name of the run in the log.
-// The other pipelines are named only in internal/server.
+// The names of the pipelines that this package treats differently in several
+// places, or that other packages need as well. The name is a part of the
+// callback address and the name of the run in the log. internal/server passes
+// the names of the other pipelines as text, and [Sender.frame] lists them.
 const (
 	// PipelineIngestion is the ingestion and deletion of lecture units.
 	PipelineIngestion = "ingestion"

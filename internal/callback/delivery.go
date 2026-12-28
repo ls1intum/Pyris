@@ -35,9 +35,10 @@ type delivery struct {
 // deliver sends one message and returns whether Artemis accepted it.
 //
 // Messages that must not get lost have three attempts: those of an ingestion,
-// the answer of a chat, and the decision of a struggle intervention. If the
-// answer of a chat cannot be delivered at all, its fields are kept and sent
-// with the next message.
+// the answer of a chat, and the last message of a struggle intervention. If the
+// answer of a chat or a message of an ingestion cannot be delivered at all, its
+// fields are kept and sent with the next message. After the last message of a
+// run there is no next one, so it is lost.
 func (s *Sender) deliver(update delivery) bool {
 	ingestion := s.pipeline == PipelineIngestion || s.pipeline == PipelineFAQ
 	if ingestion {

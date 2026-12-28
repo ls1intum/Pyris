@@ -26,7 +26,7 @@
 // orderly shutdown. SIGUSR1 writes the stacks of all goroutines to the standard
 // error output, which helps to find out why a run hangs.
 //
-// This package only connects the parts. The function serve creates every
-// service of the process and passes it to those that need it. No other package
-// creates its own dependencies.
+// This package only connects the parts. The function serve creates the clients
+// for the database and the models, the three services search, tutor and ingest,
+// and the server, and passes each of them to those that need it.
 package main

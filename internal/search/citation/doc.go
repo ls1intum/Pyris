@@ -20,8 +20,9 @@
 //   - [CitedIDs] returns the sources that the answer uses, and [Render]
 //     replaces the markers.
 //
-// Text inside Markdown code is never changed, because something like
-// "arr[src:7]" can be part of a program.
+// Source markers inside Markdown code stay as they are, because something like
+// "arr[src:7]" can be part of a program. Finished citation blocks are removed
+// everywhere, because only [Render] may create them.
 //
 // The global search has its own, simpler markers, see the package answer. tutor
 // uses this package.

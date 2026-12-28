@@ -2,7 +2,7 @@ package llm
 
 // This file builds the parameters of a chat request for the Chat Completions
 // API and for the Responses API. What a model accepts is part of its
-// configuration.
+// configuration. The parameters for Ollama are in ollama.go.
 
 import (
 	"encoding/json"

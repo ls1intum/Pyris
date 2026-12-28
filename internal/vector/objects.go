@@ -21,8 +21,8 @@ type Object struct {
 	// ID is a UUID. Writing an existing ID replaces the row.
 	ID         string         `json:"id"`
 	Properties map[string]any `json:"properties"`
-	// Vector is always set by callers. [Client.Write] moves it to Vectors if
-	// the collection has a named vector.
+	// Vector is what callers set. [Client.Write] moves it to Vectors if the
+	// collection has a named vector.
 	Vector  []float32            `json:"vector,omitempty"`
 	Vectors map[string][]float32 `json:"vectors,omitempty"`
 }

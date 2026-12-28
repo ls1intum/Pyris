@@ -17,15 +17,17 @@
 // result. Execute sends them as the last message, or the failure if there was
 // one.
 //
-// All messages of a run go through one queue and one goroutine,
+// All status messages of a run go through one goroutine,
 // [Sender.deliverUntilFinished]. An old activity can therefore never arrive
-// after the answer.
+// after the answer. Only a command, which moves the view of a student, is sent
+// directly, because the pipeline needs the reply of Artemis at once.
 //
 // # What a message contains
 //
 // Every message contains all fields of its pipeline, see [Sender.frame]. Fields
 // without a value are null or empty, because Artemis replaces its state with
-// each message.
+// each message. A draft is the exception: it leaves out the fields without a
+// value, so that it does not delete what earlier messages have set.
 //
 // # What users see of an error
 //

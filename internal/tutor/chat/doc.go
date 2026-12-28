@@ -20,10 +20,10 @@
 //
 // # What a student must never see
 //
-// The model works with internal markers: source numbers, the placeholder for a
-// quiz, and positions of slides. They are removed from every text that leaves
-// the package, see [cleanDraft] and package citation. The first draft of an
-// answer in a programming exercise is not shown either.
+// The model works with internal markers: source numbers and the placeholder for
+// a quiz. They are replaced or removed in every text that leaves the package,
+// see [cleanDraft] and package citation. The first draft of an answer in a
+// programming exercise is not shown either.
 //
 // # Neighbors
 //

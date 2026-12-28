@@ -31,6 +31,6 @@
 // dates in several notations. The Python service accepted all of them, so Pyris
 // still has to.
 //
-// Nearly every package under internal uses the types. The package itself only
-// depends on the contract.
+// Most packages under internal use the types. The package itself only depends
+// on the contract.
 package api
