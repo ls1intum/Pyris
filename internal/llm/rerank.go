@@ -75,3 +75,8 @@ func (c *Client) Rerank(ctx context.Context, role Role, query string, docs []str
 	}
 	return ranks, nil
 }
+
+type Rank struct {
+	Index int
+	Score float64
+}

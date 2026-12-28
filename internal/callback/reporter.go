@@ -17,16 +17,3 @@ type Reporter interface {
 	Flush()
 	Command(Fields) (bool, error)
 }
-
-// A failure carries the safe, stable code and message to return to Artemis.
-// Provider errors can contain prompts or secrets and are never forwarded.
-type failure struct {
-	code, message string
-	cause         error
-}
-
-func Failure(code, publicMessage string, cause error) error {
-	return &failure{code: code, message: publicMessage, cause: cause}
-}
-func (f *failure) Error() string { return f.message }
-func (f *failure) Unwrap() error { return f.cause }

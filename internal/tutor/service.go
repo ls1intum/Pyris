@@ -2,13 +2,8 @@
 package tutor
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"strings"
 
-	"github.com/ls1intum/Pyris/internal/api"
-	"github.com/ls1intum/Pyris/internal/callback"
 	"github.com/ls1intum/Pyris/internal/config"
 	"github.com/ls1intum/Pyris/internal/llm"
 	"github.com/ls1intum/Pyris/internal/search"
@@ -37,83 +32,4 @@ type Service struct {
 
 func New(_ *config.Config, models *llm.Client, retrieval *search.Service) *Service {
 	return &Service{models: models, retrieval: retrieval}
-}
-
-type run struct {
-	svc      *Service
-	reporter callback.Reporter
-	settings api.PipelineExecutionSettingsDTO
-	usage    []llm.Usage
-}
-
-func (r *run) local() bool { return api.Value(r.settings.Selection) == "LOCAL_AI" }
-
-func (r *run) variant() string {
-	if variant := api.Value(r.settings.Variant); variant != "" {
-		return variant
-	}
-	return "default"
-}
-
-func (r *run) role(pipeline, name string) llm.Role {
-	return llm.Role{Pipeline: pipeline, Variant: r.variant(), Name: name, Local: r.local()}
-}
-
-func (r *run) sideRole(pipeline, variant, name string) llm.Role {
-	return llm.Role{Pipeline: pipeline, Variant: variant, Name: name, Local: r.local()}
-}
-
-func (r *run) scope(courseID int) search.Scope {
-	return search.Scope{BaseURL: r.settings.ArtemisBaseUrl, CourseID: courseID}
-}
-
-func (r *run) chat(ctx context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
-	result, err := r.svc.models.Chat(ctx, req)
-	r.usage = append(r.usage, result.Usage...)
-	return result, err
-}
-
-func (r *run) complete(fields callback.Fields) callback.Fields {
-	if fields == nil {
-		fields = callback.Fields{}
-	}
-	if len(r.usage) != 0 {
-		fields["tokens"] = append([]llm.Usage(nil), r.usage...)
-	}
-	return fields
-}
-
-func (r *run) failed(ctx context.Context, message string, err error) (callback.Fields, error) {
-	if ctx.Err() != nil {
-		return r.complete(nil), ctx.Err()
-	}
-	return r.complete(nil), callback.Failure("", message, err)
-}
-
-func textMessage(role, text string) llm.Message {
-	return llm.Message{"role": role, "content": text}
-}
-
-func jsonText(value any) string {
-	var result bytes.Buffer
-	encoder := json.NewEncoder(&result)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return ""
-	}
-	return strings.TrimSuffix(result.String(), "\n")
-}
-
-func clipRunes(text string, limit int) string {
-	if len(text) <= limit {
-		return text
-	}
-	count := 0
-	for index := range text {
-		if count == limit {
-			return text[:index]
-		}
-		count++
-	}
-	return text
 }

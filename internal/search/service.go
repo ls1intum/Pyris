@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -56,37 +55,6 @@ func New(cfg *config.Config, db *vector.Client, models *llm.Client) *Service {
 func (s *Service) WarmIntent(ctx context.Context) { s.intent.WarmUp(ctx) }
 
 func (s *Service) Close() error { return s.intent.Close() }
-
-type Scope struct {
-	BaseURL                  string
-	CourseID                 int
-	LectureID, LectureUnitID *int
-}
-
-func (s Scope) valid() bool {
-	return s.CourseID != 0 && strings.TrimSpace(s.BaseURL) != ""
-}
-
-func (s Scope) matches(properties map[string]any) bool {
-	return properties["base_url"] == s.BaseURL &&
-		properties["course_id"] == s.CourseID &&
-		(s.LectureID == nil || properties["lecture_id"] == *s.LectureID) &&
-		(s.LectureUnitID == nil || properties["lecture_unit_id"] == *s.LectureUnitID)
-}
-
-func (s *Service) scopeFilter(collection string, scope Scope) vector.Filter {
-	filters := []vector.Filter{
-		s.db.InstanceFilter(collection, scope.BaseURL),
-		vector.Equal("course_id", scope.CourseID),
-	}
-	if scope.LectureID != nil {
-		filters = append(filters, vector.Equal("lecture_id", *scope.LectureID))
-	}
-	if scope.LectureUnitID != nil {
-		filters = append(filters, vector.Equal("lecture_unit_id", *scope.LectureUnitID))
-	}
-	return vector.And(filters...)
-}
 
 func (s *Service) embedQuery(ctx context.Context, role llm.Role, query string, instruction bool) ([]float32, error) {
 	vectors, err := s.models.Embed(ctx, role, []string{query}, instruction)

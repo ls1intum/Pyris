@@ -9,8 +9,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-
-	"github.com/google/uuid"
 )
 
 // readEvent consumes a full SSE event, including multiline data. Reading by
@@ -137,46 +135,4 @@ func readStream(body io.Reader, r ChatRequest, responses bool) (answer, error) {
 		a.calls = append(a.calls, calls[i])
 	}
 	return a, nil
-}
-
-func readOllama(body io.Reader, r ChatRequest, stream bool) (answer, error) {
-	dec := json.NewDecoder(body)
-	var a answer
-	var text strings.Builder
-	for {
-		var frame struct {
-			Message    providerMessage
-			Done       bool
-			Error      string
-			Prompt     json.RawMessage `json:"prompt_eval_count"`
-			Completion json.RawMessage `json:"eval_count"`
-		}
-		if err := dec.Decode(&frame); err != nil {
-			return a, err
-		}
-		if frame.Error != "" {
-			return a, failedResponse(nil)
-		}
-		if len(frame.Message.Calls) > 0 && len(a.calls) == 0 && r.OnReset != nil {
-			r.OnReset()
-		}
-		for _, tool := range frame.Message.Calls {
-			id := tool.ID
-			if id == "" {
-				id = "call_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:24]
-			}
-			a.calls = append(a.calls, ToolCall{id, tool.Function.Name, argumentText(tool.Function.Arguments)})
-		}
-		if len(a.calls) == 0 && frame.Message.Content != "" {
-			text.WriteString(frame.Message.Content)
-			if stream {
-				r.OnDelta(frame.Message.Content)
-			}
-		}
-		if !stream || frame.Done {
-			a.text = text.String()
-			a.usage = &providerUsage{Prompt: frame.Prompt, Completion: frame.Completion}
-			return a, nil
-		}
-	}
 }

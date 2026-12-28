@@ -5,76 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
-	"math"
-	"math/rand/v2"
 	"net/http"
 	"net/url"
-	"os"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ls1intum/Pyris/internal/telemetry"
 )
-
-// ErrContentFiltered lets slide interpretation degrade to the extracted text.
-var ErrContentFiltered = errors.New("model content filter")
-var ErrIncomplete = errors.New("incomplete model response")
-
-// Do not retain response text or request URLs in errors. Gateways sometimes
-// echo a prompt or credential when they reject a request.
-type HTTPError struct {
-	Status     int
-	reason     string
-	retryAfter time.Duration
-}
-
-func (e *HTTPError) Error() string {
-	return fmt.Sprintf("model provider returned HTTP %d%s", e.Status, e.reason)
-}
-
-var errorName = regexp.MustCompile(`^[A-Za-z0-9_.\[\]-]{1,80}$`)
-
-// errorReason keeps only the names a provider gives to an error and to the
-// request field it rejects. They identify a wrong request without its content.
-func errorReason(body []byte) string {
-	var envelope struct{ Error json.RawMessage }
-	if json.Unmarshal(body, &envelope) == nil && len(envelope.Error) > 0 {
-		body = envelope.Error
-	}
-	var fields struct{ Code, Type, Param any }
-	_ = json.Unmarshal(body, &fields)
-	var names []string
-	for _, field := range []any{fields.Code, fields.Type, fields.Param} {
-		if name := fmt.Sprint(field); field != nil && errorName.MatchString(name) {
-			names = append(names, name)
-		}
-	}
-	if len(names) == 0 {
-		return ""
-	}
-	return " (" + strings.Join(names, ", ") + ")"
-}
-
-// A provider can accept a request and report the failure in the response.
-func failedResponse(body json.RawMessage) error {
-	return errors.New("model provider reported a failure" + errorReason(body))
-}
-
-// transientError is a lost connection or an unusable reply. The transport
-// reports the same loss under many types, some of which it does not export.
-type transientError struct{ cause error }
-
-func (e transientError) Error() string { return e.cause.Error() }
-func (e transientError) Unwrap() error { return e.cause }
-
-func lostConnection(err error) error {
-	return transientError{fmt.Errorf("model provider connection failed: %w", err)}
-}
 
 // responseBody reports progress so that a long answer does not time out while
 // the provider still sends it.
@@ -92,80 +31,6 @@ func (b responseBody) Read(p []byte) (int, error) {
 		err = lostConnection(err)
 	}
 	return n, err
-}
-
-func endpoint(m Model, route string) string {
-	switch {
-	case m.Type == "ollama":
-		return strings.TrimRight(m.Host, "/") + "/api/" + route
-	case m.Type == "cohere_azure":
-		return strings.TrimRight(m.Endpoint, "/") + "/v2/rerank"
-	case m.Type == "vllm_rerank":
-		return strings.TrimRight(m.BaseURL, "/") + "/" + strings.TrimLeft(m.RerankPath, "/")
-	case strings.HasPrefix(m.Type, "azure_"):
-		base := strings.TrimRight(m.Endpoint, "/") + "/openai/"
-		if m.UseResponsesAPI {
-			return base + "v1/" + route
-		}
-		return base + "deployments/" + url.PathEscape(m.AzureDeployment) + "/" + route + "?api-version=" + url.QueryEscape(m.APIVersion)
-	default:
-		base := m.BaseURL
-		if base == "" {
-			base = os.Getenv("OPENAI_BASE_URL")
-		}
-		if base == "" {
-			base = "https://api.openai.com/v1"
-		}
-		return strings.TrimRight(base, "/") + "/" + route
-	}
-}
-
-func retryAfter(h http.Header) time.Duration {
-	for _, field := range []string{"Retry-After-Ms", "Retry-After"} {
-		raw := h.Get(field)
-		if raw == "" {
-			continue
-		}
-		if v, err := strconv.ParseFloat(raw, 64); err == nil && !math.IsNaN(v) {
-			if field == "Retry-After-Ms" {
-				v /= 1000
-			}
-			if v > 30 {
-				return 31 * time.Second
-			}
-			return time.Duration(max(0, v) * float64(time.Second))
-		}
-		if field == "Retry-After" {
-			if t, err := http.ParseTime(raw); err == nil {
-				return max(0, time.Until(t))
-			}
-		}
-	}
-	return -1
-}
-
-func (r request) retryDelay(err error, attempt int) (time.Duration, bool) {
-	var status *HTTPError
-	var transient transientError
-	if errors.As(err, &status) {
-		switch status.Status {
-		case 408, 409, 429:
-		default:
-			if status.Status < 500 {
-				return 0, false
-			}
-		}
-		if status.retryAfter >= 0 && r.pause == 0 {
-			return status.retryAfter, status.retryAfter <= 30*time.Second
-		}
-	} else if !errors.As(err, &transient) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return 0, false
-	}
-	if r.pause > 0 {
-		return r.pause * time.Duration(attempt+1), true
-	}
-	ceiling := time.Second << min(attempt, 4)
-	return ceiling/2 + rand.N(ceiling/2), true
 }
 
 type request struct {

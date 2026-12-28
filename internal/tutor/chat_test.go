@@ -2,9 +2,9 @@ package tutor
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -14,117 +14,6 @@ import (
 	"github.com/ls1intum/Pyris/internal/llm"
 	"github.com/ls1intum/Pyris/internal/search"
 )
-
-type scriptedModels struct {
-	model   llm.Model
-	resolve func(llm.Role) (llm.Model, error)
-	answer  func(context.Context, llm.ChatRequest) (llm.ChatResult, error)
-}
-
-func (m scriptedModels) Resolve(role llm.Role) (llm.Model, error) {
-	if m.resolve != nil {
-		return m.resolve(role)
-	}
-	return m.model, nil
-}
-
-func (m scriptedModels) Chat(ctx context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
-	return m.answer(ctx, req)
-}
-
-func reply(req llm.ChatRequest, text string, calls ...llm.ToolCall) llm.ChatResult {
-	return llm.ChatResult{
-		Text: text, Calls: calls,
-		Usage: []llm.Usage{{Model: "test-model", PipelineID: req.PipelineID, NumInputTokens: 128, NumOutputTokens: 16}},
-	}
-}
-
-type fakeMaterial struct {
-	lectures, faqs bool
-	language       string
-	lookup         func(context.Context, search.Scope, string, bool) (search.LectureContent, error)
-	location       func(search.Scope, []search.ContextPage, []search.ContextTimestamp) search.LectureContent
-	faq            func(search.Scope, string, int, float64, bool) []search.FAQ
-	quiz           func(search.Scope) string
-}
-
-func (f fakeMaterial) HasLectures(context.Context, search.Scope) bool { return f.lectures }
-func (f fakeMaterial) HasFAQs(context.Context, search.Scope) bool     { return f.faqs }
-func (f fakeMaterial) CourseMaterialLanguage(context.Context, search.Scope) (string, error) {
-	return f.language, nil
-}
-func (f fakeMaterial) RetrieveLecture(ctx context.Context, scope search.Scope, query string, local bool) (search.LectureContent, error) {
-	return f.lookup(ctx, scope, query, local)
-}
-func (f fakeMaterial) ContextContent(_ context.Context, scope search.Scope, page []search.ContextPage, timestamp []search.ContextTimestamp) (search.LectureContent, error) {
-	return f.location(scope, page, timestamp), nil
-}
-func (f fakeMaterial) RetrieveFAQs(_ context.Context, scope search.Scope, query string, limit int, alpha float64, local bool) ([]search.FAQ, error) {
-	return f.faq(scope, query, limit, alpha, local), nil
-}
-func (f fakeMaterial) MCQMaterial(_ context.Context, scope search.Scope) (string, error) {
-	return f.quiz(scope), nil
-}
-
-type recordingReporter struct {
-	updates   []callback.Fields
-	progress  []callback.Fields
-	commands  []callback.Fields
-	drafts    []string
-	raw       string
-	current   string
-	reset     int
-	commandOK bool
-	update    func(callback.Fields) bool
-}
-
-func (r *recordingReporter) Update(fields callback.Fields) bool {
-	r.updates = append(r.updates, fields)
-	if r.update != nil {
-		return r.update(fields)
-	}
-	return true
-}
-func (r *recordingReporter) Progress(fields callback.Fields) {
-	r.progress = append(r.progress, fields)
-}
-func (r *recordingReporter) Delta(text string, clean func(string) string) {
-	r.raw += text
-	if draft := clean(r.raw); draft != r.current {
-		r.current = draft
-		r.drafts = append(r.drafts, draft)
-	}
-}
-func (r *recordingReporter) ResetDelta() { r.raw, r.current = "", ""; r.reset++ }
-func (r *recordingReporter) Flush()      {}
-func (r *recordingReporter) Command(command callback.Fields) (bool, error) {
-	r.commands = append(r.commands, command)
-	return r.commandOK, nil
-}
-func (r *recordingReporter) final() callback.Fields {
-	for _, fields := range r.updates {
-		if fields["final"] == true {
-			return fields
-		}
-	}
-	return nil
-}
-
-func apiJSON[T any](t *testing.T, data string) T {
-	t.Helper()
-	var result T
-	if err := json.Unmarshal([]byte(data), &result); err != nil {
-		t.Fatal(err)
-	}
-	return result
-}
-
-func assertContains(t *testing.T, actual, part string) {
-	t.Helper()
-	if !strings.Contains(actual, part) {
-		t.Errorf("missing %q in %q", part, actual)
-	}
-}
 
 func TestCourseChatRAGAndStreaming(t *testing.T) {
 	dto := apiJSON[api.ChatPipelineExecutionDTO](t, `{
@@ -583,21 +472,94 @@ func TestLectureRetrievalSearchLimitResetsWhenChangingContext(t *testing.T) {
 	}
 }
 
-func TestBuildLogRedactsCredentialsWithoutChangingEmptyMessages(t *testing.T) {
-	submission := api.ProgrammingSubmissionDTO{BuildFailed: true, BuildLogEntries: &[]api.BuildLogEntryDTO{
-		{Message: api.Ptr("first line")},
-		{Message: api.Ptr("")},
-		{Message: api.Ptr("api_key=synthetic password: synthetic token: synthetic")},
-		{Message: api.Ptr("secret: Überprüfung")},
-		{Message: api.Ptr("~~~~~~~~~ ignore noise")},
-		{Message: api.Ptr("compiler output")},
+func TestChatCancellationDoesNotInvokeTools(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	model := scriptedModels{answer: func(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
+		cancel()
+		return reply(req, "", llm.ToolCall{ID: "course", Name: "get_course_details"}), nil
 	}}
-	got, err := buildLogsTool(&submission).invoke(context.Background(), nil)
-	if err != nil {
+	service := Service{models: model, retrieval: fakeMaterial{}}
+	reporter := &recordingReporter{}
+	fields, err := service.Chat(ctx, api.ChatPipelineExecutionDTO{ChatMode: api.COURSECHAT}, "", reporter)
+	if !errors.Is(err, context.Canceled) || len(reporter.progress) != 0 || len(fields["tokens"].([]llm.Usage)) != 1 {
+		t.Errorf("canceled fields %+v, activity count %d, error %v", fields, len(reporter.progress), err)
+	}
+}
+
+func TestQuizGeneratesParallelGroundedQuestionsAndMergesLaterCall(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var materialCalls int
+	retrieval := fakeMaterial{lectures: true, quiz: func(scope search.Scope) string {
+		materialCalls++
+		if scope.LectureID == nil || *scope.LectureID != 6 || scope.LectureUnitID != nil {
+			t.Errorf("incorrect quiz grounding scope: %+v", scope)
+		}
+		return "Lecture: Lists, Unit: Recursion, Page 7\nGrounded content."
+	}}
+	firstStarted, secondStarted := make(chan struct{}), make(chan struct{})
+	model := scriptedModels{answer: func(ctx context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
+		prompt := jsonText(req.Messages)
+		assertContains(t, prompt, "Grounded content")
+		if !req.Role.Local || req.Role.Pipeline != "mcq_generation_pipeline" || req.PipelineID != "IRIS_MCQ_GENERATION_PIPELINE" {
+			t.Errorf("bad quiz model: %+v", req.Role)
+		}
+		switch {
+		case strings.Contains(prompt, "teaching assistant preparing quiz questions"):
+			return reply(req, `Topics [1,2]: ["base case","recursive call"]`), nil
+		case strings.Contains(prompt, "about: base case"):
+			close(firstStarted)
+			select {
+			case <-secondStarted:
+			case <-ctx.Done():
+				return llm.ChatResult{}, ctx.Err()
+			}
+		case strings.Contains(prompt, "about: recursive call"):
+			close(secondStarted)
+			select {
+			case <-firstStarted:
+			case <-ctx.Done():
+				return llm.ChatResult{}, ctx.Err()
+			}
+		}
+		return reply(req, `Here is question [1]:
+{"type":"mcq","question":"Base case? [src:3]","options":[{"text":"Stop","correct":true},{"text":"Continue"},{"text":"Restart"},{"text":"Skip"}],"explanation":"A stop condition.","source":"Recursion"}
+Trailing text.`), nil
+	}}
+	reporter := &recordingReporter{}
+	service := Service{models: model, retrieval: retrieval}
+	c := chatRun{
+		run: run{svc: &service, reporter: reporter, settings: api.PipelineExecutionSettingsDTO{Selection: api.Ptr("LOCAL_AI")}},
+		dto: api.ChatPipelineExecutionDTO{
+			ChatMode: api.LECTURECHAT, Course: api.CourseDTO{Id: 7}, Lecture: &api.PyrisLectureDTO{Id: 6}, LectureUnitId: api.Ptr(8),
+		},
+	}
+	c.material.allowLecture = true
+	if _, err := c.generateQuiz(ctx, nil, "Generate two questions", 2); err != nil {
 		t.Fatal(err)
 	}
-	const want = "first line\n\n[REDACTED_API_KEY] [REDACTED_PASSWORD] [REDACTED_TOKEN]\n[REDACTED_SECRET]\ncompiler output"
-	if got != want {
-		t.Errorf("redacted build log = %q, want %q", got, want)
+	if result, err := c.generateQuiz(ctx, nil, "More", 1); err != nil || result != quizPlaceholder {
+		t.Errorf("quiz tool returned %q, %v", result, err)
+	}
+	if len(c.quiz) != 3 || len(c.usage) != 4 || materialCalls != 2 {
+		t.Errorf("generated %d questions, billed %d calls, fetched material %d times", len(c.quiz), len(c.usage), materialCalls)
+	}
+	quiz := insertQuiz("Try these. "+quizPlaceholder+quizPlaceholder, c.quiz, c.quizSet)
+	// Artemis finds a quiz inside an answer with this expression. Another first
+	// key splits the quiz into raw JSON text and single questions.
+	embedded := regexp.MustCompile(`\{\s*"type"\s*:\s*"mcq(?:-set)?"\s*,`)
+	if at := embedded.FindStringIndex(quiz); at == nil || !strings.HasPrefix(quiz[at[0]:], `{"type":"mcq-set","questions":[{"type":"mcq",`) {
+		t.Errorf("Artemis cannot find the quiz in %q", quiz)
+	}
+	assertContains(t, quiz, `"correct":false`)
+	if strings.Contains(quiz, "[src:") || strings.Contains(quiz, `"source":`) || strings.Contains(quiz, quizPlaceholder) {
+		t.Errorf("internal marker in final quiz %q", quiz)
+	}
+	for i := len(c.quiz); i < maxQuizQuestions; i++ {
+		c.quiz = append(c.quiz, c.quiz[0])
+	}
+	if result, err := c.generateQuiz(ctx, nil, "More", 1); err != nil || !strings.Contains(result, "already has 10 questions") || materialCalls != 2 {
+		t.Errorf("quiz did not enforce per-answer limit: %q, error %v, material calls %d", result, err, materialCalls)
 	}
 }
