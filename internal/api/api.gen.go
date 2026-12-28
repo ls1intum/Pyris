@@ -1026,6 +1026,9 @@ type IrisHealthResponse struct {
 	BootId    string                  `json:"bootId"`
 	IsHealthy bool                    `json:"isHealthy"`
 	Modules   map[string]ModuleStatus `json:"modules"`
+
+	// Version Release or commit the running image was built from.
+	Version *string `json:"version,omitempty"`
 }
 
 // IrisMessageRole defines model for IrisMessageRole.

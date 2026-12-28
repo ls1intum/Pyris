@@ -83,6 +83,21 @@ func TestHTTPBoundary(t *testing.T) {
 	}
 }
 
+func TestHealthReportsTheImageVersion(t *testing.T) {
+	for _, version := range []string{"v3.10.0", ""} {
+		t.Setenv("PYRIS_VERSION", version)
+		h := New(t.Context(), testConfig(t), http.DefaultClient, nil, nil, nil, func(context.Context) error { return nil }).Handler()
+		var health map[string]any
+		if err := json.Unmarshal(invoke(t, h, "GET", "/api/v1/health/", "fixture", "", 200), &health); err != nil {
+			t.Fatal(err)
+		}
+		got, present := health["version"]
+		if present != (version != "") || present && got != version {
+			t.Errorf("PYRIS_VERSION=%q is reported as %v", version, got)
+		}
+	}
+}
+
 type probeIngestion struct {
 	Ingestion
 	base string

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -54,6 +55,7 @@ type Server struct {
 	ctx         context.Context
 	cfg         *config.Config
 	boot        string
+	version     *string
 	registry    *config.Registry
 	http        *http.Client
 	tutor       Tutor
@@ -68,7 +70,12 @@ type Server struct {
 func New(ctx context.Context, cfg *config.Config, client *http.Client, tutor Tutor, ingest Ingestion, search Search, ready func(context.Context) error) *Server {
 	registry := cfg.Registry()
 	boot := uuid.NewString()
-	return &Server{ctx: ctx, cfg: cfg, http: client, tutor: tutor, ingestion: ingest, search: search, ready: ready, boot: boot,
+	// Set by the image build. A local build has no version and leaves the field out.
+	var version *string
+	if v := os.Getenv("PYRIS_VERSION"); v != "" {
+		version = &v
+	}
+	return &Server{ctx: ctx, cfg: cfg, http: client, tutor: tutor, ingestion: ingest, search: search, ready: ready, boot: boot, version: version,
 		registry: registry, worker: worker.New(cfg.IngestionWorker, boot, registry, client, ingest), globalSlots: make(chan struct{}, 100)}
 }
 
@@ -276,7 +283,7 @@ func (s *Server) Health(w http.ResponseWriter, r *http.Request, p api.HealthPara
 		db.Status = "DEGRADED"
 		db.Error = api.Ptr("Weaviate reported not ready.")
 	}
-	respond(w, 200, api.IrisHealthResponse{IsHealthy: s.registry.Health.Status != "DOWN", BootId: s.boot, Modules: map[string]api.ModuleStatus{"Pipelines": s.registry.Health, "Weaviate Vector Database": db}})
+	respond(w, 200, api.IrisHealthResponse{IsHealthy: s.registry.Health.Status != "DOWN", BootId: s.boot, Version: s.version, Modules: map[string]api.ModuleStatus{"Pipelines": s.registry.Health, "Weaviate Vector Database": db}})
 }
 
 func (s *Server) Variants(w http.ResponseWriter, r *http.Request, feature string) {

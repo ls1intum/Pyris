@@ -74,5 +74,7 @@ FROM runtime AS test
 COPY --from=test-build /tests /tests
 
 FROM runtime
+ARG PYRIS_VERSION
+ENV PYRIS_VERSION=$PYRIS_VERSION
 EXPOSE 8000
 ENTRYPOINT ["/usr/local/bin/pyris"]
