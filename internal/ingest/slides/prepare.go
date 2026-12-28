@@ -2,10 +2,8 @@ package slides
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,49 +18,6 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-const PipelineVersion = 1
-
-func ParseChunkCounts(raw any) (map[int]int, bool) {
-	serialized, ok := raw.(string)
-	if !ok {
-		return nil, false
-	}
-	var counts map[int]int
-	if err := json.Unmarshal([]byte(serialized), &counts); err != nil || counts == nil {
-		return nil, false
-	}
-	for page, count := range counts {
-		if page < 1 || count < 1 {
-			return nil, false
-		}
-	}
-	return counts, true
-}
-
-// describe adds what this run found out about the pages to the unit record.
-func (p *Plan) SetUnitProperties(properties map[string]any) error {
-	if p.assessed {
-		properties["ingestion_pipeline_version"] = PipelineVersion
-	}
-	if p.ChunkCounts != nil {
-		chunkCounts, err := json.Marshal(p.ChunkCounts)
-		if err != nil {
-			return err
-		}
-		properties["expected_chunk_counts"] = string(chunkCounts)
-	}
-	if !p.HasPDF {
-		properties["quality_score"], properties["quality_flags"] = nil, nil
-	} else if p.qualityScore != nil {
-		flags, err := json.Marshal(p.qualityFlags)
-		if err != nil {
-			return err
-		}
-		properties["quality_score"], properties["quality_flags"] = *p.qualityScore, string(flags)
-	}
-	return nil
-}
-
 const noContentText = "[This slide has no extractable text and could not be described.]"
 
 const (
@@ -70,22 +25,6 @@ const (
 	pageFailed   = "PAGE_INGESTION_FAILED"
 	visionFailed = "SLIDE_VISION_FAILED"
 )
-
-type Plan struct {
-	courseindex.Replacement
-	HasPDF         bool
-	Language       string
-	DisplayNumbers []int
-	ChunkCounts    map[int]int
-	qualityScore   *float64
-	qualityFlags   []string
-	assessed       bool
-}
-
-var Properties = []string{
-	"page_number", "attachment_version", "ingestion_run_id", "display_page_number", "course_language",
-	"page_text_content", "hidden_until",
-}
 
 type Preparer struct {
 	Config *config.Config
@@ -202,42 +141,6 @@ func (p *Preparer) Prepare(ctx context.Context, progress *job.Progress, owner co
 		return Plan{}, job.Failure(ctx, pageFailed, "Could not embed the PDF slides.", err)
 	}
 	return plan, nil
-}
-
-// assess records what the unit has to know about its pages.
-func (p *Plan) assess(chunksByPage map[int][]string) {
-	score, flags := assessPages(chunksByPage)
-	p.assessed, p.qualityScore, p.qualityFlags = true, &score, flags
-	p.ChunkCounts = make(map[int]int, len(chunksByPage))
-	for page, chunks := range chunksByPage {
-		p.ChunkCounts[page] = len(chunks)
-	}
-}
-
-func IsComplete(rows []vector.Hit, pageCount, attachmentVersion int, expectedLanguage string, expectedCounts map[int]int, countsKnown bool) (bool, []int) {
-	if len(rows) == 0 || pageCount == 0 {
-		return false, nil
-	}
-	chunkCounts := make(map[int]int)
-	displayNumbers := make([]int, pageCount)
-	runID := rows[0].Properties["ingestion_run_id"]
-	languageCode := language.ParseCode(expectedLanguage)
-	for _, row := range rows {
-		rowProperties := row.Properties
-		page, _ := rowProperties["page_number"].(int)
-		storedLanguage, _ := rowProperties["course_language"].(string)
-		number, hasNumber := rowProperties["display_page_number"].(int)
-		if page < 1 || page > pageCount || rowProperties["attachment_version"] != attachmentVersion || languageCode == "" ||
-			language.ParseCode(storedLanguage) != languageCode || rowProperties["ingestion_run_id"] != runID || !hasNumber {
-			return false, nil
-		}
-		if chunkCounts[page] > 0 && displayNumbers[page-1] != number {
-			return false, nil
-		}
-		chunkCounts[page]++
-		displayNumbers[page-1] = number
-	}
-	return len(chunkCounts) == pageCount && (!countsKnown || maps.Equal(chunkCounts, expectedCounts)), displayNumbers
 }
 
 func (p *Preparer) detectCourseLanguage(unit api.LectureUnitPageDTO, pageTexts []string) string {

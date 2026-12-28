@@ -13,6 +13,29 @@ import (
 
 const MaxOutputTokens = 16000
 
+const SlidePipeline = "lecture_unit_page_ingestion_pipeline"
+
+const (
+	TranscriptPipeline = "transcription_ingestion_pipeline"
+	TranscriptBilling  = "IRIS_VIDEO_TRANSCRIPTION_INGESTION"
+)
+
+type Models interface {
+	Chat(ctx context.Context, request llm.ChatRequest) (llm.ChatResult, error)
+	Embed(ctx context.Context, role llm.Role, texts []string, isQuery bool) ([][]float32, error)
+	Transcribe(ctx context.Context, path, language, prompt string) (llm.Transcript, error)
+}
+
+func ModelRole(settings api.PipelineExecutionSettingsDTO, pipeline, name string) llm.Role {
+	role := llm.Role{Pipeline: pipeline, Variant: "default", Name: name, Local: api.Value(settings.Selection) == "LOCAL_AI"}
+	if pipeline == "lecture_unit_page_ingestion_pipeline" || pipeline == "faq_ingestion_pipeline" {
+		if variant := api.Value(settings.Variant); variant != "" {
+			role.Variant = variant
+		}
+	}
+	return role
+}
+
 func (p *Progress) AskModel(ctx context.Context, models Models, request llm.ChatRequest) (string, error) {
 	result, err := models.Chat(ctx, request)
 	p.record(result.Usage)
@@ -63,26 +86,3 @@ func EmbedObjects(ctx context.Context, models Models, progress *Progress, stage 
 	}
 	return nil
 }
-
-type Models interface {
-	Chat(ctx context.Context, request llm.ChatRequest) (llm.ChatResult, error)
-	Embed(ctx context.Context, role llm.Role, texts []string, isQuery bool) ([][]float32, error)
-	Transcribe(ctx context.Context, path, language, prompt string) (llm.Transcript, error)
-}
-
-func ModelRole(settings api.PipelineExecutionSettingsDTO, pipeline, name string) llm.Role {
-	role := llm.Role{Pipeline: pipeline, Variant: "default", Name: name, Local: api.Value(settings.Selection) == "LOCAL_AI"}
-	if pipeline == "lecture_unit_page_ingestion_pipeline" || pipeline == "faq_ingestion_pipeline" {
-		if variant := api.Value(settings.Variant); variant != "" {
-			role.Variant = variant
-		}
-	}
-	return role
-}
-
-const SlidePipeline = "lecture_unit_page_ingestion_pipeline"
-
-const (
-	TranscriptPipeline = "transcription_ingestion_pipeline"
-	TranscriptBilling  = "IRIS_VIDEO_TRANSCRIPTION_INGESTION"
-)

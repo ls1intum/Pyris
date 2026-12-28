@@ -10,6 +10,11 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+type collectionReplacement struct {
+	collection string
+	rows       courseindex.Replacement
+}
+
 // storeSource replaces or removes the pages or the transcript before the next
 // step starts. They cost most of the model calls of a run, and the next
 // attempt reuses them if a later step fails.
@@ -135,9 +140,4 @@ func (s *Service) removeReplaced(ctx context.Context, owner courseindex.Owner, r
 		return job.Failure(ctx, job.PurgeFailed, "Could not remove earlier lecture content.", err)
 	}
 	return nil
-}
-
-type collectionReplacement struct {
-	collection string
-	rows       courseindex.Replacement
 }
