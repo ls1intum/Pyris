@@ -10,13 +10,13 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-type lectureMetadata struct {
+type unitCache struct {
 	units         map[material.UnitKey]vector.Hit
 	slidePages    map[material.PageKey][]vector.Hit
 	checkedSlides map[material.PageKey]bool
 }
 
-func (s *Service) fillLectureMetadata(ctx context.Context, baseURL string, cache *lectureMetadata, keys map[material.UnitKey]bool, transcripts []vector.Hit) error {
+func (s *Service) loadUnits(ctx context.Context, baseURL string, cache *unitCache, keys map[material.UnitKey]bool, transcripts []vector.Hit) error {
 	unitsNeeded := make(map[material.UnitKey]bool)
 	for key := range keys {
 		if _, found := cache.units[key]; !found {
@@ -35,7 +35,7 @@ func (s *Service) fillLectureMetadata(ctx context.Context, baseURL string, cache
 	}
 	group, fetchCtx := guard.WithContext(ctx)
 	group.Go(func() error {
-		units, err := s.unitMetadata(fetchCtx, baseURL, unitsNeeded, material.UnitProperties)
+		units, err := s.unitRowsByKey(fetchCtx, baseURL, unitsNeeded, material.UnitProperties)
 		for key := range unitsNeeded {
 			cache.units[key] = units[key]
 		}
@@ -50,7 +50,7 @@ func (s *Service) fillLectureMetadata(ctx context.Context, baseURL string, cache
 	return group.Wait()
 }
 
-func (c *lectureMetadata) visiblePassage(hit vector.Hit, collection string, now time.Time) (material.Passage, bool) {
+func (c *unitCache) visiblePassage(hit vector.Hit, collection string, now time.Time) (material.Passage, bool) {
 	key, hasKey := material.UnitOf(hit)
 	unit := c.units[key]
 	if !hasKey || unit.ID == "" || !material.UnitReleased(unit, now) {
@@ -67,7 +67,7 @@ func (c *lectureMetadata) visiblePassage(hit vector.Hit, collection string, now 
 	return material.PassageFromHit(hit, unit, key, collection), true
 }
 
-func (c *lectureMetadata) visiblePositions(hits []vector.Hit, collection string, now time.Time, keys []material.PageKey) []material.Passage {
+func (c *unitCache) visiblePassagesAt(hits []vector.Hit, collection string, now time.Time, keys []material.PageKey) []material.Passage {
 	byPage := make(map[material.PageKey][]material.Passage)
 	for _, row := range hits {
 		if passage, ok := c.visiblePassage(row, collection, now); ok && passage.PageNumber != nil {
@@ -75,7 +75,7 @@ func (c *lectureMetadata) visiblePositions(hits []vector.Hit, collection string,
 			key := material.PageKey{Unit: unit, Page: *passage.PageNumber}
 			// A video without slides has all its rows on one page. The reranker
 			// need not read an entire recording to add to the best matches.
-			if collection == vector.LectureTranscriptions && len(byPage[key]) == lectureTranscriptRows {
+			if collection == vector.LectureTranscriptions && len(byPage[key]) == maxTranscriptRowsPerPage {
 				continue
 			}
 			byPage[key] = append(byPage[key], passage)

@@ -14,42 +14,42 @@ import (
 	"github.com/ls1intum/Pyris/internal/llm"
 )
 
-func (s *Transcriber) rawTranscript(ctx context.Context, p *job.Progress, path, dir string) (api.TranscriptionDTO, error) {
-	cfg := s.Config.Transcription
-	p.Phase("extracting-audio")
+func (t *Transcriber) transcribe(ctx context.Context, progress *job.Progress, path, tempDir string) (api.TranscriptionDTO, error) {
+	settings := t.Config.Transcription
+	progress.ReportStage("extracting-audio")
 	// Encode once directly to the MP3 chunks accepted by Whisper. The previous
 	// extract-then-split path encoded the same signal twice.
-	_, err := job.CommandWithin(ctx, cfg.ExtractAudioTimeoutSeconds, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+	_, err := job.RunCommandWithin(ctx, settings.ExtractAudioTimeoutSeconds, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
 		"-i", path, "-map", "0:a:0", "-vn", "-c:a", "libmp3lame", "-b:a", "64k", "-ar", "16000", "-ac", "1",
-		"-f", "segment", "-segment_time", strconv.Itoa(cfg.ChunkDurationSeconds), "-reset_timestamps", "1",
-		filepath.Join(dir, "part-%08d.mp3"))
+		"-f", "segment", "-segment_time", strconv.Itoa(settings.ChunkDurationSeconds), "-reset_timestamps", "1",
+		filepath.Join(tempDir, "part-%08d.mp3"))
 	if err != nil {
 		return api.TranscriptionDTO{}, err
 	}
-	chunks, err := filepath.Glob(filepath.Join(dir, "part-*.mp3"))
+	chunks, err := filepath.Glob(filepath.Join(tempDir, "part-*.mp3"))
 	if err != nil || len(chunks) == 0 {
 		return api.TranscriptionDTO{}, fmt.Errorf("FFmpeg produced no audio chunks: %v", err)
 	}
-	p.Stage("transcribing", 0, len(chunks))
-	type completed struct {
+	progress.ReportStageProgress("transcribing", 0, len(chunks))
+	type transcribedChunk struct {
 		duration   float64
 		transcript llm.Transcript
 	}
-	results, err := job.Parallel(ctx, len(chunks), cfg.WhisperMaxWorkers,
-		func(ctx context.Context, i int) (completed, error) {
-			probed, err := job.CommandWithin(ctx, cfg.ExtractAudioTimeoutSeconds, "ffprobe", "-v", "error",
+	results, err := job.Parallel(ctx, len(chunks), settings.WhisperMaxWorkers,
+		func(ctx context.Context, i int) (transcribedChunk, error) {
+			output, err := job.RunCommandWithin(ctx, settings.ExtractAudioTimeoutSeconds, "ffprobe", "-v", "error",
 				"-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", chunks[i])
 			if err != nil {
-				return completed{}, err
+				return transcribedChunk{}, err
 			}
-			duration, err := strconv.ParseFloat(strings.TrimSpace(string(probed)), 64)
+			duration, err := strconv.ParseFloat(strings.TrimSpace(string(output)), 64)
 			if err != nil || duration <= 0 || math.IsNaN(duration) || math.IsInf(duration, 0) {
-				return completed{}, fmt.Errorf("audio chunk %d has an invalid duration", i+1)
+				return transcribedChunk{}, fmt.Errorf("audio chunk %d has an invalid duration", i+1)
 			}
-			value, err := s.Models.Transcribe(ctx, chunks[i], "", "")
-			return completed{duration, value}, err
+			transcript, err := t.Models.Transcribe(ctx, chunks[i], "", "")
+			return transcribedChunk{duration, transcript}, err
 		},
-		func(done int) { p.Stage("transcribing", done, len(chunks)) },
+		func(done int) { progress.ReportStageProgress("transcribing", done, len(chunks)) },
 	)
 	if err != nil {
 		return api.TranscriptionDTO{}, err
@@ -58,37 +58,37 @@ func (s *Transcriber) rawTranscript(ctx context.Context, p *job.Progress, path, 
 	segments := make([]api.TranscriptionSegmentDTO, 0)
 	votes := make(map[string]int)
 	var languages []string
-	var start float64
+	var chunkStart float64
 	for _, chunk := range results {
-		language := strings.ToLower(strings.TrimSpace(chunk.transcript.Language))
+		detectedLanguage := strings.ToLower(strings.TrimSpace(chunk.transcript.Language))
 		for _, segment := range chunk.transcript.Segments {
-			if segment.NoSpeechProb > cfg.NoSpeechFilterThreshold {
+			if segment.NoSpeechProb > settings.NoSpeechFilterThreshold {
 				continue
 			}
 			segments = append(segments, api.TranscriptionSegmentDTO{
-				StartTime: start + segment.Start, EndTime: start + segment.End,
+				StartTime: chunkStart + segment.Start, EndTime: chunkStart + segment.End,
 				Text: strings.TrimSpace(segment.Text), SlideNumber: api.Ptr(0),
 			})
-			if language == "" {
+			if detectedLanguage == "" {
 				continue
 			}
-			if votes[language] == 0 {
-				languages = append(languages, language)
+			if votes[detectedLanguage] == 0 {
+				languages = append(languages, detectedLanguage)
 			}
-			votes[language]++
+			votes[detectedLanguage]++
 		}
-		start += chunk.duration
+		chunkStart += chunk.duration
 	}
-	winner, best := "en", 0
-	for _, language := range languages {
-		if votes[language] > best {
-			winner, best = language, votes[language]
+	mostFrequent, mostVotes := "en", 0
+	for _, detectedLanguage := range languages {
+		if votes[detectedLanguage] > mostVotes {
+			mostFrequent, mostVotes = detectedLanguage, votes[detectedLanguage]
 		}
 	}
-	if language.Code(winner) == "de" {
-		winner = "de"
+	if language.ParseCode(mostFrequent) == "de" {
+		mostFrequent = "de"
 	} else {
-		winner = "en"
+		mostFrequent = "en"
 	}
-	return api.TranscriptionDTO{Language: &winner, Segments: &segments}, nil
+	return api.TranscriptionDTO{Language: &mostFrequent, Segments: &segments}, nil
 }

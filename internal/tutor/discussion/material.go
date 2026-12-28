@@ -11,20 +11,20 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/materialtools"
 )
 
-const hiddenAnswer = "[message hidden - user opted out of AI]"
+const hiddenAnswerNotice = "[message hidden - user opted out of AI]"
 
-func discussionMaterial(ctx context.Context, r *agent.Run, courseID int) materialtools.SearchTools {
-	scope := r.CourseScope(courseID)
-	lectures, faqs := materialtools.Available(ctx, r, scope)
-	return materialtools.SearchTools{Run: r, Scope: func() material.Scope { return scope }, HasLectures: lectures, HasFAQs: faqs}
+func searchToolsFor(ctx context.Context, run *agent.Run, courseID int) materialtools.SearchTools {
+	scope := run.CourseScope(courseID)
+	hasLectures, hasFAQs := materialtools.CheckAvailability(ctx, run, scope)
+	return materialtools.SearchTools{Run: run, Scope: func() material.Scope { return scope }, HasLectures: hasLectures, HasFAQs: hasFAQs}
 }
 
-func discussionTools(tools []agent.Tool, material materialtools.SearchTools, course api.CourseDTO) []agent.Tool {
-	if material.HasLectures {
-		tools = append(tools, material.LectureSearch())
+func withCommonTools(tools []agent.Tool, searchTools materialtools.SearchTools, course api.CourseDTO) []agent.Tool {
+	if searchTools.HasLectures {
+		tools = append(tools, searchTools.LectureSearch())
 	}
-	if material.HasFAQs {
-		tools = append(tools, material.FAQSearch())
+	if searchTools.HasFAQs {
+		tools = append(tools, searchTools.FAQSearch())
 	}
 	return append(tools, artemistools.CourseDetails(course, true))
 }
@@ -33,9 +33,9 @@ func currentDateNote() string {
 	return "Current Date: " + time.Now().UTC().Format("2006-01-02 15:04:05")
 }
 
-func discussionAnswer(answer api.AnswerPostDTO) string {
+func visibleAnswerText(answer api.AnswerPostDTO) string {
 	if api.Value(answer.Redacted) {
-		return hiddenAnswer
+		return hiddenAnswerNotice
 	}
 	return api.Value(answer.Content)
 }

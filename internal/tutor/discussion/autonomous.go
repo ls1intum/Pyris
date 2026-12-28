@@ -14,70 +14,70 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
-func (s *Service) AnswerPost(ctx context.Context, dto api.AutonomousTutorPipelineExecutionDTO, cb callback.Reporter) (callback.Fields, error) {
-	r := agent.Run{Clients: (*agent.Clients)(s), Settings: dto.Settings, Reporter: cb}
-	cb.Update(nil)
-	req := llm.ChatRequest{
-		Role: r.Role("autonomous_tutor_pipeline", "chat"), PipelineID: "NOT_SET", Temperature: api.Ptr(0.5),
+func (s *Service) AnswerPost(ctx context.Context, request api.AutonomousTutorPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
+	run := agent.Run{Clients: (*agent.Clients)(s), Settings: request.Settings, Reporter: reporter}
+	reporter.Update(nil)
+	modelRequest := llm.ChatRequest{
+		Role: run.Role("autonomous_tutor_pipeline", "chat"), PipelineID: "NOT_SET", Temperature: api.Ptr(0.5),
 	}
 	const failureMessage = "An error occurred while running the autonomous tutor pipeline."
-	model, err := s.Models.Resolve(req.Role)
+	model, err := s.Models.Resolve(modelRequest.Role)
 	if err != nil {
-		return r.Failed(ctx, failureMessage, err)
+		return run.Failed(ctx, failureMessage, err)
 	}
-	material := discussionMaterial(ctx, &r, dto.Course.Id)
-	responses := api.Value(dto.Post.Answers)
-	question := dto.Post.Content
-	post := prompts.Render("autonomous_tutor_system_prompt", prompts.Data{
-		"allow_lecture_tool": material.HasLectures, "allow_faq_tool": material.HasFAQs,
-		"is_programming_exercise": dto.ProgrammingExercise != nil, "is_text_exercise": dto.TextExercise != nil,
-		"student_question": question, "has_discussion": len(responses) != 0,
-		"discussion_responses": autonomousDiscussion(responses), "course_name": api.TextOr(dto.Course.Name, "the course"),
+	searchTools := searchToolsFor(ctx, &run, request.Course.Id)
+	answers := api.Value(request.Post.Answers)
+	question := request.Post.Content
+	systemPrompt := prompts.Render("autonomous_tutor_system_prompt", prompts.Data{
+		"allow_lecture_tool": searchTools.HasLectures, "allow_faq_tool": searchTools.HasFAQs,
+		"is_programming_exercise": request.ProgrammingExercise != nil, "is_text_exercise": request.TextExercise != nil,
+		"student_question": question, "has_discussion": len(answers) != 0,
+		"discussion_responses": listAnswers(answers), "course_name": api.TextOr(request.Course.Name, "the course"),
 	})
-	req.Logprobs = model.SupportsLogprobs
-	if req.Logprobs {
+	modelRequest.Logprobs = model.SupportsLogprobs
+	if modelRequest.Logprobs {
 		if model.SupportsTopLogprobs {
-			req.TopLogprobs = confidence.TopLogprobs
+			modelRequest.TopLogprobs = confidence.TopLogprobs
 		}
 	} else if confidence.IsLargeModel(model.ID) {
-		post += "\n\n" + prompts.Render("autonomous_tutor_confidence_combo", nil)
+		systemPrompt += "\n\n" + prompts.Render("autonomous_tutor_confidence_combo", nil)
 	} else {
-		post += "\n\n" + prompts.Render("autonomous_tutor_confidence_basic", nil)
+		systemPrompt += "\n\n" + prompts.Render("autonomous_tutor_confidence_basic", nil)
 	}
-	req.Messages = conversation.ModelMessages(post, "", nil, currentDateNote(), false)
+	modelRequest.Messages = conversation.ModelMessages(systemPrompt, "", nil, currentDateNote(), false)
 
 	var tools []agent.Tool
-	if exercise := dto.ProgrammingExercise; exercise != nil {
+	if exercise := request.ProgrammingExercise; exercise != nil {
 		tools = append(tools, artemistools.ProblemStatement(exercise.ProblemStatement), artemistools.ExerciseDates(exercise.StartDate, exercise.EndDate))
 	}
-	if exercise := dto.TextExercise; exercise != nil {
-		if dto.ProgrammingExercise == nil {
+	if exercise := request.TextExercise; exercise != nil {
+		if request.ProgrammingExercise == nil {
 			tools = append(tools, artemistools.ProblemStatement(exercise.ProblemStatement))
 		}
 		tools = append(tools, artemistools.ExampleSolution(exercise))
 	}
-	tools = discussionTools(tools, material, dto.Course)
-	generated, err := r.RunTools(ctx, agent.Options{Request: req, Model: model, Tools: tools})
+	tools = withCommonTools(tools, searchTools, request.Course)
+	generated, err := run.RunTools(ctx, agent.Options{Request: modelRequest, Model: model, Tools: tools})
 	if err != nil {
-		return r.Failed(ctx, failureMessage, err)
+		return run.Failed(ctx, failureMessage, err)
 	}
 	result := generated.Final.Text
 	if strings.Contains(result, "NO_RESPONSE_NEEDED") {
-		return r.Complete(callback.Fields{"result": nil, "confidence": 0.0}), nil
+		return run.WithUsage(callback.Fields{"result": nil, "confidence": 0.0}), nil
 	}
 	var certainty float64
-	if req.Logprobs {
+	if modelRequest.Logprobs {
 		certainty = confidence.FromLogprobs(generated.Final.Logprobs)
 	} else {
 		result, certainty = confidence.FromAnswer(result)
 	}
-	return r.Complete(callback.Fields{"result": result, "confidence": certainty}), nil
+	return run.WithUsage(callback.Fields{"result": result, "confidence": certainty}), nil
 }
 
-func autonomousDiscussion(answers []api.AnswerPostDTO) string {
+func listAnswers(answers []api.AnswerPostDTO) string {
 	var lines []string
 	for _, answer := range answers {
-		if text := discussionAnswer(answer); text != "" {
+		if text := visibleAnswerText(answer); text != "" {
 			lines = append(lines, "- "+text)
 		}
 	}

@@ -20,7 +20,7 @@ import (
 func main() {
 	host := flag.String("host", "0.0.0.0", "address to bind")
 	port := flag.Int("port", 8000, "HTTP port")
-	check := flag.Bool("check-config", false, "validate settings and model assignments without starting the service")
+	checkOnly := flag.Bool("check-config", false, "validate settings and model assignments without starting the service")
 	flag.Parse()
 	slog.SetDefault(telemetry.NewLogger(os.Stderr))
 	cfg, err := config.Load()
@@ -28,16 +28,16 @@ func main() {
 		slog.Error("Configuration error", "error", err)
 		os.Exit(1)
 	}
-	if cfg.LocalFAQKeywordOnly() {
+	if cfg.LocalFAQSearchUsesKeywordsOnly() {
 		slog.Warn("Local FAQ retrieval and ingestion use different embedding models. Local requests will use keyword search.")
 	}
-	if cfg.LocalLectureKeywordOnly() {
+	if cfg.LocalLectureSearchUsesKeywordsOnly() {
 		slog.Warn("Local lecture chat will use keyword search because its embedding model differs from an indexed model.")
 	}
-	if cfg.LocalGlobalKeywordOnly() {
+	if cfg.LocalGlobalSearchUsesKeywordsOnly() {
 		slog.Warn("Local global search will use keywords because its embedding model differs from an indexed model.")
 	}
-	if *check {
+	if *checkOnly {
 		if err := checkConfig(cfg); err != nil {
 			slog.Error("Configuration error", "error", err)
 			os.Exit(1)
@@ -59,7 +59,7 @@ func checkConfig(cfg *config.Config) error {
 			return errors.New("transcription.whisper_model must name a configured Whisper model")
 		}
 	}
-	modules := cfg.Registry().Health
+	modules := cfg.CheckFeatures().Health
 	slog.Info("Pipeline configuration", "status", modules.Status, "summary", api.Value(modules.MetaData))
 	if modules.Status == "DOWN" {
 		return errors.New("chat pipeline is unavailable")

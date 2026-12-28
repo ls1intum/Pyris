@@ -8,13 +8,13 @@ import (
 
 func TestParallelCancelsOutstandingWork(t *testing.T) {
 	started := make(chan struct{})
-	done := make(chan struct{})
+	canceled := make(chan struct{})
 	_, err := Parallel(t.Context(), 5, 2, func(ctx context.Context, i int) (bool, error) {
 		switch i {
 		case 0:
 			close(started)
 			<-ctx.Done()
-			close(done)
+			close(canceled)
 			return false, ctx.Err()
 		case 1:
 			<-started
@@ -28,7 +28,7 @@ func TestParallelCancelsOutstandingWork(t *testing.T) {
 		t.Errorf("parallel unexpected error: %v", err)
 	}
 	select {
-	case <-done:
+	case <-canceled:
 	default:
 		t.Fatal("the outstanding provider request was not canceled")
 	}

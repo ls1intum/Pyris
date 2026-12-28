@@ -17,68 +17,68 @@ type SearchTools struct {
 	Scope       func() material.Scope
 	Citations   *citation.Registry
 	Found       material.LectureContent
-	searches    int
+	searchCount int
 	HasLectures bool
 	HasFAQs     bool
 	Language    string
 }
 
-func Available(ctx context.Context, r *agent.Run, scope material.Scope) (lectures, faqs bool) {
+func CheckAvailability(ctx context.Context, run *agent.Run, scope material.Scope) (hasLectures, hasFAQs bool) {
 	var queries guard.WaitGroup
-	queries.Go(ctx, func() { lectures = r.Clients.Retrieval.HasLectures(ctx, scope) })
-	queries.Go(ctx, func() { faqs = r.Clients.Retrieval.HasFAQs(ctx, scope) })
+	queries.Go(ctx, func() { hasLectures = run.Clients.Retrieval.HasLectures(ctx, scope) })
+	queries.Go(ctx, func() { hasFAQs = run.Clients.Retrieval.HasFAQs(ctx, scope) })
 	queries.Wait()
-	return lectures, faqs
+	return hasLectures, hasFAQs
 }
 
-func (m *SearchTools) Reset() {
-	m.searches = 0
-	m.Found = material.LectureContent{}
+func (s *SearchTools) Reset() {
+	s.searchCount = 0
+	s.Found = material.LectureContent{}
 }
 
-func (m *SearchTools) LectureSearch() agent.Tool {
+func (s *SearchTools) LectureSearch() agent.Tool {
 	const name = "lecture_content_retrieval"
 	language := "in the language of the course material"
-	if m.Language != "" {
-		language = "in " + m.Language + ", the language of the course material"
+	if s.Language != "" {
+		language = "in " + s.Language + ", the language of the course material"
 	}
 	const limit = 3
 	description := strings.NewReplacer("{language}", language, "{limit}", strconv.Itoa(limit)).Replace(prompts.ToolDescription(name))
 	return agent.Tool{
-		Name: name, Description: description, Parameters: []agent.Parameter{{Name: "query", Kind: "string"}},
-		Invoke: func(ctx context.Context, args agent.Arguments) (any, error) {
-			query := args.Text("query")
+		Name: name, Description: description, Parameters: []agent.Parameter{{Name: "query", Type: "string"}},
+		Invoke: func(ctx context.Context, arguments agent.Arguments) (any, error) {
+			query := arguments.Text("query")
 			if strings.TrimSpace(query) == "" {
 				return "Write a search query: name the concept or question you need from the lecture material.", nil
 			}
-			if m.searches >= limit {
+			if s.searchCount >= limit {
 				return "You already searched 3 times for this lecture. Answer with the material you have, and say what it does not cover.", nil
 			}
-			content, err := m.Run.Clients.Retrieval.RetrieveLecture(ctx, m.Scope(), query, m.Run.Local())
+			content, err := s.Run.Clients.Retrieval.RetrieveLecture(ctx, s.Scope(), query, s.Run.IsLocal())
 			if err != nil {
 				return nil, err
 			}
-			m.Found = material.MergeLectureContent(m.Found, content)
-			m.searches++
-			return citation.FormatLectureContent(content, m.Citations), nil
+			s.Found = material.MergeLectureContent(s.Found, content)
+			s.searchCount++
+			return citation.FormatLectureContent(content, s.Citations), nil
 		},
 	}
 }
 
-func (m *SearchTools) FAQSearch() agent.Tool {
+func (s *SearchTools) FAQSearch() agent.Tool {
 	const name = "faq_content_retrieval"
 	return agent.Tool{
-		Name: name, Description: prompts.ToolDescription(name), Parameters: []agent.Parameter{{Name: "query", Kind: "string"}},
-		Invoke: func(ctx context.Context, args agent.Arguments) (any, error) {
-			query := args.Text("query")
+		Name: name, Description: prompts.ToolDescription(name), Parameters: []agent.Parameter{{Name: "query", Type: "string"}},
+		Invoke: func(ctx context.Context, arguments agent.Arguments) (any, error) {
+			query := arguments.Text("query")
 			if strings.TrimSpace(query) == "" {
 				return "Write a search query: name the question you need answered from the course FAQ.", nil
 			}
-			faqs, err := m.Run.Clients.Retrieval.RetrieveFAQs(ctx, m.Scope(), query, 10, 0.9, m.Run.Local())
+			faqs, err := s.Run.Clients.Retrieval.RetrieveFAQs(ctx, s.Scope(), query, 10, 0.9, s.Run.IsLocal())
 			if err != nil {
 				return nil, err
 			}
-			return citation.FormatFAQs(faqs, m.Citations), nil
+			return citation.FormatFAQs(faqs, s.Citations), nil
 		},
 	}
 }

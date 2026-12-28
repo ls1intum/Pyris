@@ -34,9 +34,10 @@ func (b responseBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-type request struct {
-	route, mediaType string
-	payload          []byte
+type providerRequest struct {
+	route     string
+	mediaType string
+	payload   []byte
 	// timeout limits the wait for the next bytes, not the whole answer.
 	timeout  time.Duration
 	attempts int
@@ -44,26 +45,26 @@ type request struct {
 	// run for its full length.
 	timeoutRetries int
 	// pause replaces the usual backoff with this step for each failed attempt.
-	pause   time.Duration
-	onRetry func()
+	pauseStep time.Duration
+	onRetry   func()
 }
 
-func jsonRequest(m Model, route string, body any) (request, error) {
-	b, err := json.Marshal(body)
-	timeout := time.Duration(m.RequestTimeoutSeconds * float64(time.Second))
+func jsonRequest(model Model, route string, body any) (providerRequest, error) {
+	payload, err := json.Marshal(body)
+	timeout := time.Duration(model.RequestTimeoutSeconds * float64(time.Second))
 	if timeout <= 0 {
 		timeout = 300 * time.Second
 	}
-	return request{route: route, mediaType: "application/json", payload: b, timeout: timeout, attempts: 5, timeoutRetries: 1}, err
+	return providerRequest{route: route, mediaType: "application/json", payload: payload, timeout: timeout, attempts: 5, timeoutRetries: 1}, err
 }
 
-func (c *Client) send(ctx context.Context, m Model, r request, consume func(*http.Response) error) error {
+func (c *Client) send(ctx context.Context, model Model, request providerRequest, consume func(*http.Response) error) error {
 	var timeouts int
 	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := c.attempt(ctx, m, r, consume)
+		err := c.attempt(ctx, model, request, consume)
 		if err == nil {
 			return nil
 		}
@@ -73,14 +74,14 @@ func (c *Client) send(ctx context.Context, m Model, r request, consume func(*htt
 		if errors.Is(err, context.DeadlineExceeded) {
 			timeouts++
 		}
-		delay, retry := r.retryDelay(err, attempt)
-		if !retry || attempt+1 >= r.attempts || timeouts > r.timeoutRetries {
-			slog.WarnContext(ctx, "Model request failed", "model", m.ID, "route", r.route, "attempt", attempt+1, "error", err)
+		delay, retry := request.retryDelay(err, attempt)
+		if !retry || attempt+1 >= request.attempts || timeouts > request.timeoutRetries {
+			slog.WarnContext(ctx, "Model request failed", "model", model.ID, "route", request.route, "attempt", attempt+1, "error", err)
 			return err
 		}
-		slog.WarnContext(ctx, "Model request failed, retrying", "model", m.ID, "route", r.route, "attempt", attempt+1, "wait", delay, "error", err)
-		if r.onRetry != nil {
-			r.onRetry()
+		slog.WarnContext(ctx, "Model request failed, retrying", "model", model.ID, "route", request.route, "attempt", attempt+1, "wait", delay, "error", err)
+		if request.onRetry != nil {
+			request.onRetry()
 		}
 		select {
 		case <-ctx.Done():
@@ -90,40 +91,40 @@ func (c *Client) send(ctx context.Context, m Model, r request, consume func(*htt
 	}
 }
 
-func (c *Client) attempt(parent context.Context, m Model, r request, consume func(*http.Response) error) error {
+func (c *Client) attempt(parent context.Context, model Model, request providerRequest, consume func(*http.Response) error) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
-	silence := time.AfterFunc(r.timeout, func() { cancel(context.DeadlineExceeded) })
+	silence := time.AfterFunc(request.timeout, func() { cancel(context.DeadlineExceeded) })
 	defer silence.Stop()
-	err := c.exchange(ctx, m, r, func() { silence.Reset(r.timeout) }, consume)
+	err := c.exchangeOnce(ctx, model, request, func() { silence.Reset(request.timeout) }, consume)
 	if err != nil && parent.Err() == nil && ctx.Err() != nil {
 		return context.Cause(ctx)
 	}
 	return err
 }
 
-func (c *Client) exchange(ctx context.Context, m Model, r request, progress func(), consume func(*http.Response) error) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint(m, r.route), bytes.NewReader(r.payload))
+func (c *Client) exchangeOnce(ctx context.Context, model Model, request providerRequest, progress func(), consume func(*http.Response) error) error {
+	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint(model, request.route), bytes.NewReader(request.payload))
 	if err != nil {
 		return errors.New("invalid model endpoint")
 	}
-	req.Header.Set("Content-Type", r.mediaType)
-	if strings.HasPrefix(m.Type, "azure_") {
-		req.Header.Set("api-key", m.APIKey)
-	} else if m.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+m.APIKey)
-	} else if m.Type == "ollama" && m.Username != "" && m.Password != "" {
-		req.SetBasicAuth(m.Username, m.Password)
+	httpRequest.Header.Set("Content-Type", request.mediaType)
+	if strings.HasPrefix(model.Type, "azure_") {
+		httpRequest.Header.Set("api-key", model.APIKey)
+	} else if model.APIKey != "" {
+		httpRequest.Header.Set("Authorization", "Bearer "+model.APIKey)
+	} else if model.Type == "ollama" && model.Username != "" && model.Password != "" {
+		httpRequest.SetBasicAuth(model.Username, model.Password)
 	}
 	stopWatch := watchdog.WatchModelCall(ctx)
 	defer stopWatch()
-	res, err := c.http.Do(req)
+	res, err := c.http.Do(httpRequest)
 	if err != nil {
 		// The URL wrapper can include request parameters. Preserve only its
 		// cause, which carries connection and timeout classification.
-		var u *url.Error
-		if errors.As(err, &u) {
-			err = u.Err
+		var urlError *url.Error
+		if errors.As(err, &urlError) {
+			err = urlError.Err
 		}
 		return lostConnection(err)
 	}
@@ -139,11 +140,11 @@ func (c *Client) exchange(ctx context.Context, m Model, r request, progress func
 	return consume(res)
 }
 
-func (c *Client) post(ctx context.Context, m Model, r request, out any) error {
+func (c *Client) postJSON(ctx context.Context, model Model, request providerRequest, target any) error {
 	start := time.Now()
-	err := c.send(ctx, m, r, func(res *http.Response) error {
-		return json.NewDecoder(res.Body).Decode(out)
+	err := c.send(ctx, model, request, func(res *http.Response) error {
+		return json.NewDecoder(res.Body).Decode(target)
 	})
-	telemetry.Record(ctx, r.route, m.Model, start, 0, 0, err)
+	telemetry.RecordCall(ctx, request.route, model.Model, start, 0, 0, err)
 	return err
 }

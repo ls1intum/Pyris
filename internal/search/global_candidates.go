@@ -19,18 +19,19 @@ import (
 
 const (
 	globalPipeline = "global_search_pipeline"
-	entityMax      = 25
+	maxEntityCards = 25
 )
 
-var foldSnippet = cases.Fold()
+var caseFolder = cases.Fold()
 
 type globalQuery struct {
-	query            string
-	limit            int
-	local, forAnswer bool
-	policy           visibilityPolicy
-	entities         []entity.Source
-	onRanking        func()
+	text      string
+	limit     int
+	local     bool
+	forAnswer bool
+	policy    visibilityPolicy
+	entities  []entity.Source
+	onRanking func()
 }
 
 type searchCandidate struct {
@@ -47,78 +48,78 @@ func (c searchCandidate) snippet() string {
 	return c.lecture.Snippet
 }
 
-func (s *Service) Lectures(ctx context.Context, dto api.LectureSearchRequestDTO) ([]api.LectureSearchResultDTO, error) {
-	policy, err := newVisibility(dto.ArtemisBaseUrl, dto.AccessContext, dto.CourseIds, dto.ExcludeCourseIds)
+func (s *Service) SearchLectures(ctx context.Context, request api.LectureSearchRequestDTO) ([]api.LectureSearchResultDTO, error) {
+	policy, err := newVisibilityPolicy(request.ArtemisBaseUrl, request.AccessContext, request.CourseIds, request.ExcludeCourseIds)
 	if err != nil {
 		return nil, err
 	}
-	query := globalQuery{query: dto.Query, limit: 10, policy: policy, local: api.Value(dto.Selection) == api.LOCALAI}
-	if dto.Limit != nil {
-		query.limit = *dto.Limit
+	query := globalQuery{text: request.Query, limit: 10, policy: policy, local: api.Value(request.Selection) == api.LOCALAI}
+	if request.Limit != nil {
+		query.limit = *request.Limit
 	}
-	hits, err := s.globalCandidates(ctx, query)
+	candidates, err := s.findCandidates(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]api.LectureSearchResultDTO, 0, len(hits))
-	for _, hit := range hits {
-		if hit.lecture != nil {
-			result = append(result, *hit.lecture)
+	result := make([]api.LectureSearchResultDTO, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.lecture != nil {
+			result = append(result, *candidate.lecture)
 		}
 	}
 	return result, nil
 }
 
-func (s *Service) globalCandidates(ctx context.Context, q globalQuery) ([]searchCandidate, error) {
-	if q.policy.noCourses() && len(q.entities) == 0 {
+func (s *Service) findCandidates(ctx context.Context, query globalQuery) ([]searchCandidate, error) {
+	if query.policy.permitsNoCourse() && len(query.entities) == 0 {
 		return nil, nil
 	}
-	keywordOnly := q.local && s.cfg.LocalGlobalKeywordOnly()
+	keywordOnly := query.local && s.cfg.LocalGlobalSearchUsesKeywordsOnly()
 	var embedding []float32
-	if !q.policy.noCourses() && !keywordOnly {
+	if !query.policy.permitsNoCourse() && !keywordOnly {
 		var err error
-		embedding, err = s.embedQuery(ctx, llm.Role{Pipeline: globalPipeline, Name: "embedding", Local: q.local}, q.query, true)
+		embedding, err = s.embedQuery(ctx, llm.Role{Pipeline: globalPipeline, Name: "embedding", Local: query.local}, query.text, true)
 		if err != nil {
 			return nil, err
 		}
 	}
-	alphas := []float64{.75}
+	vectorWeights := []float64{.75}
 	if keywordOnly {
-		alphas = []float64{0}
-	} else if q.forAnswer {
-		alphas = []float64{.5, .1}
+		vectorWeights = []float64{0}
+	} else if query.forAnswer {
+		vectorWeights = []float64{.5, .1}
 	}
-	entities := entity.DropSemesterTwins(q.entities, q.query)
-	entities = entities[:min(len(entities), entityMax)]
-	entityPool := make([]searchCandidate, len(entities))
+	entities := entity.DropSemesterTwins(query.entities, query.text)
+	entities = entities[:min(len(entities), maxEntityCards)]
+	entityCandidates := make([]searchCandidate, len(entities))
 	for i := range entities {
-		entityPool[i] = searchCandidate{entity: &entities[i]}
+		entityCandidates[i] = searchCandidate{entity: &entities[i]}
 	}
-	for _, alpha := range alphas {
+	for _, vectorWeight := range vectorWeights {
 		start := time.Now()
 		var recalled []searchCandidate
-		if !q.policy.noCourses() {
+		if !query.policy.permitsNoCourse() {
 			var err error
-			recalled, err = s.recallVisible(ctx, q, vector.Hybrid{Query: q.query, Vector: embedding, Alpha: alpha})
+			recalled, err = s.findVisibleCandidates(ctx, query, vector.Hybrid{Query: query.text, Vector: embedding, Alpha: vectorWeight})
 			if err != nil {
 				return nil, err
 			}
 		}
-		if q.onRanking != nil {
-			q.onRanking()
+		if query.onRanking != nil {
+			query.onRanking()
 		}
-		selected := s.rankGlobal(ctx, q, recalled, entityPool)
+		selected := s.rankCandidates(ctx, query, recalled, entityCandidates)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if q.forAnswer && s.cfg.GlobalSearchExpandUnits {
+		if query.forAnswer && s.cfg.GlobalSearchExpandUnits {
 			var err error
-			selected, err = s.expandGlobal(ctx, q.policy, selected)
+			selected, err = s.expandUnits(ctx, query.policy, selected)
 			if err != nil {
 				return nil, err
 			}
 		}
-		slog.InfoContext(ctx, "Global search retrieval", "recall", len(recalled), "entities", len(entityPool), "selected", len(selected), "duration", time.Since(start), "alpha", alpha)
+		slog.InfoContext(ctx, "Global search retrieval", "recall", len(recalled), "entities", len(entityCandidates), "selected", len(selected), "duration", time.Since(start), "alpha", vectorWeight)
 		if len(selected) > 0 {
 			return selected, nil
 		}
@@ -126,8 +127,8 @@ func (s *Service) globalCandidates(ctx context.Context, q globalQuery) ([]search
 	return nil, nil
 }
 
-func sortCandidates(items []searchCandidate) {
-	slices.SortStableFunc(items, func(a, b searchCandidate) int {
+func sortCandidates(candidates []searchCandidate) {
+	slices.SortStableFunc(candidates, func(a, b searchCandidate) int {
 		if a.score > b.score {
 			return -1
 		}
@@ -138,19 +139,19 @@ func sortCandidates(items []searchCandidate) {
 	})
 }
 
-func snippetKey(c searchCandidate) string {
-	return strings.TrimSpace(foldSnippet.String(pythontext.Prefix(c.snippet(), 100)))
+func snippetKey(candidate searchCandidate) string {
+	return strings.TrimSpace(caseFolder.String(pythontext.Prefix(candidate.snippet(), 100)))
 }
 
-func dedupeSnippets(scored []searchCandidate) []searchCandidate {
-	seen := make(map[string]bool, len(scored))
-	deduped := scored[:0]
-	for _, candidate := range scored {
+func dropDuplicateSnippets(candidates []searchCandidate) []searchCandidate {
+	seen := make(map[string]bool, len(candidates))
+	distinct := candidates[:0]
+	for _, candidate := range candidates {
 		key := snippetKey(candidate)
 		if !seen[key] {
 			seen[key] = true
-			deduped = append(deduped, candidate)
+			distinct = append(distinct, candidate)
 		}
 	}
-	return deduped
+	return distinct
 }

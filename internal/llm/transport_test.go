@@ -34,13 +34,13 @@ func TestProviderFailureInsideResponse(t *testing.T) {
 		{"cut chat stream", "data: {\"choices\":[{\"delta\":{\"content\":\"private data\"}}]}\n\n", "without a final event", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := provider(t, Model{Type: "openai_chat", UseResponsesAPI: tc.responses}, func(w http.ResponseWriter, r *http.Request) {
+			client := newTestClient(t, Model{Type: "openai_chat", UseResponsesAPI: tc.responses}, func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasPrefix(tc.reply, "{") {
 					w.Header().Set("Content-Type", "application/json")
 				}
 				_, _ = io.WriteString(w, tc.reply)
 			})
-			result, err := c.Chat(t.Context(), ChatRequest{Role: role, OnDelta: func(string) {}})
+			result, err := client.Chat(t.Context(), ChatRequest{Role: testRole, OnDelta: func(string) {}})
 			if err == nil || errors.Is(err, ErrIncomplete) || !strings.Contains(err.Error(), tc.reason) || strings.Contains(err.Error(), "private") || result.Message != nil {
 				t.Fatalf("wrong failure: %+v %v", result, err)
 			}
@@ -51,20 +51,20 @@ func TestProviderFailureInsideResponse(t *testing.T) {
 func TestProviderErrorHandling(t *testing.T) {
 	for _, status := range []int{400, 401, 403, 429, 500} {
 		var attempts atomic.Int32
-		c := provider(t, Model{Type: "openai_chat"}, func(w http.ResponseWriter, r *http.Request) {
+		client := newTestClient(t, Model{Type: "openai_chat"}, func(w http.ResponseWriter, r *http.Request) {
 			attempts.Add(1)
 			w.Header().Set("Retry-After", "35")
 			w.WriteHeader(status)
 			_, _ = io.WriteString(w, "private data")
 		})
-		_, err := c.Chat(t.Context(), ChatRequest{Role: role})
+		_, err := client.Chat(t.Context(), ChatRequest{Role: testRole})
 		if err == nil || strings.Contains(err.Error(), "private") || attempts.Load() != 1 {
 			t.Errorf("unexpected retry policy for %d", status)
 		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	c := provider(t, Model{Type: "openai_chat"}, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) })
-	_, err := c.Chat(ctx, ChatRequest{Role: role, OnReset: cancel})
+	client := newTestClient(t, Model{Type: "openai_chat"}, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) })
+	_, err := client.Chat(ctx, ChatRequest{Role: testRole, OnReset: cancel})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancellation: %v", err)
 	}
@@ -74,11 +74,11 @@ func TestProviderErrorHandling(t *testing.T) {
 }
 
 func TestRejectionNamesTheField(t *testing.T) {
-	c := provider(t, Model{Type: "openai_chat"}, func(w http.ResponseWriter, r *http.Request) {
+	client := newTestClient(t, Model{Type: "openai_chat"}, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		_, _ = io.WriteString(w, `{"error":{"message":"private prompt","type":"invalid_request_error","param":"input[2].content[0]","code":"invalid value: private"}}`)
 	})
-	_, err := c.Chat(t.Context(), ChatRequest{Role: role})
+	_, err := client.Chat(t.Context(), ChatRequest{Role: testRole})
 	if err == nil || err.Error() != "model provider returned HTTP 400 (invalid_request_error, input[2].content[0])" {
 		t.Fatal(err)
 	}
@@ -100,20 +100,20 @@ func TestLostConnectionIsRetried(t *testing.T) {
 		for _, http2 := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, HTTP/2 %t", tc.name, http2), func(t *testing.T) {
 				var attempts atomic.Int32
-				s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if attempts.Add(1) == 1 {
 						tc.drop(w)
 						panic(http.ErrAbortHandler)
 					}
 					_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`)
 				}))
-				s.EnableHTTP2 = http2
-				s.StartTLS()
-				defer s.Close()
+				server.EnableHTTP2 = http2
+				server.StartTLS()
+				defer server.Close()
 				cfg := config.Defaults()
-				cfg.Models["m"] = Model{Type: "openai_chat", ID: "m", BaseURL: s.URL}
-				cfg.LLMConfiguration = map[string]map[string]map[string]config.RoleModels{role.Pipeline: {"default": {role.Name: {Cloud: "m"}}}}
-				result, err := New(&cfg, s.Client()).Chat(t.Context(), ChatRequest{Role: role})
+				cfg.Models["m"] = Model{Type: "openai_chat", ID: "m", BaseURL: server.URL}
+				cfg.LLMConfiguration = map[string]map[string]map[string]config.RoleModels{testRole.Pipeline: {"default": {testRole.Name: {Cloud: "m"}}}}
+				result, err := New(&cfg, server.Client()).Chat(t.Context(), ChatRequest{Role: testRole})
 				if err != nil || result.Text != "ok" || attempts.Load() != 2 {
 					t.Fatalf("%q after %d attempts: %v", result.Text, attempts.Load(), err)
 				}
@@ -134,7 +134,7 @@ func TestStreamLosesConnection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var attempts atomic.Int32
-			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if attempts.Add(1) == 1 {
 					_, _ = io.WriteString(w, tc.first)
 					w.(http.Flusher).Flush()
@@ -142,11 +142,11 @@ func TestStreamLosesConnection(t *testing.T) {
 				}
 				_, _ = io.WriteString(w, answer+"data: [DONE]\n\n")
 			}))
-			defer s.Close()
+			defer server.Close()
 			cfg := config.Defaults()
-			cfg.Models["m"] = Model{Type: "openai_chat", ID: "m", BaseURL: s.URL}
-			cfg.LLMConfiguration = map[string]map[string]map[string]config.RoleModels{role.Pipeline: {"default": {role.Name: {Cloud: "m"}}}}
-			result, err := New(&cfg, s.Client()).Chat(t.Context(), ChatRequest{Role: role, OnDelta: func(string) {}, OnReset: func() {}})
+			cfg.Models["m"] = Model{Type: "openai_chat", ID: "m", BaseURL: server.URL}
+			cfg.LLMConfiguration = map[string]map[string]map[string]config.RoleModels{testRole.Pipeline: {"default": {testRole.Name: {Cloud: "m"}}}}
+			result, err := New(&cfg, server.Client()).Chat(t.Context(), ChatRequest{Role: testRole, OnDelta: func(string) {}, OnReset: func() {}})
 			if err != nil || result.Text != "ok" || attempts.Load() != tc.attempts {
 				t.Fatalf("%q after %d attempts: %v", result.Text, attempts.Load(), err)
 			}
@@ -158,7 +158,7 @@ func TestTimeoutLimitsSilenceOnly(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var attempts int
 		chunks, pause := 8, 9*time.Second
-		c := New(new(config.Defaults()), &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		client := New(new(config.Defaults()), &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
 			attempts++
 			reader, writer := io.Pipe()
 			go func() {
@@ -176,14 +176,14 @@ func TestTimeoutLimitsSilenceOnly(t *testing.T) {
 			}()
 			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: reader}, nil
 		})})
-		c.cfg.Models["m"] = Model{Type: "openai_chat", ID: "m", BaseURL: "http://model", RequestTimeoutSeconds: 10}
-		c.cfg.LLMConfiguration = map[string]map[string]map[string]config.RoleModels{role.Pipeline: {"default": {role.Name: {Cloud: "m"}}}}
-		result, err := c.Chat(t.Context(), ChatRequest{Role: role, OnDelta: func(string) {}})
+		client.cfg.Models["m"] = Model{Type: "openai_chat", ID: "m", BaseURL: "http://model", RequestTimeoutSeconds: 10}
+		client.cfg.LLMConfiguration = map[string]map[string]map[string]config.RoleModels{testRole.Pipeline: {"default": {testRole.Name: {Cloud: "m"}}}}
+		result, err := client.Chat(t.Context(), ChatRequest{Role: testRole, OnDelta: func(string) {}})
 		if err != nil || result.Text != strings.Repeat("a", chunks) || attempts != 1 {
 			t.Fatalf("a slow but steady answer was cut: %q, %v, %d attempts", result.Text, err, attempts)
 		}
 		attempts, pause = 0, 11*time.Second
-		_, err = c.Chat(t.Context(), ChatRequest{Role: role, OnDelta: func(string) {}})
+		_, err = client.Chat(t.Context(), ChatRequest{Role: testRole, OnDelta: func(string) {}})
 		if !errors.Is(err, context.DeadlineExceeded) || attempts != 2 {
 			t.Fatalf("a silent provider needs one retry: %v, %d attempts", err, attempts)
 		}
@@ -219,8 +219,8 @@ func TestRetryPolicies(t *testing.T) {
 				cfg := config.Defaults()
 				cfg.Transcription.WhisperModel = "m"
 				cfg.Models["m"] = Model{Type: tc.kind, ID: "m", Endpoint: "http://model", BaseURL: "http://model"}
-				cfg.LLMConfiguration = map[string]map[string]map[string]config.RoleModels{role.Pipeline: {"default": {role.Name: {Cloud: "m"}}}}
-				c := New(&cfg, &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+				cfg.LLMConfiguration = map[string]map[string]map[string]config.RoleModels{testRole.Pipeline: {"default": {testRole.Name: {Cloud: "m"}}}}
+				client := New(&cfg, &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
 					attempts++
 					status, reply := tc.status, tc.reply
 					if attempts >= tc.succeedAt {
@@ -236,9 +236,9 @@ func TestRetryPolicies(t *testing.T) {
 				var err error
 				if strings.HasSuffix(tc.kind, "whisper") {
 					// The last reply is a silent chunk without a segments field.
-					_, err = c.Transcribe(t.Context(), file, "", "")
+					_, err = client.Transcribe(t.Context(), file, "", "")
 				} else {
-					_, err = c.Rerank(t.Context(), role, "q", []string{"a"}, 1)
+					_, err = client.Rerank(t.Context(), testRole, "q", []string{"a"}, 1)
 				}
 				if attempts != tc.attempts || (err == nil) != (tc.succeedAt == tc.attempts) {
 					t.Errorf("%d attempts, %v", attempts, err)

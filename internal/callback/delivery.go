@@ -18,35 +18,35 @@ import (
 )
 
 type delivery struct {
-	fields   Fields
-	terminal bool
-	ack      chan bool
-	barrier  bool
+	fields     Fields
+	isTerminal bool
+	delivered  chan bool
+	isFlush    bool
 }
 
-func (s *Sender) deliver(d delivery) bool {
-	ingestion := s.feature == Ingestion || s.feature == FAQ
+func (s *Sender) deliver(update delivery) bool {
+	ingestion := s.pipeline == PipelineIngestion || s.pipeline == PipelineFAQ
 	if ingestion {
 		for _, key := range []string{"stageName", "stageProgress", "stageTotal"} {
-			if v, ok := d.fields[key]; ok {
-				s.sticky[key] = v
+			if value, ok := update.fields[key]; ok {
+				s.stickyFields[key] = value
 			}
 		}
 	}
-	frame := s.frame(d.fields)
+	frame := s.frame(update.fields)
 	usage, _ := frame["tokens"].([]llm.Usage)
-	if s.feature == Chat && s.billed > 0 && len(usage) > 0 {
-		frame["tokens"] = usage[min(s.billed, len(usage)):]
+	if s.pipeline == PipelineChat && s.deliveredUsages > 0 && len(usage) > 0 {
+		frame["tokens"] = usage[min(s.deliveredUsages, len(usage)):]
 	}
 	attempts := 1
-	if ingestion || s.feature == Chat && frame["final"] == true || d.terminal && s.feature == "struggle-intervention" {
+	if ingestion || s.pipeline == PipelineChat && frame["final"] == true || update.isTerminal && s.pipeline == "struggle-intervention" {
 		attempts = 3
 	}
 	var status int
 	var err error
 	for i := range attempts {
 		if i > 0 {
-			wait := time.Duration(i) * s.retryUnit
+			wait := time.Duration(i) * s.retryStep
 			if ingestion {
 				wait *= 5
 			}
@@ -58,25 +58,25 @@ func (s *Sender) deliver(d delivery) bool {
 		}
 		status, err = s.post("status", frame, 200*time.Second, nil)
 		if err == nil {
-			if s.feature == Chat {
-				s.billed = max(s.billed, len(usage))
+			if s.pipeline == PipelineChat {
+				s.deliveredUsages = max(s.deliveredUsages, len(usage))
 			}
-			s.pending = nil
+			s.undeliveredFields = nil
 			return true
 		}
 		if status == 401 || status == 403 || status == 404 || s.ctx.Err() != nil {
 			break
 		}
 	}
-	if !d.terminal && (ingestion || s.feature == Chat && frame["final"] == true) {
-		s.pending = maps.Clone(frame)
+	if !update.isTerminal && (ingestion || s.pipeline == PipelineChat && frame["final"] == true) {
+		s.undeliveredFields = maps.Clone(frame)
 		// Keep the entire list so the next attempt subtracts sent usage once.
 		if len(usage) > 0 {
-			s.pending["tokens"] = slices.Clone(usage)
+			s.undeliveredFields["tokens"] = slices.Clone(usage)
 		}
 	}
 	if s.ctx.Err() == nil {
-		slog.WarnContext(s.ctx, "Could not deliver Artemis update", "terminal", d.terminal, "status", status, "error", err)
+		slog.WarnContext(s.ctx, "Could not deliver Artemis update", "terminal", update.isTerminal, "status", status, "error", err)
 	}
 	return false
 }
@@ -84,11 +84,11 @@ func (s *Sender) deliver(d delivery) bool {
 func (s *Sender) post(action string, payload Fields, timeout time.Duration, result any) (int, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
-	b, err := json.Marshal(payload)
+	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return 0, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base+"/"+action, bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.runURL+"/"+action, bytes.NewReader(encoded))
 	if err != nil {
 		return 0, errors.New("invalid callback URL")
 	}
@@ -97,9 +97,9 @@ func (s *Sender) post(action string, payload Fields, timeout time.Duration, resu
 	resp, err := s.client.Do(req)
 	if err != nil {
 		// Older Artemis versions use the callback token as run ID in this URL.
-		var u *url.Error
-		if errors.As(err, &u) {
-			err = u.Err
+		var urlError *url.Error
+		if errors.As(err, &urlError) {
+			err = urlError.Err
 		}
 		return 0, fmt.Errorf("callback transport failed: %w", err)
 	}

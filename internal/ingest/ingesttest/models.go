@@ -20,20 +20,20 @@ type Models struct {
 	TranscribeCalls atomic.Int64
 }
 
-func (m *Models) Chat(ctx context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
+func (m *Models) Chat(ctx context.Context, request llm.ChatRequest) (llm.ChatResult, error) {
 	m.ChatCalls.Add(1)
-	if req.ResponseFormat != nil {
+	if request.ResponseFormat != nil {
 		m.VisionCalls.Add(1)
 	}
 	if m.OnChat != nil {
-		return m.OnChat(ctx, req)
+		return m.OnChat(ctx, request)
 	}
 	switch {
-	case req.Role.Name == "vision_chat":
+	case request.Role.Name == "vision_chat":
 		return llm.ChatResult{Text: "1"}, nil
-	case req.ResponseFormat != nil:
+	case request.ResponseFormat != nil:
 		return llm.ChatResult{Text: `{"display_page_number":1,"academic_description":"This slide explains type systems."}`}, nil
-	case req.Role.Pipeline == job.SlidePipeline:
+	case request.Role.Pipeline == job.SlidePipeline:
 		return llm.ChatResult{Text: strings.Repeat("Type systems ensure values have predictable behavior. ", 12)}, nil
 	default:
 		return llm.ChatResult{Text: "A verified summary of type systems."}, nil

@@ -23,10 +23,10 @@ type Label struct {
 func mapProse(text string, transform func(string) string) string {
 	var out strings.Builder
 	last := 0
-	for _, pos := range markdownCode.FindAllStringIndex(text, -1) {
-		out.WriteString(transform(text[last:pos[0]]))
-		out.WriteString(text[pos[0]:pos[1]])
-		last = pos[1]
+	for _, span := range markdownCode.FindAllStringIndex(text, -1) {
+		out.WriteString(transform(text[last:span[0]]))
+		out.WriteString(text[span[0]:span[1]])
+		last = span[1]
 	}
 	out.WriteString(transform(text[last:]))
 	return out.String()

@@ -8,19 +8,19 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-func (s *Service) expandGlobal(ctx context.Context, p visibilityPolicy, anchors []searchCandidate) ([]searchCandidate, error) {
+func (s *Service) expandUnits(ctx context.Context, policy visibilityPolicy, anchors []searchCandidate) ([]searchCandidate, error) {
 	keys := make([]material.UnitKey, 0, min(len(anchors), s.cfg.GlobalSearchExpandMaxUnits))
-	best := make(map[material.UnitKey]float64)
+	bestScores := make(map[material.UnitKey]float64)
 	for _, candidate := range anchors {
 		if candidate.lecture == nil {
 			continue
 		}
-		if _, found := best[candidate.unit]; !found && len(keys) < s.cfg.GlobalSearchExpandMaxUnits {
+		if _, found := bestScores[candidate.unit]; !found && len(keys) < s.cfg.GlobalSearchExpandMaxUnits {
 			keys = append(keys, candidate.unit)
-			best[candidate.unit] = 0
+			bestScores[candidate.unit] = 0
 		}
-		if score, found := best[candidate.unit]; found && candidate.score > score {
-			best[candidate.unit] = candidate.score
+		if score, found := bestScores[candidate.unit]; found && candidate.score > score {
+			bestScores[candidate.unit] = candidate.score
 		}
 	}
 	if len(keys) == 0 {
@@ -29,19 +29,19 @@ func (s *Service) expandGlobal(ctx context.Context, p visibilityPolicy, anchors 
 	group, searchCtx := guard.WithContext(ctx)
 	var segments, transcripts []vector.Hit
 	group.Go(func() error {
-		rows, err := s.expandCollection(searchCtx, vector.LectureUnitSegments, keys, material.SegmentProperties, vector.Filter{})
+		rows, err := s.unitRows(searchCtx, vector.LectureUnitSegments, keys, material.SegmentProperties, vector.Filter{})
 		segments = rows
 		return err
 	})
 	group.Go(func() error {
-		rows, err := s.expandCollection(searchCtx, vector.LectureTranscriptions, keys, material.TranscriptionProperties, vector.Equal("page_number", -1))
+		rows, err := s.unitRows(searchCtx, vector.LectureTranscriptions, keys, material.TranscriptionProperties, vector.Equal("page_number", -1))
 		transcripts = rows
 		return err
 	})
 	if err := group.Wait(); err != nil {
 		return nil, err
 	}
-	siblings, err := s.mapGlobalHits(ctx, p, segments, transcripts)
+	siblings, err := s.candidatesFromHits(ctx, policy, segments, transcripts)
 	if err != nil {
 		return nil, err
 	}
@@ -49,22 +49,22 @@ func (s *Service) expandGlobal(ctx context.Context, p visibilityPolicy, anchors 
 	for _, anchor := range anchors {
 		seen[snippetKey(anchor)] = true
 	}
-	perUnit := make(map[material.UnitKey]int)
-	for _, item := range siblings {
-		key := snippetKey(item)
-		score, wanted := best[item.unit]
-		if !wanted || seen[key] || perUnit[item.unit] >= s.cfg.GlobalSearchExpandPerUnit {
+	addedPerUnit := make(map[material.UnitKey]int)
+	for _, sibling := range siblings {
+		key := snippetKey(sibling)
+		score, wanted := bestScores[sibling.unit]
+		if !wanted || seen[key] || addedPerUnit[sibling.unit] >= s.cfg.GlobalSearchExpandPerUnit {
 			continue
 		}
 		seen[key] = true
-		perUnit[item.unit]++
-		item.score = score
-		anchors = append(anchors, item)
+		addedPerUnit[sibling.unit]++
+		sibling.score = score
+		anchors = append(anchors, sibling)
 	}
 	return anchors, nil
 }
 
-func (s *Service) expandCollection(ctx context.Context, collection string, keys []material.UnitKey, fields []string, extra vector.Filter) ([]vector.Hit, error) {
+func (s *Service) unitRows(ctx context.Context, collection string, keys []material.UnitKey, properties []string, condition vector.Filter) ([]vector.Hit, error) {
 	remaining := s.cfg.GlobalSearchExpandFetchLimit
 	var hits []vector.Hit
 	// Fetch in anchor order so lower-ranked units cannot exhaust the shared
@@ -75,8 +75,8 @@ func (s *Service) expandCollection(ctx context.Context, collection string, keys 
 		}
 		scope := material.Scope{BaseURL: key.BaseURL, CourseID: key.CourseID, LectureID: &key.LectureID, LectureUnitID: &key.LectureUnitID}
 		rows, err := s.db.Search(ctx, collection, vector.Query{
-			Filter:     vector.And(s.scopeFilter(collection, scope), extra),
-			Properties: fields, Limit: remaining,
+			Filter:     vector.And(s.scopeFilter(collection, scope), condition),
+			Properties: properties, Limit: remaining,
 		})
 		if err != nil {
 			return nil, err

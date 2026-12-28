@@ -19,35 +19,35 @@ type lockEntry struct {
 	token chan struct{}
 }
 
-func (l *keyedLocks) acquire(ctx context.Context, id courseindex.Owner) (func(), error) {
+func (l *keyedLocks) acquire(ctx context.Context, owner courseindex.Owner) (func(), error) {
 	l.mu.Lock()
 	if l.entries == nil {
 		l.entries = make(map[courseindex.Owner]*lockEntry)
 	}
-	entry := l.entries[id]
+	entry := l.entries[owner]
 	if entry == nil {
 		entry = &lockEntry{token: make(chan struct{}, 1)}
-		l.entries[id] = entry
+		l.entries[owner] = entry
 	}
 	entry.users++
 	l.mu.Unlock()
 
-	free := func() {
+	leave := func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		entry.users--
 		if entry.users == 0 {
-			delete(l.entries, id)
+			delete(l.entries, owner)
 		}
 	}
 	select {
 	case <-ctx.Done():
-		free()
+		leave()
 		return nil, ctx.Err()
 	case entry.token <- struct{}{}:
 		release := func() {
 			<-entry.token
-			free()
+			leave()
 		}
 		if err := ctx.Err(); err != nil {
 			release()

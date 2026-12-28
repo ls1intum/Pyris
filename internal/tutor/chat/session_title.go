@@ -14,19 +14,19 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
-func (c *chatRun) sessionTitle(ctx context.Context, current string, history []api.PyrisMessage, output, language string) string {
-	if output == "" || ctx.Err() != nil {
+func (c *chatRun) newSessionTitle(ctx context.Context, current string, history []api.PyrisMessage, answer, language string) string {
+	if answer == "" || ctx.Err() != nil {
 		return ""
 	}
-	window := conversation.Recent(history)
-	for i := len(window) - 1; i >= 0; i-- {
-		if window[i].Sender == api.CTXSWAP {
-			window = window[i+1:]
+	recent := conversation.Recent(history)
+	for i := len(recent) - 1; i >= 0; i-- {
+		if recent[i].Sender == api.CTXSWAP {
+			recent = recent[i+1:]
 			break
 		}
 	}
-	messages := make([]string, 0, len(window)+1)
-	for _, message := range window {
+	messages := make([]string, 0, len(recent)+1)
+	for _, message := range recent {
 		if text := conversation.FirstContent(message).Text; text != nil {
 			role := "Assistant"
 			if message.Sender == api.USER {
@@ -35,7 +35,7 @@ func (c *chatRun) sessionTitle(ctx context.Context, current string, history []ap
 			messages = append(messages, role+": "+*text)
 		}
 	}
-	messages = append(messages, "Assistant: "+output)
+	messages = append(messages, "Assistant: "+answer)
 	messages = messages[max(0, len(messages)-10):]
 	for i, message := range messages {
 		text := strings.TrimSpace(strings.ReplaceAll(message, "\n", " "))
@@ -46,7 +46,7 @@ func (c *chatRun) sessionTitle(ctx context.Context, current string, history []ap
 	}
 
 	prompt := prompts.Render("session_title_generation_prompt", prompts.Data{"language": language})
-	req := llm.ChatRequest{
+	modelRequest := llm.ChatRequest{
 		Role: c.VariantRole("session_title_generation_pipeline", "default", "chat"), PipelineID: "IRIS_SESSION_TITLE_GENERATION_PIPELINE",
 		Messages: []llm.Message{
 			llm.TextMessage("system", prompt),
@@ -59,13 +59,13 @@ func (c *chatRun) sessionTitle(ctx context.Context, current string, history []ap
 				"description": "The new title (2-5 words) when decision is update, else null"}},
 		)),
 	}
-	result, err := c.Chat(ctx, req)
-	var title struct {
+	result, err := c.Chat(ctx, modelRequest)
+	var decision struct {
 		Decision string
 		Title    string
 	}
-	if err == nil && json.Unmarshal([]byte(modeltext.UnwrapJSON(result.Text)), &title) == nil && title.Decision == "update" {
-		return strings.TrimSpace(title.Title)
+	if err == nil && json.Unmarshal([]byte(modeltext.UnwrapJSON(result.Text)), &decision) == nil && decision.Decision == "update" {
+		return strings.TrimSpace(decision.Title)
 	}
 	return ""
 }

@@ -13,10 +13,10 @@ type Property struct {
 }
 
 func (p properties) MarshalJSON() ([]byte, error) {
-	out := []byte{'{'}
+	encoded := []byte{'{'}
 	for i, field := range p {
 		if i > 0 {
-			out = append(out, ',')
+			encoded = append(encoded, ',')
 		}
 		name, err := json.Marshal(field.Name)
 		if err != nil {
@@ -26,19 +26,19 @@ func (p properties) MarshalJSON() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(append(append(out, name...), ':'), schema...)
+		encoded = append(append(append(encoded, name...), ':'), schema...)
 	}
-	return append(out, '}'), nil
+	return append(encoded, '}'), nil
 }
 
 // jsonObject requires every property, as strict schemas do.
-func ObjectSchema(fields ...Property) map[string]any {
-	required := make([]string, len(fields))
-	for i, field := range fields {
+func ObjectSchema(fieldsInOrder ...Property) map[string]any {
+	required := make([]string, len(fieldsInOrder))
+	for i, field := range fieldsInOrder {
 		required[i] = field.Name
 	}
 	return map[string]any{
-		"type": "object", "properties": properties(fields), "required": required, "additionalProperties": false,
+		"type": "object", "properties": properties(fieldsInOrder), "required": required, "additionalProperties": false,
 	}
 }
 

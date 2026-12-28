@@ -22,27 +22,27 @@ import (
 )
 
 type exporter struct {
-	settings config.Langfuse
-	client   *http.Client
-	sentry   *sentry.Client
-	env      string
-	queue    chan []span
-	done     chan struct{}
+	settings    config.Langfuse
+	client      *http.Client
+	sentry      *sentry.Client
+	environment string
+	queue       chan []span
+	stopped     chan struct{}
 }
 
-func enabled(name string) bool { v, _ := strconv.ParseBool(os.Getenv(name)); return v }
+func isEnabled(name string) bool { value, _ := strconv.ParseBool(os.Getenv(name)); return value }
 
 // Init returns a process context and a shutdown hook. An optional collector
 // being unreachable must never hold up a callback or the incoming HTTP request.
 func Init(parent context.Context, settings config.Langfuse, client *http.Client) (context.Context, func()) {
-	env := os.Getenv("SENTRY_ENVIRONMENT")
-	if env == "" {
-		env = "development"
+	environment := os.Getenv("SENTRY_ENVIRONMENT")
+	if environment == "" {
+		environment = "development"
 	}
-	e := &exporter{client: client, env: env, settings: settings}
+	created := &exporter{client: client, environment: environment, settings: settings}
 	if dsn := strings.TrimSpace(os.Getenv("SENTRY_DSN")); dsn != "" {
 		rate := 1.0
-		if env == "staging" {
+		if environment == "staging" {
 			rate = .01
 		}
 		server := os.Getenv("SENTRY_SERVER_NAME")
@@ -50,32 +50,32 @@ func Init(parent context.Context, settings config.Langfuse, client *http.Client)
 			server = "localhost"
 		}
 		var err error
-		e.sentry, err = sentry.NewClient(sentry.ClientOptions{
-			Dsn: dsn, Environment: env, ServerName: server, Release: os.Getenv("SENTRY_RELEASE"),
-			EnableTracing: enabled("SENTRY_ENABLE_TRACING"), TracesSampleRate: rate,
-			AttachStacktrace: enabled("SENTRY_ATTACH_STACKTRACE"), SendDefaultPII: false,
+		created.sentry, err = sentry.NewClient(sentry.ClientOptions{
+			Dsn: dsn, Environment: environment, ServerName: server, Release: os.Getenv("SENTRY_RELEASE"),
+			EnableTracing: isEnabled("SENTRY_ENABLE_TRACING"), TracesSampleRate: rate,
+			AttachStacktrace: isEnabled("SENTRY_ATTACH_STACKTRACE"), SendDefaultPII: false,
 		})
 		if err != nil {
 			slog.Warn("Sentry configuration is invalid")
 		}
 	}
 	if settings.Enabled {
-		e.queue = make(chan []span, 128)
-		e.done = make(chan struct{})
-		go guard.Do(parent, e.publish)
+		created.queue = make(chan []span, 128)
+		created.stopped = make(chan struct{})
+		go guard.Do(parent, created.sendQueuedTraces)
 	}
-	if e.sentry == nil && e.queue == nil {
+	if created.sentry == nil && created.queue == nil {
 		return parent, func() {}
 	}
-	return context.WithValue(parent, key{}, &trace{exporter: e}), func() {
-		if e.sentry != nil {
-			e.sentry.Flush(2 * time.Second)
-			e.sentry.Close()
+	return context.WithValue(parent, traceKey{}, &trace{exporter: created}), func() {
+		if created.sentry != nil {
+			created.sentry.Flush(2 * time.Second)
+			created.sentry.Close()
 		}
-		if e.queue != nil {
-			close(e.queue)
+		if created.queue != nil {
+			close(created.queue)
 			select {
-			case <-e.done:
+			case <-created.stopped:
 			case <-time.After(3 * time.Second):
 			}
 		}
@@ -83,8 +83,8 @@ func Init(parent context.Context, settings config.Langfuse, client *http.Client)
 }
 
 // publish warns once per outage. The next delivered trace ends the outage.
-func (e *exporter) publish() {
-	defer close(e.done)
+func (e *exporter) sendQueuedTraces() {
+	defer close(e.stopped)
 	failing := false
 	for batch := range e.queue {
 		err := e.send(batch)
@@ -138,8 +138,8 @@ func (e *exporter) send(batch []span) error {
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil && err != io.EOF {
 		return errors.New("the reply is not from Langfuse")
 	}
-	if n := result.PartialSuccess.RejectedSpans; n != "" && n != "0" {
-		return fmt.Errorf("%s spans rejected", n)
+	if rejected := result.PartialSuccess.RejectedSpans; rejected != "" && rejected != "0" {
+		return fmt.Errorf("%s spans rejected", rejected)
 	}
 	return nil
 }

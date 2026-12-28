@@ -12,13 +12,13 @@ import (
 const NoAnswer = "!none!"
 
 var (
-	headerEcho      = regexp.MustCompile(`\s*[—-]\s*Course information\b`)
+	repeatedHeader  = regexp.MustCompile(`\s*[—-]\s*Course information\b`)
 	trailingSources = regexp.MustCompile(`(?i)\s*used[_ ]?sources\s*:?\s*\[([^\]]*)\]\s*\.?\s*$`)
 	rejectedAnswer  = regexp.MustCompile(`(?i)not (?:covered|mentioned|discussed|found|available|provided|present|included)|not (?:in|part of) the (?:course|lecture|material|content|slides)|no (?:mention|reference|explanation|definition|description|information)|does not (?:cover|mention|discuss|provide|include|contain|address)|can(?:not|['’]t) (?:answer|find|provide|address)`)
 	digits          = regexp.MustCompile(`\d+`)
 )
 
-func cleanAnswerOutput(raw string) string {
+func withoutCodeFence(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if !strings.HasPrefix(raw, "```") {
 		return raw
@@ -36,31 +36,31 @@ func cleanAnswerOutput(raw string) string {
 }
 
 func IsRefusal(raw string) bool {
-	cleaned := strings.ToLower(cleanAnswerOutput(raw))
+	cleaned := strings.ToLower(withoutCodeFence(raw))
 	cleaned = strings.TrimSpace(strings.TrimRight(cleaned, "."))
 	return strings.HasPrefix(cleaned, NoAnswer) || strings.HasSuffix(cleaned, NoAnswer)
 }
 
-func Parse(raw string, count int) (string, map[int]bool) {
+func Parse(raw string, sourceCount int) (string, map[int]bool) {
 	if IsRefusal(raw) {
 		return "", nil
 	}
-	cleaned := cleanAnswerOutput(raw)
-	text, claimedSources := extractAnswer(cleaned, count)
-	text = headerEcho.ReplaceAllString(text, "")
+	cleaned := withoutCodeFence(raw)
+	text, claimedSources := splitAnswer(cleaned, sourceCount)
+	text = repeatedHeader.ReplaceAllString(text, "")
 
 	// Inline markers are authoritative when present, even when every marker
 	// was invalid and the legacy JSON envelope claims a source.
-	if claimMarkers.MatchString(text) {
+	if claimCitation.MatchString(text) {
 		claimedSources = make(map[int]bool)
 		text = rewriteMarkers(text, func(ids []int) []int {
 			kept := make([]int, 0, len(ids))
-			last := 0
+			previous := 0
 			for _, id := range ids {
-				if id >= 1 && id <= count && id != last {
+				if id >= 1 && id <= sourceCount && id != previous {
 					kept = append(kept, id)
 					claimedSources[id-1] = true
-					last = id
+					previous = id
 				}
 			}
 			return kept
@@ -73,7 +73,7 @@ func Parse(raw string, count int) (string, map[int]bool) {
 	return text, claimedSources
 }
 
-func extractAnswer(cleaned string, count int) (string, map[int]bool) {
+func splitAnswer(cleaned string, sourceCount int) (string, map[int]bool) {
 	record := parseAnswerJSON(cleaned)
 	if record == nil {
 		first, last := strings.IndexByte(cleaned, '{'), strings.LastIndexByte(cleaned, '}')
@@ -89,7 +89,7 @@ func extractAnswer(cleaned string, count int) (string, map[int]bool) {
 		if json.Unmarshal(record["used_sources"], &indices) == nil {
 			for _, raw := range indices {
 				id, err := strconv.Atoi(string(raw))
-				if err == nil && id >= 1 && id <= count {
+				if err == nil && id >= 1 && id <= sourceCount {
 					used[id-1] = true
 				}
 			}
@@ -98,7 +98,7 @@ func extractAnswer(cleaned string, count int) (string, map[int]bool) {
 	}
 	if match := trailingSources.FindStringSubmatchIndex(cleaned); match != nil {
 		for _, raw := range digits.FindAllString(cleaned[match[2]:match[3]], -1) {
-			if id, err := strconv.Atoi(raw); err == nil && id >= 1 && id <= count {
+			if id, err := strconv.Atoi(raw); err == nil && id >= 1 && id <= sourceCount {
 				used[id-1] = true
 			}
 		}

@@ -31,65 +31,65 @@ const (
 
 // Client shares a Weaviate connection across ingestion and retrieval.
 type Client struct {
-	endpoint string
-	apiKey   string
-	http     *http.Client
-	conn     *grpc.ClientConn
-	rpc      weaviate.WeaviateClient
-	rpcErr   error
+	endpoint   string
+	apiKey     string
+	http       *http.Client
+	connection *grpc.ClientConn
+	rpc        weaviate.WeaviateClient
+	rpcError   error
 
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	schemasMu    sync.RWMutex
-	schemaSetup  *schemaSetup
-	schemaReady  bool
-	exact        map[string]bool
-	namedDefault map[string]bool
+	schemaMu      sync.RWMutex
+	schemaSetup   *schemaSetup
+	schemaReady   bool
+	exactBaseURLs map[string]bool
+	namedVectors  map[string]bool
 }
 
-func New(cfg config.Weaviate, client *http.Client) *Client {
+func New(settings config.Weaviate, httpClient *http.Client) *Client {
 	scheme := "http"
-	if cfg.HTTPSecure {
+	if settings.HTTPSecure {
 		scheme = "https"
 	}
-	if client == nil {
-		client = http.DefaultClient
+	if httpClient == nil {
+		httpClient = http.DefaultClient
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &Client{
-		endpoint:     (&url.URL{Scheme: scheme, Host: net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))}).String(),
-		apiKey:       cfg.APIKey,
-		http:         client,
-		ctx:          ctx,
-		cancel:       cancel,
-		exact:        make(map[string]bool),
-		namedDefault: make(map[string]bool),
+	created := &Client{
+		endpoint:      (&url.URL{Scheme: scheme, Host: net.JoinHostPort(settings.Host, strconv.Itoa(settings.Port))}).String(),
+		apiKey:        settings.APIKey,
+		http:          httpClient,
+		ctx:           ctx,
+		cancel:        cancel,
+		exactBaseURLs: make(map[string]bool),
+		namedVectors:  make(map[string]bool),
 	}
 	transport := insecure.NewCredentials()
-	if cfg.GRPCSecure {
+	if settings.GRPCSecure {
 		transport = credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})
 	}
 	// Match Weaviate's server default, including responses projecting more than
 	// gRPC's 4 MiB client default in census queries.
 	const grpcMessageLimit = 100*1024*1024 + 400
-	c.conn, c.rpcErr = grpc.NewClient(
-		"dns:///"+net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.GRPCPort)),
+	created.connection, created.rpcError = grpc.NewClient(
+		"dns:///"+net.JoinHostPort(settings.Host, strconv.Itoa(settings.GRPCPort)),
 		grpc.WithTransportCredentials(transport),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(grpcMessageLimit)),
 	)
-	if c.rpcErr == nil {
-		c.rpc = weaviate.NewWeaviateClient(c.conn)
+	if created.rpcError == nil {
+		created.rpc = weaviate.NewWeaviateClient(created.connection)
 	}
-	return c
+	return created
 }
 
 func (c *Client) Close() error {
 	c.cancel()
-	if c.conn == nil {
+	if c.connection == nil {
 		return nil
 	}
-	return c.conn.Close()
+	return c.connection.Close()
 }
 
 func (c *Client) Ready(ctx context.Context) error {
@@ -112,7 +112,7 @@ func (e *statusError) Error() string {
 	return fmt.Sprintf("Weaviate HTTP %d: %s", e.code, e.message)
 }
 
-func statusIs(err error, status int) bool {
+func hasStatus(err error, status int) bool {
 	var response *statusError
 	return errors.As(err, &response) && response.code == status
 }

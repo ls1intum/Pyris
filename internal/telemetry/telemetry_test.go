@@ -29,10 +29,10 @@ func TestLangfuseUsesOnlySafeMetadata(t *testing.T) {
 	}))
 	defer server.Close()
 	ctx, closeSink := Init(t.Context(), config.Langfuse{Enabled: true, Host: server.URL, PublicKey: "test-public", SecretKey: "test-secret"}, server.Client())
-	ctx, finish := Start(ctx, "chat", "legacy-credential")
+	ctx, finish := StartRun(ctx, "chat", "legacy-credential")
 	var parallel sync.WaitGroup
 	for range 4 {
-		parallel.Go(func() { Record(ctx, "chat.chat", "local-model", time.Now(), 11, 4, nil) })
+		parallel.Go(func() { RecordCall(ctx, "chat.chat", "local-model", time.Now(), 11, 4, nil) })
 	}
 	parallel.Wait()
 	finish(errors.New("sensitive provider output"))
@@ -54,10 +54,10 @@ func TestLangfuseUsesOnlySafeMetadata(t *testing.T) {
 		if len(spans) != 5 {
 			t.Fatalf("%d spans", len(spans))
 		}
-		attributes := func(s span) map[string]string {
+		attributes := func(exported span) map[string]string {
 			result := make(map[string]string)
-			for _, a := range s.Attributes {
-				result[a.Key] = a.Value.Text
+			for _, attribute := range exported.Attributes {
+				result[attribute.Key] = attribute.Value.Text
 			}
 			return result
 		}
@@ -98,7 +98,7 @@ func TestLangfuseOutageIsLoggedOnce(t *testing.T) {
 	defer server.Close()
 	ctx, closeSink := Init(t.Context(), config.Langfuse{Enabled: true, Host: server.URL, PublicKey: "test-public", SecretKey: "test-secret"}, server.Client())
 	for range len(replies) {
-		_, finish := Start(ctx, "chat", "run")
+		_, finish := StartRun(ctx, "chat", "run")
 		finish(nil)
 	}
 	closeSink()
@@ -113,8 +113,8 @@ func TestUnreachableLangfuseHidesTheAddress(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	server.Close()
 	for _, host := range []string{server.URL + "?token=secret", "http://user:secret@[::1", server.URL + "/secret"} { // pragma: allowlist secret
-		e := &exporter{client: server.Client(), settings: config.Langfuse{Host: host}}
-		if err := e.send(nil); err == nil || strings.Contains(err.Error(), "secret") {
+		sender := &exporter{client: server.Client(), settings: config.Langfuse{Host: host}}
+		if err := sender.send(nil); err == nil || strings.Contains(err.Error(), "secret") {
 			t.Errorf("%s: %v", host, err)
 		}
 	}
@@ -124,8 +124,8 @@ func TestDisabledAndInvalidCollectors(t *testing.T) {
 	for _, dsn := range []string{"", "invalid-dsn"} {
 		t.Setenv("SENTRY_DSN", dsn)
 		ctx, closeSink := Init(t.Context(), config.Langfuse{}, http.DefaultClient)
-		ctx, finish := Start(ctx, "chat", "run")
-		Record(ctx, "role", "deployed", time.Now(), 0, 0, nil)
+		ctx, finish := StartRun(ctx, "chat", "run")
+		RecordCall(ctx, "role", "deployed", time.Now(), 0, 0, nil)
 		finish(nil)
 		closeSink()
 	}

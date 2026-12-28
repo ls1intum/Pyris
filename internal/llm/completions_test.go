@@ -11,12 +11,12 @@ import (
 
 func TestChatCompletionRetryAndUsage(t *testing.T) {
 	var attempts, reset atomic.Int32
-	c := provider(t, Model{Type: "openai_chat", SupportsReasoningEffort: true, ReasoningEffortValues: []string{"low", "high"},
+	client := newTestClient(t, Model{Type: "openai_chat", SupportsReasoningEffort: true, ReasoningEffortValues: []string{"low", "high"},
 		ReasoningTokenAllowance: 20, SupportsLogprobs: true, SupportsTopLogprobs: true, ExtraBody: map[string]any{"custom": true}}, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer fixture-key" {
 			t.Error("wrong endpoint or credentials")
 		}
-		data := body(t, r)
+		data := requestBody(t, r)
 		if data["custom"] != true || data["max_completion_tokens"] != float64(32) || data["reasoning_effort"] != "low" || data["top_logprobs"] != float64(20) || data["temperature"] != nil {
 			t.Errorf("capability handling: %v", data)
 		}
@@ -27,25 +27,25 @@ func TestChatCompletionRetryAndUsage(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"hi"},"finish_reason":"stop","logprobs":{"content":[{"token":"private reasoning","logprob":-9},{"token":"hi","logprob":-0.01,"top_logprobs":[{"token":"hello","logprob":-3}]},{"token":"<|return|>","logprob":-5}]}}],"usage":{"prompt_tokens":12,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":3,"cache_write_tokens":4},"cost":0.001,"cost_currency":"USD"}}`)
 	})
-	temp := 0.7
-	a, err := c.Chat(t.Context(), ChatRequest{Role: role, ReasoningEffort: "medium", MaxTokens: 12, Temperature: &temp, Logprobs: true, TopLogprobs: 100, OnReset: func() { reset.Add(1) }})
-	if err != nil || attempts.Load() != 2 || reset.Load() != 1 || a.Text != "hi" {
-		t.Fatalf("unexpected result %+v, %v", a, err)
+	temperature := 0.7
+	result, err := client.Chat(t.Context(), ChatRequest{Role: testRole, ReasoningEffort: "medium", MaxTokens: 12, Temperature: &temperature, Logprobs: true, TopLogprobs: 100, OnReset: func() { reset.Add(1) }})
+	if err != nil || attempts.Load() != 2 || reset.Load() != 1 || result.Text != "hi" {
+		t.Fatalf("unexpected result %+v, %v", result, err)
 	}
-	if len(a.Logprobs) != 1 || a.Logprobs[0].Token != "hi" || a.Logprobs[0].TopLogprobs[0].Token != "hello" {
-		t.Fatalf("hidden reasoning in confidence %+v", a.Logprobs)
+	if len(result.Logprobs) != 1 || result.Logprobs[0].Token != "hi" || result.Logprobs[0].TopLogprobs[0].Token != "hello" {
+		t.Fatalf("hidden reasoning in confidence %+v", result.Logprobs)
 	}
-	u := a.Usage[0]
-	if u.NumInputTokens != 12 || u.NumCachedInputTokens != 3 || u.NumCacheWriteInputTokens != 4 || u.TotalCostUSD == nil || *u.TotalCostUSD != .001 {
-		t.Fatalf("wrong usage: %+v", u)
+	usage := result.Usage[0]
+	if usage.NumInputTokens != 12 || usage.NumCachedInputTokens != 3 || usage.NumCacheWriteInputTokens != 4 || usage.TotalCostUSD == nil || *usage.TotalCostUSD != .001 {
+		t.Fatalf("wrong usage: %+v", usage)
 	}
 }
 
 func TestChatSSEToolCall(t *testing.T) {
 	var draft string
 	var clears int
-	c := provider(t, Model{Type: "openai_chat", ReplayReasoningContent: true}, func(w http.ResponseWriter, r *http.Request) {
-		if body(t, r)["stream"] != true {
+	client := newTestClient(t, Model{Type: "openai_chat", ReplayReasoningContent: true}, func(w http.ResponseWriter, r *http.Request) {
+		if requestBody(t, r)["stream"] != true {
 			t.Error("missing stream parameter")
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -63,7 +63,7 @@ data: [DONE]
 
 `)
 	})
-	result, err := c.Chat(t.Context(), ChatRequest{Role: role, OnDelta: func(delta string) { draft += delta }, OnReset: func() { clears++ }})
+	result, err := client.Chat(t.Context(), ChatRequest{Role: testRole, OnDelta: func(delta string) { draft += delta }, OnReset: func() { clears++ }})
 	if err != nil || draft != "Let me check" || clears != 1 || result.Text != draft || len(result.Calls) != 1 || result.Calls[0].Arguments != "{}" || result.Message["reasoning_content"] != "in-run" || result.Usage[0].NumOutputTokens != 4 {
 		t.Fatalf("invalid stream: %+v %v", result, err)
 	}
@@ -83,12 +83,12 @@ func TestIncompleteToolCallsNeverRun(t *testing.T) {
 		{"half-answer", `{"status":"incomplete","output":[{"type":"message","status":"completed","content":[{"type":"output_text","text":"One. "}]},{"type":"message","status":"incomplete","content":[{"type":"output_text","text":"Tw"}]}],"usage":{"input_tokens":1,"output_tokens":2}}`, true, false, ErrIncomplete},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := provider(t, Model{Type: "openai_chat", UseResponsesAPI: tc.responses}, func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, tc.reply) })
-			req := ChatRequest{Role: role}
+			client := newTestClient(t, Model{Type: "openai_chat", UseResponsesAPI: tc.responses}, func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, tc.reply) })
+			request := ChatRequest{Role: testRole}
 			if tc.stream {
-				req.OnDelta = func(string) {}
+				request.OnDelta = func(string) {}
 			}
-			result, err := c.Chat(t.Context(), req)
+			result, err := client.Chat(t.Context(), request)
 			if !errors.Is(err, tc.want) || len(result.Calls) > 0 || result.Message != nil {
 				t.Fatalf("invalid partial: %+v %v", result, err)
 			}
@@ -103,11 +103,11 @@ func TestIncompleteToolCallsNeverRun(t *testing.T) {
 // receive the temperature of a pipeline.
 func TestExtraBodySampling(t *testing.T) {
 	temperature := 0.2
-	_, params := chatParams(Model{Type: "openai_chat", ExtraBody: map[string]any{
+	_, parameters := chatParameters(Model{Type: "openai_chat", ExtraBody: map[string]any{
 		"temperature": 0.6, "top_p": 0.95, "chat_template_kwargs": map[string]any{"enable_thinking": true},
 	}}, ChatRequest{Temperature: &temperature})
-	if params["temperature"] != 0.6 || params["top_p"] != 0.95 || params["chat_template_kwargs"] == nil {
-		t.Errorf("sampling values changed: %v", params)
+	if parameters["temperature"] != 0.6 || parameters["top_p"] != 0.95 || parameters["chat_template_kwargs"] == nil {
+		t.Errorf("sampling values changed: %v", parameters)
 	}
 }
 
@@ -118,9 +118,9 @@ func TestReasoningFieldNames(t *testing.T) {
 		{`{"reasoning":{"effort":"low"}}`, ""},
 		{`{"reasoning":null}`, ""},
 	} {
-		var m providerMessage
-		if err := json.Unmarshal([]byte(tc.message), &m); err != nil || m.reasoning() != tc.want {
-			t.Errorf("%s: %q, %v", tc.message, m.reasoning(), err)
+		var message providerMessage
+		if err := json.Unmarshal([]byte(tc.message), &message); err != nil || message.reasoning() != tc.want {
+			t.Errorf("%s: %q, %v", tc.message, message.reasoning(), err)
 		}
 	}
 }

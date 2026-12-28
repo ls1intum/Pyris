@@ -9,28 +9,28 @@ import (
 	"github.com/ls1intum/Pyris/internal/config"
 )
 
-var role = Role{Pipeline: "test", Name: "chat"}
+var testRole = Role{Pipeline: "test", Name: "chat"}
 
-func provider(t *testing.T, m Model, handler http.HandlerFunc) *Client {
+func newTestClient(t *testing.T, model Model, handler http.HandlerFunc) *Client {
 	t.Helper()
-	s := httptest.NewServer(handler)
-	t.Cleanup(s.Close)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
 	cfg := config.Defaults()
-	m.BaseURL = s.URL + "/v1"
-	m.Endpoint = s.URL
-	m.Host = s.URL
-	m.APIKey = "fixture-key" // pragma: allowlist secret
-	m.ID = "deployment"
-	m.Model = "test-model"
-	cfg.Transcription.WhisperModel = m.ID
-	cfg.Models[m.ID] = m
+	model.BaseURL = server.URL + "/v1"
+	model.Endpoint = server.URL
+	model.Host = server.URL
+	model.APIKey = "fixture-key" // pragma: allowlist secret
+	model.ID = "deployment"
+	model.Model = "test-model"
+	cfg.Transcription.WhisperModel = model.ID
+	cfg.Models[model.ID] = model
 	cfg.LLMConfiguration = map[string]map[string]map[string]config.RoleModels{
-		role.Pipeline: {"default": {role.Name: {Local: m.ID, Cloud: m.ID}}},
+		testRole.Pipeline: {"default": {testRole.Name: {Local: model.ID, Cloud: model.ID}}},
 	}
-	return New(&cfg, s.Client())
+	return New(&cfg, server.Client())
 }
 
-func body(t *testing.T, r *http.Request) map[string]any {
+func requestBody(t *testing.T, r *http.Request) map[string]any {
 	t.Helper()
 	var data map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&data); err != nil {

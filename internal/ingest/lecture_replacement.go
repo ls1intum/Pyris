@@ -13,41 +13,41 @@ import (
 // storeSource replaces or removes the pages or the transcript before the next
 // step starts. They cost most of the model calls of a run, and the next
 // attempt reuses them if a later step fails.
-func (s *Service) storeSource(ctx context.Context, key courseindex.Owner, collection string, source courseindex.Replacement, pdf *slides.Plan) error {
-	if !source.Replaced {
+func (s *Service) storeSource(ctx context.Context, owner courseindex.Owner, collection string, rows courseindex.Replacement, slidePlan *slides.Plan) error {
+	if !rows.Replaced {
 		return ctx.Err()
 	}
-	release, err := s.locks.acquire(ctx, key)
+	release, err := s.locks.acquire(ctx, owner)
 	if err != nil {
 		return err
 	}
 	defer release()
-	units, err := s.index().AllOwned(ctx, vector.LectureUnits, key, vector.Filter{}, unitProperties)
+	storedUnits, err := s.index().AllOwned(ctx, vector.LectureUnits, owner, vector.Filter{}, unitProperties)
 	if err != nil {
 		return job.Failure(ctx, job.AuditFailed, "Could not refresh the lecture unit metadata.", err)
 	}
-	if err := s.outdateSummaries(ctx, key, units, len(source.Prepared) == 0); err != nil {
+	if err := s.markSummariesOutdated(ctx, owner, storedUnits, len(rows.Prepared) == 0); err != nil {
 		return job.Failure(ctx, job.WriteFailed, "Could not replace the lecture content.", err)
 	}
-	if pdf != nil {
-		var latest map[string]any
-		if len(units) > 0 {
-			latest = units[0].Properties
+	if slidePlan != nil {
+		var storedProperties map[string]any
+		if len(storedUnits) > 0 {
+			storedProperties = storedUnits[0].Properties
 		}
-		snapshot, err := s.latestVisibility(ctx, key, latest)
+		visibility, err := s.storedVisibility(ctx, owner, storedProperties)
 		if err != nil {
 			return job.Failure(ctx, job.AuditFailed, "Could not refresh the lecture slide visibility.", err)
 		}
-		setVisibility(source.Prepared, snapshot)
+		setVisibility(rows.Prepared, visibility)
 	}
-	if err := s.replaceRows(ctx, key, lectureMutation{collection, source}); err != nil {
+	if err := s.replaceRows(ctx, owner, collectionReplacement{collection, rows}); err != nil {
 		return err
 	}
-	if pdf != nil && len(units) > 0 {
+	if slidePlan != nil && len(storedUnits) > 0 {
 		// The old page counts would make the next attempt reject these pages.
 		quality := make(map[string]any)
-		if err = pdf.Describe(quality); err == nil {
-			err = s.db.Patch(ctx, vector.LectureUnits, units[0].ID, quality)
+		if err = slidePlan.SetUnitProperties(quality); err == nil {
+			err = s.db.Patch(ctx, vector.LectureUnits, storedUnits[0].ID, quality)
 		}
 	}
 	if err != nil {
@@ -59,27 +59,27 @@ func (s *Service) storeSource(ctx context.Context, key courseindex.Owner, collec
 // replaceRows keeps one row marked as unfinished until all rows are verified.
 // Neither this service nor the Python service then takes an interrupted write
 // for the complete pages or the complete transcript.
-func (s *Service) replaceRows(ctx context.Context, key courseindex.Owner, mutation lectureMutation) error {
-	objects := mutation.plan.Prepared
+func (s *Service) replaceRows(ctx context.Context, owner courseindex.Owner, replacement collectionReplacement) error {
+	objects := replacement.rows.Prepared
 	if len(objects) == 0 {
-		return s.removeOther(ctx, key, mutation)
+		return s.removeReplaced(ctx, owner, replacement)
 	}
-	field, unfinished := "display_page_number", any(nil)
-	if mutation.collection == vector.LectureTranscriptions {
-		field, unfinished = "content_fingerprint", "unfinished"
+	markerField, unfinishedValue := "display_page_number", any(nil)
+	if replacement.collection == vector.LectureTranscriptions {
+		markerField, unfinishedValue = "content_fingerprint", "unfinished"
 	}
-	final := objects[0].Properties[field]
-	objects[0].Properties[field] = unfinished
+	finalValue := objects[0].Properties[markerField]
+	objects[0].Properties[markerField] = unfinishedValue
 	for _, part := range [][]vector.Object{objects[:1], objects[1:]} {
-		if err := s.write(ctx, key, lectureMutation{mutation.collection, courseindex.Replacement{Prepared: part}}); err != nil {
+		if err := s.writeVerified(ctx, owner, collectionReplacement{replacement.collection, courseindex.Replacement{Prepared: part}}); err != nil {
 			return err
 		}
 	}
-	if err := s.removeOther(ctx, key, mutation); err != nil {
+	if err := s.removeReplaced(ctx, owner, replacement); err != nil {
 		return err
 	}
-	objects[0].Properties[field] = final
-	if err := s.db.Patch(ctx, mutation.collection, objects[0].ID, map[string]any{field: final}); err != nil {
+	objects[0].Properties[markerField] = finalValue
+	if err := s.db.Patch(ctx, replacement.collection, objects[0].ID, map[string]any{markerField: finalValue}); err != nil {
 		return job.Failure(ctx, job.WriteFailed, "Could not store the prepared lecture content.", err)
 	}
 	return nil
@@ -88,56 +88,56 @@ func (s *Service) replaceRows(ctx context.Context, key courseindex.Owner, mutati
 // outdateSummaries marks the stored summaries before their source changes. A
 // retry and Artemis then see that the unit is not finished, even if the source
 // is complete and the fingerprint of the request is the same.
-func (s *Service) outdateSummaries(ctx context.Context, key courseindex.Owner, units []vector.Hit, removed bool) error {
+func (s *Service) markSummariesOutdated(ctx context.Context, owner courseindex.Owner, units []vector.Hit, sourceRemoved bool) error {
 	for _, unit := range units {
 		if err := s.db.Patch(ctx, vector.LectureUnits, unit.ID, map[string]any{"content_fingerprint": nil}); err != nil {
 			return err
 		}
 	}
-	if !removed {
+	if !sourceRemoved {
 		return nil
 	}
 	// Nothing would connect summaries from before fingerprints existed with
 	// the source that is removed now.
-	segments, err := s.index().AllOwned(ctx, vector.LectureUnitSegments, key, vector.Filter{}, summary.Properties)
+	segments, err := s.index().AllOwned(ctx, vector.LectureUnitSegments, owner, vector.Filter{}, summary.Properties)
 	if err != nil {
 		return err
 	}
-	var stamped []string
+	var withFingerprint []string
 	for _, segment := range segments {
 		if segment.Properties["content_fingerprint"] != nil {
-			stamped = append(stamped, segment.ID)
+			withFingerprint = append(withFingerprint, segment.ID)
 		}
 	}
-	return s.index().Purge(ctx, vector.LectureUnitSegments, key, stamped)
+	return s.index().Purge(ctx, vector.LectureUnitSegments, owner, withFingerprint)
 }
 
 // write makes every prepared row readable in the object store and searchable
 // in the index before the caller removes an earlier one.
-func (s *Service) write(ctx context.Context, key courseindex.Owner, mutation lectureMutation) error {
-	if len(mutation.plan.Prepared) == 0 {
+func (s *Service) writeVerified(ctx context.Context, owner courseindex.Owner, replacement collectionReplacement) error {
+	if len(replacement.rows.Prepared) == 0 {
 		return nil
 	}
-	if err := s.index().WriteConfirmed(ctx, mutation.collection, mutation.plan.Prepared); err != nil {
+	if err := s.index().WriteConfirmed(ctx, replacement.collection, replacement.rows.Prepared); err != nil {
 		return job.Failure(ctx, job.WriteFailed, "Could not store the prepared lecture content.", err)
 	}
-	if err := s.index().CheckIndexed(ctx, mutation.collection, key, mutation.plan.Prepared); err != nil {
+	if err := s.index().CheckIndexed(ctx, replacement.collection, owner, replacement.rows.Prepared); err != nil {
 		return job.Failure(ctx, job.WriteFailed, "Could not verify the stored lecture content.", err)
 	}
 	return nil
 }
 
-func (s *Service) removeOther(ctx context.Context, key courseindex.Owner, mutation lectureMutation) error {
-	if !mutation.plan.Replaced {
+func (s *Service) removeReplaced(ctx context.Context, owner courseindex.Owner, replacement collectionReplacement) error {
+	if !replacement.rows.Replaced {
 		return nil
 	}
-	if err := s.index().Purge(ctx, mutation.collection, key, courseindex.ObjectIDs(mutation.plan.Prepared)); err != nil {
+	if err := s.index().Purge(ctx, replacement.collection, owner, courseindex.ObjectIDs(replacement.rows.Prepared)); err != nil {
 		return job.Failure(ctx, job.PurgeFailed, "Could not remove earlier lecture content.", err)
 	}
 	return nil
 }
 
-type lectureMutation struct {
+type collectionReplacement struct {
 	collection string
-	plan       courseindex.Replacement
+	rows       courseindex.Replacement
 }

@@ -12,9 +12,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/api"
 )
 
-func loadTest(t *testing.T, app, models string) (*Config, error) {
+func loadTest(t *testing.T, application, models string) (*Config, error) {
 	t.Helper()
-	for name, value := range map[string]string{"APPLICATION_YML_PATH": app, "LLM_CONFIG_PATH": models} {
+	for name, value := range map[string]string{"APPLICATION_YML_PATH": application, "LLM_CONFIG_PATH": models} {
 		file := filepath.Join(t.TempDir(), name+".yml")
 		if err := os.WriteFile(file, []byte(value), 0600); err != nil {
 			t.Fatal(err)
@@ -54,9 +54,9 @@ llm_configuration:
 		local bool
 		want  string
 	}{{"chat", true, "local"}, {"chat", false, "cloud"}, {"embedding", false, "shared"}, {"embedding", true, "shared"}} {
-		m, err := cfg.Resolve("conversation", "", tc.name, tc.local)
-		if err != nil || m.ID != tc.want {
-			t.Errorf("resolve %v: got %q %v", tc, m.ID, err)
+		model, err := cfg.ResolveModel("conversation", "", tc.name, tc.local)
+		if err != nil || model.ID != tc.want {
+			t.Errorf("resolve %v: got %q %v", tc, model.ID, err)
 		}
 	}
 	if cfg.Models["local"].SupportsToolChoice || !cfg.Models["cloud"].StrictTools || !cfg.Models["cloud"].ReplayReasoningItems {
@@ -68,7 +68,7 @@ llm_configuration:
 	if cfg.Weaviate.URL() != "http://localhost:8001/v1" {
 		t.Fatal("bad vector URL")
 	}
-	if cfg.Registry().Health.Status != "DOWN" {
+	if cfg.CheckFeatures().Health.Status != "DOWN" {
 		t.Fatal("no usable chat pipeline")
 	}
 }
@@ -234,28 +234,28 @@ func TestFeaturesAndLocalGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.LocalLLMEnabled = false
-	reg := cfg.Registry()
-	if reg.Health.Status != "UP" || *reg.Health.MetaData != "9/9 pipelines have valid LLM configurations" {
-		t.Fatalf("bad health: %v", reg.Health)
+	registry := cfg.CheckFeatures()
+	if registry.Health.Status != "UP" || *registry.Health.MetaData != "9/9 pipelines have valid LLM configurations" {
+		t.Fatalf("bad health: %v", registry.Health)
 	}
-	if variants, ok := reg.Variants(Chat); !ok || len(variants) != 2 || variants[1].Id != "advanced" {
+	if variants, ok := registry.Variants(FeatureChat); !ok || len(variants) != 2 || variants[1].Id != "advanced" {
 		t.Fatalf("chat variants: %v", variants)
 	}
-	if _, ok := reg.Variants(DeleteLectures); ok {
+	if _, ok := registry.Variants(FeatureLectureDeletion); ok {
 		t.Error("internal-only feature exposed")
 	}
-	if issue := reg.Validate(Chat, api.PipelineExecutionSettingsDTO{Selection: api.Ptr("LOCAL_AI")}); issue == nil || issue.Type != "local_llm_disabled" {
+	if issue := registry.ValidateRequest(FeatureChat, api.PipelineExecutionSettingsDTO{Selection: api.Ptr("LOCAL_AI")}); issue == nil || issue.Type != "local_llm_disabled" {
 		t.Fatal("local requests must never silently use cloud")
 	}
-	if issue := reg.Validate(Chat, api.PipelineExecutionSettingsDTO{Variant: api.Ptr("other")}); issue == nil || issue.Type != "variant_not_available" {
+	if issue := registry.ValidateRequest(FeatureChat, api.PipelineExecutionSettingsDTO{Variant: api.Ptr("other")}); issue == nil || issue.Type != "variant_not_available" {
 		t.Error("unknown variant accepted")
 	}
 	delete(cfg.LLMConfiguration, "autonomous_tutor_pipeline")
-	if cfg.Registry().Health.Status != "DEGRADED" {
+	if cfg.CheckFeatures().Health.Status != "DEGRADED" {
 		t.Fatal("non-critical missing pipeline should degrade")
 	}
 	delete(cfg.LLMConfiguration, "citation_pipeline")
-	if cfg.Registry().Health.Status != "DOWN" {
+	if cfg.CheckFeatures().Health.Status != "DOWN" {
 		t.Fatal("missing chat dependency must affect readiness")
 	}
 }
@@ -279,7 +279,7 @@ func TestExampleConfiguration(t *testing.T) {
 	if cfg.LocalLLMEnabled {
 		t.Fatal("example configuration must not advertise local AI with a shared cloud embedding provider")
 	}
-	if got := cfg.Registry().Health; got.Status != "UP" || os.Getenv("SOME") != "value" {
+	if got := cfg.CheckFeatures().Health; got.Status != "UP" || os.Getenv("SOME") != "value" {
 		t.Errorf("example did not become ready: %s", api.Value(got.MetaData))
 	}
 }
@@ -321,20 +321,20 @@ func TestLocalSearchComparesTheIndexedModels(t *testing.T) {
 		"lecture_unit_segment_summary_pipeline", "transcription_ingestion_pipeline"} {
 		cfg.LLMConfiguration[name] = map[string]map[string]RoleModels{"default": {"embedding": {Cloud: "one", Local: "campus"}}}
 	}
-	if cfg.LocalGlobalKeywordOnly() || cfg.LocalLectureKeywordOnly() {
+	if cfg.LocalGlobalSearchUsesKeywordsOnly() || cfg.LocalLectureSearchUsesKeywordsOnly() {
 		t.Fatal("the same embedding model served at the campus endpoint must allow hybrid search")
 	}
 	pages := cfg.LLMConfiguration["lecture_unit_page_ingestion_pipeline"]
 	pages["advanced"] = map[string]RoleModels{"embedding": {Cloud: "two", Local: "campus"}}
-	if cfg.LocalLectureKeywordOnly() {
+	if cfg.LocalLectureSearchUsesKeywordsOnly() {
 		t.Fatal("no search mode expects the embedding of another variant")
 	}
 	pages["default"] = pages["advanced"]
-	if cfg.LocalGlobalKeywordOnly() || !cfg.LocalLectureKeywordOnly() {
+	if cfg.LocalGlobalSearchUsesKeywordsOnly() || !cfg.LocalLectureSearchUsesKeywordsOnly() {
 		t.Fatal("a different page embedding affects only lecture chat")
 	}
 	cfg.LLMConfiguration["lecture_unit_segment_summary_pipeline"]["default"]["embedding"] = RoleModels{Cloud: "two", Local: "campus"}
-	if !cfg.LocalGlobalKeywordOnly() || !cfg.LocalLectureKeywordOnly() {
+	if !cfg.LocalGlobalSearchUsesKeywordsOnly() || !cfg.LocalLectureSearchUsesKeywordsOnly() {
 		t.Fatal("a different segment embedding affects both search paths")
 	}
 }

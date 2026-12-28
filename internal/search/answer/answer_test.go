@@ -27,11 +27,11 @@ func TestAnswerAttribution(t *testing.T) {
 		{"refusal in prose", "I can’t answer that.[1]", "", []int{0}},
 		{"strip leaked header", "See **Algorithms — Course information** for exercises.[2]", "See **Algorithms** for exercises.[2]", []int{1}},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, used := Parse(tt.raw, 3)
-			if got != tt.text || !slices.Equal(ReadingOrder(got, used), tt.used) {
-				t.Fatalf("parse = %q, %v; want %q, %v", got, ReadingOrder(got, used), tt.text, tt.used)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, used := Parse(tc.raw, 3)
+			if got != tc.text || !slices.Equal(ReadingOrder(got, used), tc.used) {
+				t.Fatalf("parse = %q, %v; want %q, %v", got, ReadingOrder(got, used), tc.text, tc.used)
 			}
 		})
 	}

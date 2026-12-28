@@ -14,26 +14,28 @@ import (
 	"github.com/ls1intum/Pyris/internal/telemetry"
 )
 
-type run struct {
-	upstream string
-	id       string
+type runKey struct {
+	installation string
+	id           string
 }
 
-type unit struct {
-	base                string
-	course, lecture, id int
+type unitKey struct {
+	baseURL   string
+	courseID  int
+	lectureID int
+	id        int
 }
 
 type job struct {
 	started bool
-	unit    unit
+	unit    unitKey
 	cancel  context.CancelFunc
 }
 
-func (w *Worker) claim(ctx, accept context.Context) {
-	for _, up := range w.fresh() {
+func (w *Worker) claimJobs(ctx, accept context.Context) {
+	for _, artemis := range w.availableInstallations() {
 		w.mu.Lock()
-		slots := w.cfg.Capacity - len(w.active)
+		slots := w.cfg.Capacity - len(w.activeJobs)
 		w.mu.Unlock()
 		if slots <= 0 || accept.Err() != nil {
 			return
@@ -41,32 +43,32 @@ func (w *Worker) claim(ctx, accept context.Context) {
 		var response struct {
 			Jobs []json.RawMessage `json:"jobs"`
 		}
-		request := map[string]any{"bootId": w.boot, "maxJobs": slots}
-		err := w.post(accept, up, "claim", request, &response, 30*time.Second)
+		request := map[string]any{"bootId": w.bootID, "maxJobs": slots}
+		err := w.post(accept, artemis, "claim", request, &response, 30*time.Second)
 		if accept.Err() == nil {
 			w.mu.Lock()
-			w.outage(up, "Artemis claim request failed", err)
+			w.recordOutcome(artemis, "Artemis claim request failed", err)
 			w.mu.Unlock()
 		}
 		if err != nil {
 			continue
 		}
-		w.reserve(ctx, up, response.Jobs[:min(slots, len(response.Jobs))])
+		w.startJobs(ctx, artemis, response.Jobs[:min(slots, len(response.Jobs))])
 	}
 }
 
 // Reserve the whole batch before starting expensive PDF decoding. The
 // heartbeat loop can renew or revoke all leases while jobs are starting.
-func (w *Worker) reserve(ctx context.Context, up upstream, rawJobs []json.RawMessage) {
+func (w *Worker) startJobs(ctx context.Context, artemis installation, rawJobs []json.RawMessage) {
 	type pending struct {
 		ctx      context.Context
-		key      run
+		key      runKey
 		job      *job
 		settings api.PipelineExecutionSettingsDTO
 		id       *int
 		raw      json.RawMessage
 	}
-	var batch []pending
+	var claimed []pending
 	for _, raw := range rawJobs {
 		var header struct {
 			Settings api.PipelineExecutionSettingsDTO `json:"settings"`
@@ -81,81 +83,81 @@ func (w *Worker) reserve(ctx context.Context, up upstream, rawJobs []json.RawMes
 		// authenticated failure lets Artemis retry without waiting for expiry.
 		_ = json.Unmarshal(raw, &header)
 		if header.Settings.AuthenticationToken == "" {
-			slog.Warn("Claimed lecture job has no callback token", "upstream", up.base)
+			slog.Warn("Claimed lecture job has no callback token", "upstream", artemis.baseURL)
 			continue
 		}
-		key := run{up.base, callback.RunID(header.Settings)}
+		key := runKey{artemis.baseURL, callback.RunID(header.Settings)}
 		id := header.Unit.ID
 		if id == nil {
 			id = header.ID
 		}
 		jobCtx, cancel := context.WithCancel(ctx)
-		j := &job{unit: unit{header.Settings.ArtemisBaseUrl, header.Unit.Course, header.Unit.Lecture, api.Value(id)}, cancel: cancel}
-		batch = append(batch, pending{jobCtx, key, j, header.Settings, id, raw})
+		reserved := &job{unit: unitKey{header.Settings.ArtemisBaseUrl, header.Unit.Course, header.Unit.Lecture, api.Value(id)}, cancel: cancel}
+		claimed = append(claimed, pending{jobCtx, key, reserved, header.Settings, id, raw})
 	}
 	w.mu.Lock()
-	for _, p := range batch {
-		if _, exists := w.active[p.key]; exists || len(w.active) >= w.cfg.Capacity {
-			p.job.cancel()
+	for _, next := range claimed {
+		if _, exists := w.activeJobs[next.key]; exists || len(w.activeJobs) >= w.cfg.Capacity {
+			next.job.cancel()
 			continue
 		}
-		w.active[p.key] = p.job
+		w.activeJobs[next.key] = next.job
 	}
 	w.mu.Unlock()
-	for _, p := range batch {
-		if p.ctx.Err() != nil {
-			w.release(p.key, p.job)
+	for _, next := range claimed {
+		if next.ctx.Err() != nil {
+			w.release(next.key, next.job)
 			continue
 		}
 		// jsontext reads a bytes.Buffer directly. Each job already
 		// owns its raw bytes, including any base64 slide attachment.
-		dto, err := api.Decode[api.IngestionPipelineExecutionDto](bytes.NewBuffer(p.raw))
+		request, err := api.Decode[api.IngestionPipelineExecutionDto](bytes.NewBuffer(next.raw))
 		if err == nil {
-			_, validURL := config.NormalizeBaseURL(dto.Settings.ArtemisBaseUrl)
-			if !validURL || !up.key.Permits(dto.Settings.ArtemisBaseUrl) {
+			_, validURL := config.NormalizeBaseURL(request.Settings.ArtemisBaseUrl)
+			if !validURL || !artemis.apiKey.Permits(request.Settings.ArtemisBaseUrl) {
 				err = errors.New("invalid installation for claimed job")
 			}
-			if issue := w.registry.Validate(config.Lecture, dto.Settings); issue != nil {
+			if issue := w.registry.ValidateRequest(config.FeatureLectureIngestion, request.Settings); issue != nil {
 				err = issue
 			}
 		}
 		if err != nil {
-			slog.Warn("Claimed lecture job is invalid", "upstream", up.base, "unit", api.Value(p.id), "error", err)
+			slog.Warn("Claimed lecture job is invalid", "upstream", artemis.baseURL, "unit", api.Value(next.id), "error", err)
 			// Only report malformed jobs back to the authenticated upstream,
 			// never to an unvalidated URL in a broken response.
-			w.release(p.key, p.job)
-			w.report(ctx, up, p.settings, p.id, err)
+			w.release(next.key, next.job)
+			w.reportInvalidJob(ctx, artemis, next.settings, next.id, err)
 			continue
 		}
 		w.mu.Lock()
-		if p.ctx.Err() == nil {
-			p.job.unit = identity(dto.Settings.ArtemisBaseUrl, dto.PyrisLectureUnit)
-			for key, other := range w.active {
-				if key != p.key && other.unit == p.job.unit && other.started {
+		if next.ctx.Err() == nil {
+			next.job.unit = keyOf(request.Settings.ArtemisBaseUrl, request.PyrisLectureUnit)
+			for key, other := range w.activeJobs {
+				if key != next.key && other.unit == next.job.unit && other.started {
 					other.cancel()
 				}
 			}
-			p.job.started = true
+			next.job.started = true
 		}
 		w.mu.Unlock()
 		w.tasks.Go(ctx, func() {
-			defer w.release(p.key, p.job)
-			if p.ctx.Err() != nil {
+			defer w.release(next.key, next.job)
+			if next.ctx.Err() != nil {
 				return
 			}
-			ctx, finish := telemetry.Start(p.ctx, callback.Ingestion, callback.RunID(dto.Settings))
-			cb := callback.New(ctx, w.http, callback.Ingestion, dto.Settings, &dto.PyrisLectureUnit.LectureUnitId)
-			err := callback.Execute(ctx, cb, func() (callback.Fields, error) { return w.processor.Lecture(ctx, dto, cb) })
+			ctx, finish := telemetry.StartRun(next.ctx, callback.PipelineIngestion, callback.RunID(request.Settings))
+			sender := callback.NewSender(ctx, w.http, callback.PipelineIngestion, request.Settings, &request.PyrisLectureUnit.LectureUnitId)
+			err := callback.Execute(ctx, sender, func() (callback.Fields, error) { return w.processor.IngestLecture(ctx, request, sender) })
 			finish(err)
 		})
 	}
 }
 
-func (w *Worker) release(key run, j *job) {
-	j.cancel()
+func (w *Worker) release(key runKey, finished *job) {
+	finished.cancel()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.active[key] == j {
-		delete(w.active, key)
+	if w.activeJobs[key] == finished {
+		delete(w.activeJobs, key)
 	}
 }

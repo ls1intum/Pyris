@@ -25,44 +25,45 @@ func testConfig(t *testing.T) *config.Config {
 	return cfg
 }
 
-func invoke(t *testing.T, h http.Handler, method, path, key, body string, want int) []byte {
+func invoke(t *testing.T, handler http.Handler, method, path, key, body string, wantStatus int) []byte {
 	t.Helper()
-	r := httptest.NewRequest(method, path, strings.NewReader(body))
-	r.Header.Set("Authorization", key)
-	r.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	if w.Code != want {
-		t.Fatalf("%s returned %d (want %d): %s", path, w.Code, want, w.Body.String())
+	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	request.Header.Set("Authorization", key)
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != wantStatus {
+		t.Fatalf("%s returned %d (want %d): %s", path, response.Code, wantStatus, response.Body.String())
 	}
-	return w.Body.Bytes()
+	return response.Body.Bytes()
 }
 
 type probeIngestion struct {
 	Ingestion
-	base string
+	receivedBaseURL string
 }
 
-func (p *probeIngestion) FAQExists(_ context.Context, base string, course, id int) (bool, error) {
-	p.base = base
-	return course == 5000000000 && id == 3, nil
+func (p *probeIngestion) FAQExists(_ context.Context, baseURL string, courseID, faqID int) (bool, error) {
+	p.receivedBaseURL = baseURL
+	return courseID == 5000000000 && faqID == 3, nil
 }
 
-func (p *probeIngestion) Visibility(_ context.Context, dto api.LectureUnitVisibilityUpdateDTO) (bool, error) {
-	if dto.CourseId == 2 {
+func (p *probeIngestion) UpdateVisibility(_ context.Context, update api.LectureUnitVisibilityUpdateDTO) (bool, error) {
+	if update.CourseId == 2 {
 		return false, vector.ErrRateLimited
 	}
-	return dto.CourseId == 1, nil
+	return update.CourseId == 1, nil
 }
 
 type probeTutor struct {
 	Tutor
-	started, release chan struct{}
-	count            atomic.Int32
+	started chan struct{}
+	release chan struct{}
+	calls   atomic.Int32
 }
 
-func (p *probeTutor) Chat(ctx context.Context, dto api.ChatPipelineExecutionDTO, event string, cb callback.Reporter) (callback.Fields, error) {
-	p.count.Add(1)
+func (p *probeTutor) AnswerChat(ctx context.Context, request api.ChatPipelineExecutionDTO, event string, reporter callback.Reporter) (callback.Fields, error) {
+	p.calls.Add(1)
 	close(p.started)
 	select {
 	case <-p.release:

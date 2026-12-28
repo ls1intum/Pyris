@@ -16,7 +16,7 @@ type Run struct {
 	Usage    []llm.Usage
 }
 
-func (r *Run) Local() bool { return api.Value(r.Settings.Selection) == "LOCAL_AI" }
+func (r *Run) IsLocal() bool { return api.Value(r.Settings.Selection) == "LOCAL_AI" }
 
 func (r *Run) Variant() string {
 	if variant := api.Value(r.Settings.Variant); variant != "" {
@@ -26,24 +26,24 @@ func (r *Run) Variant() string {
 }
 
 func (r *Run) Role(pipeline, name string) llm.Role {
-	return llm.Role{Pipeline: pipeline, Variant: r.Variant(), Name: name, Local: r.Local()}
+	return llm.Role{Pipeline: pipeline, Variant: r.Variant(), Name: name, Local: r.IsLocal()}
 }
 
 func (r *Run) VariantRole(pipeline, variant, name string) llm.Role {
-	return llm.Role{Pipeline: pipeline, Variant: variant, Name: name, Local: r.Local()}
+	return llm.Role{Pipeline: pipeline, Variant: variant, Name: name, Local: r.IsLocal()}
 }
 
 func (r *Run) CourseScope(courseID int) material.Scope {
 	return material.Scope{BaseURL: r.Settings.ArtemisBaseUrl, CourseID: courseID}
 }
 
-func (r *Run) Chat(ctx context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
-	result, err := r.Clients.Models.Chat(ctx, req)
+func (r *Run) Chat(ctx context.Context, request llm.ChatRequest) (llm.ChatResult, error) {
+	result, err := r.Clients.Models.Chat(ctx, request)
 	r.Usage = append(r.Usage, result.Usage...)
 	return result, err
 }
 
-func (r *Run) Complete(fields callback.Fields) callback.Fields {
+func (r *Run) WithUsage(fields callback.Fields) callback.Fields {
 	if fields == nil {
 		fields = callback.Fields{}
 	}
@@ -55,7 +55,7 @@ func (r *Run) Complete(fields callback.Fields) callback.Fields {
 
 func (r *Run) Failed(ctx context.Context, message string, err error) (callback.Fields, error) {
 	if ctx.Err() != nil {
-		return r.Complete(nil), ctx.Err()
+		return r.WithUsage(nil), ctx.Err()
 	}
-	return r.Complete(nil), callback.Failure("", message, err)
+	return r.WithUsage(nil), callback.Failure("", message, err)
 }

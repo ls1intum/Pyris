@@ -22,61 +22,61 @@ var unitProperties = append(slices.Clone(metadataFields),
 	"ingestion_run_id", "expected_chunk_counts", "ingestion_pipeline_version", "quality_score", "quality_flags",
 )
 
-func (s *Service) commitLecture(ctx context.Context, p *job.Progress, input api.LectureUnitPageDTO, plan lecturePlan) error {
-	release, err := s.locks.acquire(ctx, plan.id)
+func (s *Service) commitLecture(ctx context.Context, progress *job.Progress, unit api.LectureUnitPageDTO, plan lecturePlan) error {
+	release, err := s.locks.acquire(ctx, plan.owner)
 	if err != nil {
 		return err
 	}
 	defer release()
 
-	units, err := s.index().AllOwned(ctx, vector.LectureUnits, plan.id, vector.Filter{}, unitProperties)
+	storedUnits, err := s.index().AllOwned(ctx, vector.LectureUnits, plan.owner, vector.Filter{}, unitProperties)
 	if err != nil {
 		return job.Failure(ctx, job.AuditFailed, "Could not refresh the lecture unit metadata.", err)
 	}
-	latest := map[string]any{}
-	if len(units) > 0 {
-		latest = units[0].Properties
+	storedProperties := map[string]any{}
+	if len(storedUnits) > 0 {
+		storedProperties = storedUnits[0].Properties
 	}
-	snapshot, err := s.latestVisibility(ctx, plan.id, latest)
+	visibility, err := s.storedVisibility(ctx, plan.owner, storedProperties)
 	if err != nil {
 		return job.Failure(ctx, job.AuditFailed, "Could not refresh the lecture slide visibility.", err)
 	}
-	if plan.pdf.Present {
-		setVisibility(plan.summary.Segments.Prepared, snapshot)
+	if plan.slides.HasPDF {
+		setVisibility(plan.summary.Segments.Prepared, visibility)
 	}
-	properties, err := lectureProperties(input, plan, latest, snapshot)
+	properties, err := unitRecordProperties(unit, plan, storedProperties, visibility)
 	if err != nil {
 		return job.Failure(ctx, job.WriteFailed, "Could not prepare the lecture unit record.", err)
 	}
-	unit := vector.Object{ID: uuid.NewString(), Properties: properties, Vector: plan.summary.Vector}
-	mutations := []lectureMutation{
+	unitRow := vector.Object{ID: uuid.NewString(), Properties: properties, Vector: plan.summary.Vector}
+	replacements := []collectionReplacement{
 		{vector.LectureUnitSegments, plan.summary.Segments},
-		{vector.LectureUnits, courseindex.Replacement{Replaced: true, Prepared: []vector.Object{unit}}},
+		{vector.LectureUnits, courseindex.Replacement{Replaced: true, Prepared: []vector.Object{unitRow}}},
 	}
-	for _, mutation := range mutations {
-		if err := s.write(ctx, plan.id, mutation); err != nil {
+	for _, replacement := range replacements {
+		if err := s.writeVerified(ctx, plan.owner, replacement); err != nil {
 			return err
 		}
 	}
-	for _, mutation := range mutations {
-		if err := s.removeOther(ctx, plan.id, mutation); err != nil {
+	for _, replacement := range replacements {
+		if err := s.removeReplaced(ctx, plan.owner, replacement); err != nil {
 			return err
 		}
 	}
 
-	p.Phase("audit")
-	if err := s.audit(ctx, input, plan, unit.ID); err != nil {
+	progress.ReportStage("audit")
+	if err := s.auditLecture(ctx, unit, plan, unitRow.ID); err != nil {
 		return job.Failure(ctx, job.AuditFailed, "Could not verify the indexed lecture unit.", err)
 	}
 	return ctx.Err()
 }
 
-func (s *Service) latestVisibility(ctx context.Context, key courseindex.Owner, unit map[string]any) (slideVisibility, error) {
-	snapshot, err := decodeVisibility(unit["slide_visibility"])
-	if err != nil || unit["slide_visibility"] != nil {
-		return snapshot, err
+func (s *Service) storedVisibility(ctx context.Context, owner courseindex.Owner, unitRow map[string]any) (slideVisibility, error) {
+	visibility, err := decodeVisibility(unitRow["slide_visibility"])
+	if err != nil || unitRow["slide_visibility"] != nil {
+		return visibility, err
 	}
-	pages, err := s.index().AllOwned(ctx, vector.Lectures, key, vector.Filter{}, []string{"page_number", "hidden_until"})
+	pages, err := s.index().AllOwned(ctx, vector.Lectures, owner, vector.Filter{}, []string{"page_number", "hidden_until"})
 	if err != nil {
 		return nil, err
 	}
@@ -90,50 +90,50 @@ func (s *Service) latestVisibility(ctx context.Context, key courseindex.Owner, u
 		if err != nil {
 			return nil, fmt.Errorf("invalid visibility date for page %d: %w", number, err)
 		}
-		if previous := snapshot[number]; previous == nil || parsed.After(*previous) {
-			snapshot[number] = &parsed
+		if previous := visibility[number]; previous == nil || parsed.After(*previous) {
+			visibility[number] = &parsed
 		}
 	}
-	return snapshot, nil
+	return visibility, nil
 }
 
-func setVisibility(objects []vector.Object, snapshot slideVisibility) {
+func setVisibility(objects []vector.Object, visibility slideVisibility) {
 	for _, object := range objects {
 		page, _ := object.Properties["page_number"].(int)
-		object.Properties["hidden_until"] = snapshot[page]
+		object.Properties["hidden_until"] = visibility[page]
 	}
 }
 
-func lectureProperties(input api.LectureUnitPageDTO, plan lecturePlan, latest map[string]any, snapshot slideVisibility) (map[string]any, error) {
-	properties := plan.id.Properties()
-	updatedMetadata := metadata(input.CourseName, input.CourseDescription, input.LectureName, input.LectureUnitName, input.LectureUnitLink, input.VideoLink)
+func unitRecordProperties(unit api.LectureUnitPageDTO, plan lecturePlan, storedProperties map[string]any, visibility slideVisibility) (map[string]any, error) {
+	properties := plan.owner.Properties()
+	updatedMetadata := metadataProperties(unit.CourseName, unit.CourseDescription, unit.LectureName, unit.LectureUnitName, unit.LectureUnitLink, unit.VideoLink)
 	for property := range updatedMetadata {
-		if latest[property] != plan.previous.Properties[property] {
-			updatedMetadata[property] = latest[property]
+		if storedProperties[property] != plan.previous.Properties[property] {
+			updatedMetadata[property] = storedProperties[property]
 		}
 	}
 	maps.Copy(properties, updatedMetadata)
-	lang := plan.pdf.Language
+	courseLanguage := plan.slides.Language
 	if plan.transcript.Language != "" {
-		lang = plan.transcript.Language
+		courseLanguage = plan.transcript.Language
 	}
-	if declared := strings.TrimSpace(api.Value(input.CourseLanguage)); declared != "" {
-		lang = declared
+	if declared := strings.TrimSpace(api.Value(unit.CourseLanguage)); declared != "" {
+		courseLanguage = declared
 	}
-	properties["course_language"] = lang
+	properties["course_language"] = courseLanguage
 	properties["lecture_unit_summary"] = plan.summary.Text
-	properties["content_fingerprint"] = input.ContentFingerprint
+	properties["content_fingerprint"] = unit.ContentFingerprint
 	properties["ingestion_run_id"] = plan.runID
-	properties["release_date"] = latest["release_date"]
-	properties["expected_chunk_counts"] = latest["expected_chunk_counts"]
-	properties["ingestion_pipeline_version"] = latest["ingestion_pipeline_version"]
-	properties["quality_score"] = latest["quality_score"]
-	properties["quality_flags"] = latest["quality_flags"]
+	properties["release_date"] = storedProperties["release_date"]
+	properties["expected_chunk_counts"] = storedProperties["expected_chunk_counts"]
+	properties["ingestion_pipeline_version"] = storedProperties["ingestion_pipeline_version"]
+	properties["quality_score"] = storedProperties["quality_score"]
+	properties["quality_flags"] = storedProperties["quality_flags"]
 
-	serialized, err := json.Marshal(snapshot)
+	serialized, err := json.Marshal(visibility)
 	if err != nil {
 		return nil, err
 	}
 	properties["slide_visibility"] = string(serialized)
-	return properties, plan.pdf.Describe(properties)
+	return properties, plan.slides.SetUnitProperties(properties)
 }

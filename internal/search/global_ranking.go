@@ -11,18 +11,18 @@ import (
 )
 
 const (
-	globalCandidateMax = 60
-	pointerMax         = 3
+	maxRerankedCandidates = 60
+	maxPointerCards       = 3
 )
 
-func (s *Service) rankGlobal(ctx context.Context, q globalQuery, recalled, entities []searchCandidate) []searchCandidate {
+func (s *Service) rankCandidates(ctx context.Context, query globalQuery, recalled, entities []searchCandidate) []searchCandidate {
 	fallback := func() []searchCandidate {
-		return slices.Concat(recalled[:min(len(recalled), q.limit)], entities[:min(len(entities), pointerMax)])
+		return slices.Concat(recalled[:min(len(recalled), query.limit)], entities[:min(len(entities), maxPointerCards)])
 	}
-	if !q.forAnswer && !s.cfg.GlobalSearchRerankResultsList || len(recalled)+len(entities) == 0 {
+	if !query.forAnswer && !s.cfg.GlobalSearchRerankResultsList || len(recalled)+len(entities) == 0 {
 		return fallback()
 	}
-	role := llm.Role{Pipeline: globalPipeline, Name: "reranker", Local: q.local}
+	role := llm.Role{Pipeline: globalPipeline, Name: "reranker", Local: query.local}
 	model, err := s.models.Resolve(role)
 	if err != nil {
 		role.Pipeline = lecturePipeline
@@ -32,7 +32,7 @@ func (s *Service) rankGlobal(ctx context.Context, q globalQuery, recalled, entit
 		return fallback()
 	}
 
-	selected := slices.Concat(recalled[:min(len(recalled), globalCandidateMax-len(entities))], entities)
+	selected := slices.Concat(recalled[:min(len(recalled), maxRerankedCandidates-len(entities))], entities)
 	texts := make([]string, len(selected))
 	for i, candidate := range selected {
 		text := candidate.snippet()
@@ -41,13 +41,13 @@ func (s *Service) rankGlobal(ctx context.Context, q globalQuery, recalled, entit
 		}
 		texts[i] = pythontext.Prefix(text, 2000)
 	}
-	timeout := time.Duration(s.cfg.GlobalSearchRerankListTimeoutS * float64(time.Second))
-	if q.forAnswer {
+	timeout := time.Duration(s.cfg.GlobalSearchRerankListTimeoutSeconds * float64(time.Second))
+	if query.forAnswer {
 		timeout = 4 * time.Second
 	}
-	rankCtx, cancel := context.WithTimeout(ctx, timeout)
+	rerankCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	ranks, err := s.models.Rerank(rankCtx, role, q.query, texts, len(texts))
+	ranks, err := s.models.Rerank(rerankCtx, role, query.text, texts, len(texts))
 	if err != nil || len(ranks) == 0 {
 		if err != nil && ctx.Err() == nil {
 			slog.WarnContext(ctx, "Global search reranker unavailable; using retrieval order", "model", model.ID, "error", err)
@@ -64,48 +64,48 @@ func (s *Service) rankGlobal(ctx context.Context, q globalQuery, recalled, entit
 	}
 	sortCandidates(selected)
 
-	above := selected
+	aboveFloor := selected
 	if model.RerankFloorCalibrated {
 		for i, candidate := range selected {
 			if candidate.score < s.cfg.GlobalSearchRerankFloor {
-				above = selected[:i]
+				aboveFloor = selected[:i]
 				break
 			}
 		}
 	}
-	count := min(len(above), q.limit)
-	result := slices.Clone(above[:count])
-	lectures, cards := 0, 0
+	count := min(len(aboveFloor), query.limit)
+	result := slices.Clone(aboveFloor[:count])
+	lectureCount, cardCount := 0, 0
 	for _, candidate := range result {
 		if candidate.entity == nil {
-			lectures++
+			lectureCount++
 		} else {
-			cards++
+			cardCount++
 		}
 	}
 	// Reserve a context slot for lecture material and two slots for distinct
 	// above-floor entity cards when either kind was crowded out.
-	for _, candidate := range above[count:] {
-		if lectures == 0 && candidate.entity == nil {
+	for _, candidate := range aboveFloor[count:] {
+		if lectureCount == 0 && candidate.entity == nil {
 			result = append(result, candidate)
-			lectures++
-		} else if cards < 2 && candidate.entity != nil {
+			lectureCount++
+		} else if cardCount < 2 && candidate.entity != nil {
 			result = append(result, candidate)
-			cards++
+			cardCount++
 		}
-		if lectures > 0 && cards >= 2 {
+		if lectureCount > 0 && cardCount >= 2 {
 			break
 		}
 	}
-	if len(entities) > 0 && cards == 0 {
+	if len(entities) > 0 && cardCount == 0 {
 		for _, candidate := range selected {
 			if candidate.entity != nil {
 				pointer := *candidate.entity
 				pointer.ViaPointerTier = true
 				candidate.entity = &pointer
 				result = append(result, candidate)
-				cards++
-				if cards == pointerMax {
+				cardCount++
+				if cardCount == maxPointerCards {
 					break
 				}
 			}

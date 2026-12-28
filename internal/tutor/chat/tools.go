@@ -15,7 +15,7 @@ func (c *chatRun) chatTools(history []api.PyrisMessage) []agent.Tool {
 	if c.material.HasLectures {
 		tools = append(tools, c.material.LectureSearch())
 	}
-	if lectures := api.Value(c.dto.Course.Lectures); len(lectures) != 0 {
+	if lectures := api.Value(c.request.Course.Lectures); len(lectures) != 0 {
 		tools = append(tools, artemistools.LectureList(lectures))
 	}
 	if c.material.HasLectures {
@@ -29,39 +29,39 @@ func (c *chatRun) chatTools(history []api.PyrisMessage) []agent.Tool {
 	if c.material.HasFAQs {
 		tools = append(tools, c.material.FAQSearch())
 	}
-	submission := c.dto.ProgrammingExerciseSubmission
-	id, _, _, _, start, end := c.exerciseDetails()
-	tools = append(tools, artemistools.CourseDetails(c.dto.Course, false), artemistools.ExerciseList(api.Value(c.dto.Course.Exercises)),
-		c.otherExerciseStatement(), c.originalExerciseTool(artemistools.SubmissionDetails(submission)))
-	if id != 0 {
-		tools = append(tools, c.originalExerciseTool(artemistools.ExerciseDates(start, end)))
+	submission := c.request.ProgrammingExerciseSubmission
+	exerciseID, _, _, _, start, end := c.exerciseDetails()
+	tools = append(tools, artemistools.CourseDetails(c.request.Course, false), artemistools.ExerciseList(api.Value(c.request.Course.Exercises)),
+		c.problemStatementTool(), c.onlyInOriginalContext(artemistools.SubmissionDetails(submission)))
+	if exerciseID != 0 {
+		tools = append(tools, c.onlyInOriginalContext(artemistools.ExerciseDates(start, end)))
 	}
-	tools = append(tools, c.originalExerciseTool(artemistools.BuildLogs(submission)), c.originalExerciseTool(artemistools.Feedback(submission)))
+	tools = append(tools, c.onlyInOriginalContext(artemistools.BuildLogs(submission)), c.onlyInOriginalContext(artemistools.Feedback(submission)))
 	if submission != nil {
 		repository := api.Value(submission.Repository)
-		tools = append(tools, c.originalExerciseTool(artemistools.RepositoryFiles(repository)), c.originalExerciseTool(artemistools.FileLookup(repository, false)))
+		tools = append(tools, c.onlyInOriginalContext(artemistools.RepositoryFiles(repository)), c.onlyInOriginalContext(artemistools.FileLookup(repository, false)))
 	}
-	if c.dto.ProgrammingExercise == nil && c.dto.TextExercise == nil {
+	if c.request.ProgrammingExercise == nil && c.request.TextExercise == nil {
 		tools = append(tools, c.quizTool(history))
 	}
 	return append(tools, c.contextSwitchTool())
 }
 
-func (c *chatRun) originalExerciseTool(t agent.Tool) agent.Tool {
-	invoke := t.Invoke
-	t.Invoke = func(ctx context.Context, args agent.Arguments) (any, error) {
+func (c *chatRun) onlyInOriginalContext(tool agent.Tool) agent.Tool {
+	invoke := tool.Invoke
+	tool.Invoke = func(ctx context.Context, arguments agent.Arguments) (any, error) {
 		if c.switchTo != nil {
 			_, title, _, _, _, _ := c.exerciseDetails()
 			return fmt.Sprintf("Unavailable: this tool only has data of the exercise '%s', and you switched the chat context away from it in this response. "+
 				"Do not present that data as data of the new context. The data of the new context is available from the student's next message on.", title), nil
 		}
-		return invoke(ctx, args)
+		return invoke(ctx, arguments)
 	}
-	return t
+	return tool
 }
 
-func (c *chatRun) exercise(id int) (api.ExerciseWithSubmissionsDTO, bool) {
-	for _, exercise := range api.Value(c.dto.Course.Exercises) {
+func (c *chatRun) findExercise(id int) (api.ExerciseWithSubmissionsDTO, bool) {
+	for _, exercise := range api.Value(c.request.Course.Exercises) {
 		if exercise.Id == id {
 			return exercise, true
 		}
@@ -70,7 +70,7 @@ func (c *chatRun) exercise(id int) (api.ExerciseWithSubmissionsDTO, bool) {
 }
 
 func exerciseChatMode(exercise api.ExerciseWithSubmissionsDTO) api.IrisChatMode {
-	switch artemistools.ExerciseType(exercise.Type) {
+	switch artemistools.NormalizeExerciseType(exercise.Type) {
 	case "PROGRAMMING":
 		return api.PROGRAMMINGEXERCISECHAT
 	case "TEXT":
@@ -80,26 +80,26 @@ func exerciseChatMode(exercise api.ExerciseWithSubmissionsDTO) api.IrisChatMode 
 	}
 }
 
-func (c *chatRun) otherExerciseStatement() agent.Tool {
+func (c *chatRun) problemStatementTool() agent.Tool {
 	const name = "get_exercise_problem_statement"
 	return agent.Tool{
-		Name: name, Description: prompts.ToolDescription(name), Parameters: []agent.Parameter{{Name: "exercise_id", Kind: "integer"}},
-		Invoke: func(_ context.Context, args agent.Arguments) (any, error) {
-			if len(api.Value(c.dto.Course.Exercises)) == 0 {
+		Name: name, Description: prompts.ToolDescription(name), Parameters: []agent.Parameter{{Name: "exercise_id", Type: "integer"}},
+		Invoke: func(_ context.Context, arguments agent.Arguments) (any, error) {
+			if len(api.Value(c.request.Course.Exercises)) == 0 {
 				return "No exercises available", nil
 			}
-			id := args.Integer("exercise_id")
-			exercise, ok := c.exercise(id)
+			id := arguments.Integer("exercise_id")
+			exercise, ok := c.findExercise(id)
 			if !ok {
 				return "Exercise not found", nil
 			}
 			text := api.TextOr(exercise.ProblemStatement, "No problem statement provided")
-			active := c.currentEntityID()
+			activeID := c.originalEntityID()
 			if c.switchTo != nil {
-				active = &c.switchTo.EntityID
+				activeID = &c.switchTo.EntityID
 			}
 			if mode := exerciseChatMode(exercise); mode != "" &&
-				(mode != c.effectiveMode() || active == nil || *active != id) {
+				(mode != c.activeMode() || activeID == nil || *activeID != id) {
 				text += fmt.Sprintf("\n\nNote: the exercise '%s' (ID %d) is not the active context of this chat. "+
 					"If the student is asking about this exercise, call `switch_chat_context` with mode %q and entity_id %d before you answer. "+
 					"Do not switch if the student only mentions it in passing or compares it with the active context.",

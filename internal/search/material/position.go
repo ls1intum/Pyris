@@ -20,8 +20,10 @@ type VideoPosition struct {
 // Include every part of the Artemis identity in the join, even when a query
 // already has an instance and unit ID filter.
 type UnitKey struct {
-	BaseURL                            string
-	CourseID, LectureID, LectureUnitID int
+	BaseURL       string
+	CourseID      int
+	LectureID     int
+	LectureUnitID int
 }
 
 type PageKey struct {
@@ -30,12 +32,12 @@ type PageKey struct {
 }
 
 func UnitOf(hit vector.Hit) (UnitKey, bool) {
-	props := hit.Properties
-	owner, hasOwner := props["base_url"].(string)
-	course, hasCourse := props["course_id"].(int)
-	lecture, hasLecture := props["lecture_id"].(int)
-	unit, hasUnit := props["lecture_unit_id"].(int)
-	return UnitKey{owner, course, lecture, unit}, hasOwner && hasCourse && hasLecture && hasUnit
+	properties := hit.Properties
+	baseURL, hasBaseURL := properties["base_url"].(string)
+	courseID, hasCourse := properties["course_id"].(int)
+	lectureID, hasLecture := properties["lecture_id"].(int)
+	unitID, hasUnit := properties["lecture_unit_id"].(int)
+	return UnitKey{baseURL, courseID, lectureID, unitID}, hasBaseURL && hasCourse && hasLecture && hasUnit
 }
 
 func UnitsOf(baseURL string, lists ...[]vector.Hit) map[UnitKey]bool {

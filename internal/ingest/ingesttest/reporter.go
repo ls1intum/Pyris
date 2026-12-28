@@ -25,10 +25,10 @@ func (r *Reporter) Update(fields callback.Fields) bool {
 	return true
 }
 
-func (r *Reporter) Delta(string, func(string) string) {}
+func (r *Reporter) AppendDraft(string, func(string) string) {}
 
-func (r *Reporter) ResetDelta() {}
+func (r *Reporter) ResetDraft() {}
 
 func (r *Reporter) Flush() {}
 
-func (r *Reporter) Command(callback.Fields) (bool, error) { return false, nil }
+func (r *Reporter) SendCommand(callback.Fields) (bool, error) { return false, nil }

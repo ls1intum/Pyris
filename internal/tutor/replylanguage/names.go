@@ -30,7 +30,7 @@ func Name(value string) string {
 	}
 }
 
-func artemisLanguageName(code string) string {
+func settingName(code string) string {
 	if code == "de" {
 		return "German"
 	}

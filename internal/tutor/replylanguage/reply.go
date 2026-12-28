@@ -5,40 +5,40 @@ type Turn struct {
 	Text string `json:"text"`
 }
 
-func Of(answer, latestUser string, history []Turn, setting string) string {
-	if language := turnLanguage(answer, latestUser); language != "" {
+func Of(answer, question string, history []Turn, setting string) string {
+	if language := ofTurn(answer, question); language != "" {
 		return language
 	}
 	return Previous(history, setting)
 }
 
 func Previous(history []Turn, setting string) string {
-	previousUser := len(history) - 1
+	questionIndex := len(history) - 1
 	for i := len(history) - 1; i >= 0; i-- {
 		if history[i].Role != "ASSISTANT" {
 			continue
 		}
-		previousUser = min(previousUser, i-1)
-		for previousUser >= 0 && history[previousUser].Role != "USER" {
-			previousUser--
+		questionIndex = min(questionIndex, i-1)
+		for questionIndex >= 0 && history[questionIndex].Role != "USER" {
+			questionIndex--
 		}
-		var userText string
-		if previousUser >= 0 {
-			userText = history[previousUser].Text
+		var question string
+		if questionIndex >= 0 {
+			question = history[questionIndex].Text
 		}
-		if language := turnLanguage(history[i].Text, userText); language != "" {
+		if language := ofTurn(history[i].Text, question); language != "" {
 			return language
 		}
 	}
-	return artemisLanguageName(setting)
+	return settingName(setting)
 }
 
-func turnLanguage(answer, latestUser string) string {
-	if language := detectLanguageName(answer); language != "" {
+func ofTurn(answer, question string) string {
+	if language := detectName(answer); language != "" {
 		return language
 	}
-	if answer != "" && latestUser != "" {
-		return detectLanguageName(latestUser + "\n" + answer)
+	if answer != "" && question != "" {
+		return detectName(question + "\n" + answer)
 	}
 	return ""
 }

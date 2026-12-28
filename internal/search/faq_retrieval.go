@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Service) HasFAQs(ctx context.Context, scope material.Scope) bool {
-	rows, budgetSpent, err := s.faqs(ctx, scope, vector.Query{Limit: 1})
+	rows, budgetSpent, err := s.findFAQs(ctx, scope, vector.Query{Limit: 1})
 	if err != nil {
 		slog.WarnContext(ctx, "FAQ lookup failed; continuing without FAQ retrieval", "error", err)
 		return false
@@ -23,7 +23,7 @@ func (s *Service) RetrieveFAQs(ctx context.Context, scope material.Scope, query 
 		return nil, nil
 	}
 	request := vector.Query{Properties: faqProperties, Limit: limit}
-	if query != "" && local && s.cfg.LocalFAQKeywordOnly() {
+	if query != "" && local && s.cfg.LocalFAQSearchUsesKeywordsOnly() {
 		request.Hybrid = &vector.Hybrid{Query: query, Alpha: 0}
 	} else if query != "" {
 		role := llm.Role{Pipeline: "faq_retrieval_pipeline", Name: "embedding", Local: local}
@@ -33,11 +33,11 @@ func (s *Service) RetrieveFAQs(ctx context.Context, scope material.Scope, query 
 		}
 		request.Hybrid = &vector.Hybrid{Query: query, Vector: embedding, Alpha: alpha}
 	}
-	objects, _, err := s.faqs(ctx, scope, request)
+	objects, _, err := s.findFAQs(ctx, scope, request)
 	return objects, err
 }
 
-func (s *Service) faqs(ctx context.Context, scope material.Scope, query vector.Query) ([]material.FAQ, bool, error) {
+func (s *Service) findFAQs(ctx context.Context, scope material.Scope, query vector.Query) ([]material.FAQ, bool, error) {
 	if !scope.Valid() {
 		return nil, false, nil
 	}

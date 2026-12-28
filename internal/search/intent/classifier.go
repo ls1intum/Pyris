@@ -25,19 +25,19 @@ type model interface {
 // Classifier lazily opens a shared intent model. A load failure can be retried
 // on the next query, for example if model files are mounted after startup.
 type Classifier struct {
-	dir     string
-	library string
-	mu      sync.RWMutex
-	model   model
-	closed  bool
-	warn    sync.Once
+	modelDir       string
+	runtimeLibrary string
+	mu             sync.RWMutex
+	model          model
+	closed         bool
+	warnOnce       sync.Once
 }
 
-func New(dir, library string) *Classifier {
-	if dir == "" {
-		dir = filepath.Join("models", "global_search_intent", "onnx")
+func New(modelDir, runtimeLibrary string) *Classifier {
+	if modelDir == "" {
+		modelDir = filepath.Join("models", "global_search_intent", "onnx")
 	}
-	return &Classifier{dir: dir, library: library}
+	return &Classifier{modelDir: modelDir, runtimeLibrary: runtimeLibrary}
 }
 
 func (c *Classifier) WarmUp(ctx context.Context) {
@@ -88,21 +88,21 @@ func (c *Classifier) load(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	m, err := openModel(c.dir, c.library)
+	opened, err := openModel(c.modelDir, c.runtimeLibrary)
 	if err != nil {
 		return err
 	}
-	if _, err := m.classify(ctx, "warmup"); err != nil {
-		_ = m.close()
+	if _, err := opened.classify(ctx, "warmup"); err != nil {
+		_ = opened.close()
 		return err
 	}
-	c.model = m
+	c.model = opened
 	return nil
 }
 
 func (c *Classifier) logFailure(ctx context.Context, err error) {
 	if err != nil && ctx.Err() == nil {
-		c.warn.Do(func() {
+		c.warnOnce.Do(func() {
 			slog.WarnContext(ctx, "Global search intent model failed; allowing answer generation", "error", err)
 		})
 	}

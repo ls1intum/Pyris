@@ -22,83 +22,83 @@ import (
 	"github.com/ls1intum/Pyris/internal/guard"
 )
 
-const expiry = 5 * time.Minute
+const installationExpiry = 5 * time.Minute
 
 type Processor interface {
-	Lecture(context.Context, api.IngestionPipelineExecutionDto, callback.Reporter) (callback.Fields, error)
+	IngestLecture(ctx context.Context, request api.IngestionPipelineExecutionDto, reporter callback.Reporter) (callback.Fields, error)
 }
 
 type Worker struct {
-	cfg       config.Worker
-	boot      string
-	registry  *config.Registry
-	http      *http.Client
-	processor Processor
-	reports   chan struct{}
-	reporting chan struct{}
+	cfg            config.Worker
+	bootID         string
+	registry       *config.FeatureRegistry
+	http           *http.Client
+	processor      Processor
+	queuedReports  chan struct{}
+	runningReports chan struct{}
 
-	mu        sync.Mutex
-	upstreams map[string]upstream
-	active    map[run]*job
-	beating   map[string]bool
-	rotation  int
-	tasks     guard.WaitGroup
-	refused   map[string]bool
-	failing   map[[2]string]bool // by message and upstream
+	mu                   sync.Mutex
+	installations        map[string]installation
+	activeJobs           map[runKey]*job
+	pendingHeartbeats    map[string]bool
+	nextInstallation     int
+	tasks                guard.WaitGroup
+	refusedInstallations map[string]bool
+	outages              map[[2]string]bool // by message and upstream
 }
 
-type upstream struct {
-	base string
-	key  *config.APIKey
-	seen time.Time
+type installation struct {
+	baseURL  string
+	apiKey   *config.APIKey
+	lastSeen time.Time
 }
 
 // outage logs the first of several failures in a row, because an Artemis that
 // restarts fails every few seconds. The caller holds the lock of the worker.
-func (w *Worker) outage(up upstream, message string, err error) {
-	k := [2]string{message, up.base}
-	if err != nil && !w.failing[k] {
-		slog.Warn(message, "upstream", up.base, "error", err)
+func (w *Worker) recordOutcome(artemis installation, message string, err error) {
+	key := [2]string{message, artemis.baseURL}
+	if err != nil && !w.outages[key] {
+		slog.Warn(message, "upstream", artemis.baseURL, "error", err)
 	}
-	w.failing[k] = err != nil
+	w.outages[key] = err != nil
 }
 
-func New(cfg config.Worker, boot string, registry *config.Registry, client *http.Client, p Processor) *Worker {
-	return &Worker{cfg: cfg, boot: boot, registry: registry, http: client, processor: p, reports: make(chan struct{}, 36), reporting: make(chan struct{}, 4),
-		upstreams: make(map[string]upstream), active: make(map[run]*job), beating: make(map[string]bool), refused: make(map[string]bool), failing: make(map[[2]string]bool)}
+func New(settings config.Worker, bootID string, registry *config.FeatureRegistry, httpClient *http.Client, processor Processor) *Worker {
+	return &Worker{cfg: settings, bootID: bootID, registry: registry, http: httpClient, processor: processor, queuedReports: make(chan struct{}, 36), runningReports: make(chan struct{}, 4),
+		installations: make(map[string]installation), activeJobs: make(map[runKey]*job), pendingHeartbeats: make(map[string]bool), refusedInstallations: make(map[string]bool), outages: make(map[[2]string]bool)}
 }
 
-func (w *Worker) Register(raw string, key *config.APIKey) {
-	base := strings.TrimRight(raw, "/")
-	if _, ok := config.NormalizeBaseURL(base); !ok || !key.Permits(base) {
+func (w *Worker) RegisterInstallation(announcedURL string, apiKey *config.APIKey) {
+	baseURL := strings.TrimRight(announcedURL, "/")
+	if _, ok := config.NormalizeBaseURL(baseURL); !ok || !apiKey.Permits(baseURL) {
 		return
 	}
-	u, _ := url.Parse(base)
+	parsed, _ := url.Parse(baseURL)
 	allowed := w.cfg.AllowedUpstreamHosts
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if len(allowed) > 0 && !slices.ContainsFunc(allowed, func(host string) bool { return strings.EqualFold(host, u.Hostname()) }) {
-		if !w.refused[base] {
-			w.refused[base] = true
-			slog.Warn("Artemis is not in allowed_upstream_hosts, so its lectures are not processed", "upstream", base)
+	if len(allowed) > 0 && !slices.ContainsFunc(allowed, func(host string) bool { return strings.EqualFold(host, parsed.Hostname()) }) {
+		if !w.refusedInstallations[baseURL] {
+			w.refusedInstallations[baseURL] = true
+			slog.Warn("Artemis is not in allowed_upstream_hosts, so its lectures are not processed", "upstream", baseURL)
 		}
 		return
 	}
-	if _, known := w.upstreams[base]; !known {
-		slog.Info("Lecture worker serves Artemis", "upstream", base)
+	if _, known := w.installations[baseURL]; !known {
+		slog.Info("Lecture worker serves Artemis", "upstream", baseURL)
 	}
-	w.upstreams[base] = upstream{base, key, time.Now()}
+	w.installations[baseURL] = installation{baseURL, apiKey, time.Now()}
 }
 
 // Run claims jobs until accept ends. Heartbeats go on until ctx ends, so that
 // Artemis does not hand out a running job again during a shutdown.
 func (w *Worker) Run(ctx, accept context.Context) {
-	w.tasks.Go(ctx, func() { w.loop(accept, w.cfg.PollIntervalSeconds, func() { w.claim(ctx, accept) }) })
-	w.tasks.Go(ctx, func() { w.loop(ctx, w.cfg.HeartbeatIntervalSeconds, func() { w.heartbeat(ctx) }) })
+	w.tasks.Go(ctx, func() { w.repeat(accept, w.cfg.PollIntervalSeconds, func() { w.claimJobs(ctx, accept) }) })
+	w.tasks.Go(ctx, func() { w.repeat(ctx, w.cfg.HeartbeatIntervalSeconds, func() { w.sendHeartbeats(ctx) }) })
 	w.tasks.Wait()
 }
 
-func (w *Worker) loop(ctx context.Context, seconds float64, tick func()) {
+func (w *Worker) repeat(ctx context.Context, seconds float64, tick func()) {
 	ticker := time.NewTicker(time.Duration(seconds * float64(time.Second)))
 	defer ticker.Stop()
 	for {
@@ -111,45 +111,45 @@ func (w *Worker) loop(ctx context.Context, seconds float64, tick func()) {
 	}
 }
 
-func (w *Worker) fresh() []upstream {
+func (w *Worker) availableInstallations() []installation {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if len(w.active) >= w.cfg.Capacity {
+	if len(w.activeJobs) >= w.cfg.Capacity {
 		return nil
 	}
-	var fresh []upstream
-	for _, key := range slices.Sorted(maps.Keys(w.upstreams)) {
-		u := w.upstreams[key]
-		if time.Since(u.seen) <= expiry {
-			fresh = append(fresh, u)
+	var available []installation
+	for _, baseURL := range slices.Sorted(maps.Keys(w.installations)) {
+		known := w.installations[baseURL]
+		if time.Since(known.lastSeen) <= installationExpiry {
+			available = append(available, known)
 		}
 	}
-	if len(fresh) == 0 {
+	if len(available) == 0 {
 		return nil
 	}
 	// Cycle the starting installation to avoid starvation when one queue
 	// can fill every worker slot.
-	start := w.rotation % len(fresh)
-	w.rotation = (start + 1) % len(fresh)
-	return append(fresh[start:], fresh[:start]...)
+	start := w.nextInstallation % len(available)
+	w.nextInstallation = (start + 1) % len(available)
+	return append(available[start:], available[:start]...)
 }
 
-func identity(base string, dto api.LectureUnitPageDTO) unit {
-	return unit{base, dto.CourseId, dto.LectureId, dto.LectureUnitId}
+func keyOf(baseURL string, unit api.LectureUnitPageDTO) unitKey {
+	return unitKey{baseURL, unit.CourseId, unit.LectureId, unit.LectureUnitId}
 }
 
-func (w *Worker) post(parent context.Context, up upstream, action string, body, result any, timeout time.Duration) error {
+func (w *Worker) post(parent context.Context, artemis installation, action string, body, result any, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	b, err := json.Marshal(body)
+	encoded, err := json.Marshal(body)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, up.base+"/api/iris/internal/ingestion/worker/"+action, bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, artemis.baseURL+"/api/iris/internal/ingestion/worker/"+action, bytes.NewReader(encoded))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", up.key.Token)
+	req.Header.Set("Authorization", artemis.apiKey.Token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := w.http.Do(req)
 	if err != nil {

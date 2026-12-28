@@ -3,21 +3,40 @@ package material
 import "github.com/ls1intum/Pyris/internal/vector"
 
 type FAQ struct {
-	UUID, BaseURL, QuestionTitle, QuestionAnswer string
-	CourseID, FAQID                              int
+	UUID           string
+	BaseURL        string
+	QuestionTitle  string
+	QuestionAnswer string
+	CourseID       int
+	FAQID          int
 }
 
 type Passage struct {
-	UUID, BaseURL, CourseName, CourseDescription, CourseLanguage string
-	LectureName, LectureUnitName, LectureUnitLink, VideoLink     string
-	Text, Summary, Language                                      string
-	CourseID, LectureID, LectureUnitID                           int
-	PageNumber, DisplayPageNumber                                *int
-	SegmentStartTime, SegmentEndTime                             float64
+	UUID              string
+	BaseURL           string
+	CourseName        string
+	CourseDescription string
+	CourseLanguage    string
+	LectureName       string
+	LectureUnitName   string
+	LectureUnitLink   string
+	VideoLink         string
+	Text              string
+	Summary           string
+	Language          string
+	CourseID          int
+	LectureID         int
+	LectureUnitID     int
+	PageNumber        *int
+	DisplayPageNumber *int
+	SegmentStartTime  float64
+	SegmentEndTime    float64
 }
 
 type LectureContent struct {
-	Segments, Transcriptions, PageChunks []Passage
+	Segments       []Passage
+	Transcriptions []Passage
+	PageChunks     []Passage
 }
 
 func MergeLectureContent(previous, current LectureContent) LectureContent {
@@ -43,26 +62,26 @@ func MergePassages(first, second []Passage) []Passage {
 }
 
 func PassageFromHit(hit, unit vector.Hit, key UnitKey, collection string) Passage {
-	meta, content := unit.Properties, hit.Properties
-	p := Passage{
+	metadata, content := unit.Properties, hit.Properties
+	passage := Passage{
 		UUID: hit.ID, BaseURL: key.BaseURL, CourseID: key.CourseID, LectureID: key.LectureID, LectureUnitID: key.LectureUnitID,
-		CourseName: Text(meta, "course_name"), CourseDescription: Text(meta, "course_description"),
-		CourseLanguage: Text(meta, "course_language"), LectureName: Text(meta, "lecture_name"),
-		LectureUnitName: Text(meta, "lecture_unit_name"), LectureUnitLink: Text(meta, "lecture_unit_link"),
-		VideoLink: Text(meta, "video_link"), PageNumber: Number(content, "page_number"), DisplayPageNumber: DisplayPage(content),
+		CourseName: Text(metadata, "course_name"), CourseDescription: Text(metadata, "course_description"),
+		CourseLanguage: Text(metadata, "course_language"), LectureName: Text(metadata, "lecture_name"),
+		LectureUnitName: Text(metadata, "lecture_unit_name"), LectureUnitLink: Text(metadata, "lecture_unit_link"),
+		VideoLink: Text(metadata, "video_link"), PageNumber: Number(content, "page_number"), DisplayPageNumber: DisplayPage(content),
 		Summary: Text(content, "segment_summary"),
 	}
 	switch collection {
 	case vector.Lectures:
-		p.Text = Text(content, "page_text_content")
+		passage.Text = Text(content, "page_text_content")
 		if language := Text(content, "course_language"); language != "" {
-			p.CourseLanguage = language
+			passage.CourseLanguage = language
 		}
 	case vector.LectureTranscriptions:
-		p.Text = Text(content, "segment_text")
-		p.Language = Text(content, "language")
-		p.SegmentStartTime, _ = content["segment_start_time"].(float64)
-		p.SegmentEndTime, _ = content["segment_end_time"].(float64)
+		passage.Text = Text(content, "segment_text")
+		passage.Language = Text(content, "language")
+		passage.SegmentStartTime, _ = content["segment_start_time"].(float64)
+		passage.SegmentEndTime, _ = content["segment_end_time"].(float64)
 	}
-	return p
+	return passage
 }

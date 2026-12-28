@@ -13,52 +13,52 @@ import (
 )
 
 func decode[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
-	dto, err := api.Decode[T](r.Body)
+	decoded, err := api.Decode[T](r.Body)
 	if err != nil {
-		invalid(w, err.Error())
-		return dto, false
+		rejectInvalid(w, err.Error())
+		return decoded, false
 	}
-	return dto, true
+	return decoded, true
 }
 
-type execute func(context.Context, callback.Reporter) (callback.Fields, error)
+type pipelineRun func(context.Context, callback.Reporter) (callback.Fields, error)
 
 // An accepted run outlives the incoming connection. Keep its ownership
 // with the process until the terminal update has been delivered.
-func (s *Server) accept(w http.ResponseWriter, r *http.Request, feature, route string, settings api.PipelineExecutionSettingsDTO, id *int, run execute) {
-	if !authorized(w, r, settings.ArtemisBaseUrl) {
+func (s *Server) startRun(w http.ResponseWriter, r *http.Request, feature, pipeline string, settings api.PipelineExecutionSettingsDTO, contentID *int, run pipelineRun) {
+	if !permitsInstallation(w, r, settings.ArtemisBaseUrl) {
 		return
 	}
-	if issue := s.registry.Validate(feature, settings); issue != nil {
+	if issue := s.registry.ValidateRequest(feature, settings); issue != nil {
 		reject(w, 400, issue)
 		return
 	}
-	s.jobs.Go(s.ctx, func() {
+	s.runs.Go(s.ctx, func() {
 		ctx, cancel := context.WithCancel(s.ctx)
 		defer cancel()
-		ctx, finish := telemetry.Start(ctx, route, callback.RunID(settings))
-		cb := callback.New(ctx, s.http, route, settings, id)
-		defer watchdog.TrackRun(ctx, func() { cb.Finish(nil, callback.Failure("restart", "Iris had to restart. Please try again.", nil)) })()
-		if route == callback.GlobalSearch {
+		ctx, finish := telemetry.StartRun(ctx, pipeline, callback.RunID(settings))
+		sender := callback.NewSender(ctx, s.httpClient, pipeline, settings, contentID)
+		defer watchdog.TrackRun(ctx, func() { sender.Finish(nil, callback.Failure("restart", "Iris had to restart. Please try again.", nil)) })()
+		if pipeline == callback.PipelineGlobalSearch {
 			select {
-			case s.globalSlots <- struct{}{}:
-				defer func() { <-s.globalSlots }()
+			case s.globalSearchSlots <- struct{}{}:
+				defer func() { <-s.globalSearchSlots }()
 			case <-ctx.Done():
 				finish(ctx.Err())
 				return
 			}
 		}
-		err := callback.Execute(ctx, cb, func() (callback.Fields, error) { return run(ctx, cb) })
+		err := callback.Execute(ctx, sender, func() (callback.Fields, error) { return run(ctx, sender) })
 		finish(err)
 	})
-	respond(w, 202, nil)
+	respondJSON(w, 202, nil)
 }
 
-func unavailable(w http.ResponseWriter, err error) {
+func rejectFailure(w http.ResponseWriter, err error) {
 	if errors.Is(err, vector.ErrRateLimited) {
 		reject(w, 503, map[string]string{"errorMessage": "Weaviate is temporarily rate-limited; retry later"})
 	} else {
 		reject(w, 500, "Internal Server Error")
 	}
-	explain(w, err.Error())
+	noteReason(w, err.Error())
 }

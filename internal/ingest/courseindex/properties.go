@@ -28,14 +28,14 @@ func sameIndexedProperty(actual, wanted any) bool {
 	}
 }
 
-func SameDate(raw any, wanted *time.Time) bool {
-	if raw == nil {
+func SameDate(stored any, wanted *time.Time) bool {
+	if stored == nil {
 		return wanted == nil
 	}
-	s, ok := raw.(string)
+	text, ok := stored.(string)
 	if !ok || wanted == nil {
 		return false
 	}
-	parsed, err := time.Parse(time.RFC3339Nano, s)
+	parsed, err := time.Parse(time.RFC3339Nano, text)
 	return err == nil && parsed.Equal(*wanted)
 }

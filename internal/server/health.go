@@ -10,23 +10,23 @@ import (
 	"github.com/ls1intum/Pyris/internal/config"
 )
 
-func (s *Server) Health(w http.ResponseWriter, r *http.Request, p api.HealthParams) {
-	if base := api.Value(p.XArtemisBaseUrl); base != "" {
-		key := r.Context().Value(keyContext{}).(*config.APIKey)
-		if !key.Permits(base) {
-			forbidden(w)
+func (s *Server) Health(w http.ResponseWriter, r *http.Request, parameters api.HealthParams) {
+	if baseURL := api.Value(parameters.XArtemisBaseUrl); baseURL != "" {
+		key := r.Context().Value(apiKeyContextKey{}).(*config.APIKey)
+		if !key.Permits(baseURL) {
+			rejectForbidden(w)
 			return
 		}
-		s.worker.Register(base, key)
+		s.worker.RegisterInstallation(baseURL, key)
 	}
-	db := api.ModuleStatus{Status: "UP", MetaData: api.Ptr(s.cfg.Weaviate.URL())}
+	database := api.ModuleStatus{Status: "UP", MetaData: api.Ptr(s.cfg.Weaviate.URL())}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
-	if err := s.ready(ctx); err != nil {
-		db.Status = "DEGRADED"
-		db.Error = api.Ptr("Weaviate reported not ready.")
+	if err := s.databaseReady(ctx); err != nil {
+		database.Status = "DEGRADED"
+		database.Error = api.Ptr("Weaviate reported not ready.")
 	}
-	respond(w, 200, api.IrisHealthResponse{IsHealthy: s.registry.Health.Status != "DOWN", BootId: s.boot, Version: s.version, Modules: map[string]api.ModuleStatus{"Pipelines": s.registry.Health, "Weaviate Vector Database": db}})
+	respondJSON(w, 200, api.IrisHealthResponse{IsHealthy: s.registry.Health.Status != "DOWN", BootId: s.bootID, Version: s.version, Modules: map[string]api.ModuleStatus{"Pipelines": s.registry.Health, "Weaviate Vector Database": database}})
 }
 
 func (s *Server) Variants(w http.ResponseWriter, r *http.Request, feature string) {
@@ -35,5 +35,5 @@ func (s *Server) Variants(w http.ResponseWriter, r *http.Request, feature string
 		reject(w, 400, fmt.Sprintf("Unknown feature: %s", feature))
 		return
 	}
-	respond(w, 200, variants)
+	respondJSON(w, 200, variants)
 }

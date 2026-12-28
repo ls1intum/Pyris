@@ -34,18 +34,18 @@ func compactionBoundary(history []api.PyrisMessage) int {
 }
 
 var (
-	excerptMarkup = regexp.MustCompile("[<>«»\\s]+")
-	summaryBlock  = regexp.MustCompile("(?s:<summary>(.*?)</summary>)")
+	excerptMarkupPattern = regexp.MustCompile("[<>«»\\s]+")
+	summaryPattern       = regexp.MustCompile("(?s:<summary>(.*?)</summary>)")
 )
 
 func compactionInstruction(excerpt string) string {
-	var cutoff string
+	var lastMessageHint string
 	if excerpt != "" {
-		cutoff = fmt.Sprintf(" Summarize every message up to and including your answer that starts with «%s».", excerpt)
+		lastMessageHint = fmt.Sprintf(" Summarize every message up to and including your answer that starts with «%s».", excerpt)
 	}
 	return "# Summary request\n" +
 		"This note comes from Iris, not from the student. Do not answer the student now.\n" +
-		"Write a summary of the earlier part of this conversation." + cutoff + " The last" +
+		"Write a summary of the earlier part of this conversation." + lastMessageHint + " The last" +
 		" 4 student messages, and everything after the first of them, stay in the chat word for word. Leave them out.\n" +
 		"If the conversation starts with a summary of an earlier part, include its content.\n" +
 		"Keep:\n" +
@@ -65,11 +65,11 @@ func compactionInstruction(excerpt string) string {
 
 type compactionResult struct {
 	summary *conversation.Summary
-	tokens  []llm.Usage
+	usage   []llm.Usage
 }
 
 func (c *chatRun) startCompaction(ctx context.Context, model llm.Model, result agent.Result, history []api.PyrisMessage,
-	system, summary string, tools []agent.Tool,
+	systemPrompt, summary string, tools []agent.Tool,
 ) <-chan compactionResult {
 	if model.MaxInputTokens <= 0 || result.InputTokens == 0 {
 		return nil
@@ -102,23 +102,23 @@ func (c *chatRun) startCompaction(ctx context.Context, model llm.Model, result a
 	var excerpt string
 	if last.Sender == api.LLM && conversation.FirstContent(last).Text != nil {
 		content, _ := conversation.ModelMessage(last, true)["content"].(string)
-		excerpt = pythontext.Prefix(strings.TrimSpace(excerptMarkup.ReplaceAllString(content, " ")), 150)
+		excerpt = pythontext.Prefix(strings.TrimSpace(excerptMarkupPattern.ReplaceAllString(content, " ")), 150)
 	}
 	instruction := compactionInstruction(excerpt)
-	req := llm.ChatRequest{
+	modelRequest := llm.ChatRequest{
 		Role: c.Role("chat_pipeline", "chat"), PipelineID: "IRIS_CHAT_COMPACTION", Temperature: api.Ptr(0.5),
-		Messages: conversation.ModelMessages(system, summary, history, instruction, true),
+		Messages: conversation.ModelMessages(systemPrompt, summary, history, instruction, true),
 	}
 	if len(tools) > 0 && model.SupportsToolChoice && (model.Type == "openai_chat" || model.Type == "azure_chat") {
-		req.Tools = agent.ToolSchemas(tools, model.StrictTools)
-		req.ToolChoice = "none"
+		modelRequest.Tools = agent.ToolSchemas(tools, model.StrictTools)
+		modelRequest.ToolChoice = "none"
 	}
 	finished := make(chan compactionResult, 1)
 	go func() {
-		response, err := guard.Call(ctx, func() (llm.ChatResult, error) { return c.Clients.Models.Chat(ctx, req) })
-		result := compactionResult{tokens: response.Usage}
+		summarized, err := guard.Call(ctx, func() (llm.ChatResult, error) { return c.Clients.Models.Chat(ctx, modelRequest) })
+		result := compactionResult{usage: summarized.Usage}
 		if err == nil {
-			if match := summaryBlock.FindStringSubmatch(response.Text); len(match) > 1 {
+			if match := summaryPattern.FindStringSubmatch(summarized.Text); len(match) > 1 {
 				if text := strings.TrimSpace(match[1]); text != "" {
 					result.summary = &conversation.Summary{Text: text, CoversThroughMessageID: *last.Id}
 				}

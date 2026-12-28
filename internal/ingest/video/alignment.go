@@ -13,119 +13,119 @@ import (
 	"github.com/ls1intum/Pyris/internal/llm"
 )
 
-var digits = regexp.MustCompile(`\d+`)
+var digitsPattern = regexp.MustCompile(`\d+`)
 
-func (s *Transcriber) alignVideo(ctx context.Context, p *job.Progress, settings api.PipelineExecutionSettingsDTO, path string, raw []api.TranscriptionSegmentDTO) ([]api.TranscriptionSegmentDTO, error) {
-	out := slices.Clone(raw)
-	if out == nil {
-		out = []api.TranscriptionSegmentDTO{}
+func (t *Transcriber) alignToSlides(ctx context.Context, progress *job.Progress, settings api.PipelineExecutionSettingsDTO, path string, segments []api.TranscriptionSegmentDTO) ([]api.TranscriptionSegmentDTO, error) {
+	aligned := slices.Clone(segments)
+	if aligned == nil {
+		aligned = []api.TranscriptionSegmentDTO{}
 	}
-	p.Stage("aligning-slides", 0, len(out))
-	if len(out) == 0 {
-		return out, nil
+	progress.ReportStageProgress("aligning-slides", 0, len(aligned))
+	if len(aligned) == 0 {
+		return aligned, nil
 	}
 
-	labels := make([]int, len(out))
-	checked := make([]bool, len(out))
-	progress := 0
-	probe := func(i int) error {
+	slideNumbers := make([]int, len(aligned))
+	isChecked := make([]bool, len(aligned))
+	checkedCount := 0
+	readSlideNumber := func(i int) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if checked[i] {
+		if isChecked[i] {
 			return nil
 		}
-		checked[i] = true
-		progress++
-		defer func() { p.Stage("aligning-slides", progress, len(out)) }()
-		start, end := out[i].StartTime, out[i].EndTime
-		if i+1 < len(out) {
-			end = out[i+1].StartTime
+		isChecked[i] = true
+		checkedCount++
+		defer func() { progress.ReportStageProgress("aligning-slides", checkedCount, len(aligned)) }()
+		start, end := aligned[i].StartTime, aligned[i].EndTime
+		if i+1 < len(aligned) {
+			end = aligned[i+1].StartTime
 		}
 		timestamp := max(0, start+0.2*max(0, end-start))
-		image, err := job.CommandWithin(ctx, s.Config.Transcription.ExtractAudioTimeoutSeconds, "ffmpeg", "-nostdin",
+		image, err := job.RunCommandWithin(ctx, t.Config.Transcription.ExtractAudioTimeoutSeconds, "ffmpeg", "-nostdin",
 			"-hide_banner", "-loglevel", "error", "-ss", strconv.FormatFloat(timestamp, 'f', 6, 64),
 			"-i", path, "-frames:v", "1", "-vf", "crop=iw:ih/2:0:ih/2", "-q:v", "2", "-f", "image2pipe", "-vcodec", "mjpeg", "-")
 		if err != nil || len(image) == 0 {
 			return ctx.Err()
 		}
-		answer, err := p.Chat(ctx, s.Models, llm.ChatRequest{
-			Role: job.Role(settings, job.TranscriptPipeline, "vision_chat"), PipelineID: job.TranscriptBilling, Temperature: api.Ptr(0.0),
+		answer, err := progress.AskModel(ctx, t.Models, llm.ChatRequest{
+			Role: job.ModelRole(settings, job.TranscriptPipeline, "vision_chat"), PipelineID: job.TranscriptBilling, Temperature: api.Ptr(0.0),
 			Messages: []llm.Message{
-				{"role": "system", "content": videoSlideNumberPrompt},
+				{"role": "system", "content": slideNumberPrompt},
 				llm.ImageMessage("", base64.StdEncoding.EncodeToString(image)),
 			},
 		})
 		if err == nil {
-			labels[i] = videoSlideNumber(answer)
+			slideNumbers[i] = parseSlideNumber(answer)
 		}
 		return ctx.Err()
 	}
 
 	var anchors []int
-	for i := 0; i < len(out); i += 50 {
+	for i := 0; i < len(aligned); i += 50 {
 		anchors = append(anchors, i)
 	}
-	if last := len(out) - 1; anchors[len(anchors)-1] != last {
+	if last := len(aligned) - 1; anchors[len(anchors)-1] != last {
 		anchors = append(anchors, last)
 	}
 	for _, i := range anchors {
-		if err := probe(i); err != nil {
+		if err := readSlideNumber(i); err != nil {
 			return nil, err
 		}
 	}
-	var refine func(int, int) error
-	refine = func(left, right int) error {
+	var fillBetween func(int, int) error
+	fillBetween = func(left, right int) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if right-left <= 1 {
 			return nil
 		}
-		if labels[left] > 0 && labels[left] == labels[right] {
+		if slideNumbers[left] > 0 && slideNumbers[left] == slideNumbers[right] {
 			for i := left + 1; i < right; i++ {
-				if !checked[i] {
-					checked[i] = true
-					progress++
+				if !isChecked[i] {
+					isChecked[i] = true
+					checkedCount++
 				}
-				if labels[i] == 0 {
-					labels[i] = labels[left]
+				if slideNumbers[i] == 0 {
+					slideNumbers[i] = slideNumbers[left]
 				}
 			}
-			p.Stage("aligning-slides", progress, len(out))
+			progress.ReportStageProgress("aligning-slides", checkedCount, len(aligned))
 			return nil
 		}
-		mid := left + (right-left)/2
-		if err := probe(mid); err != nil {
+		middle := left + (right-left)/2
+		if err := readSlideNumber(middle); err != nil {
 			return err
 		}
-		if err := refine(left, mid); err != nil {
+		if err := fillBetween(left, middle); err != nil {
 			return err
 		}
-		return refine(mid, right)
+		return fillBetween(middle, right)
 	}
 	for i := 1; i < len(anchors); i++ {
-		if err := refine(anchors[i-1], anchors[i]); err != nil {
+		if err := fillBetween(anchors[i-1], anchors[i]); err != nil {
 			return nil, err
 		}
 	}
-	current := -1
-	for i := range out {
-		if labels[i] != 0 {
-			current = labels[i]
+	currentSlide := -1
+	for i := range aligned {
+		if slideNumbers[i] != 0 {
+			currentSlide = slideNumbers[i]
 		}
-		out[i].SlideNumber = api.Ptr(current)
-		out[i].Text = strings.TrimSpace(out[i].Text)
+		aligned[i].SlideNumber = api.Ptr(currentSlide)
+		aligned[i].Text = strings.TrimSpace(aligned[i].Text)
 	}
-	return out, ctx.Err()
+	return aligned, ctx.Err()
 }
 
-func videoSlideNumber(text string) int {
-	cleaned := strings.ToLower(strings.TrimSpace(text))
+func parseSlideNumber(answer string) int {
+	cleaned := strings.ToLower(strings.TrimSpace(answer))
 	if strings.Contains(cleaned, "null") || strings.Contains(cleaned, "unknown") || strings.HasPrefix(cleaned, "-") {
 		return -1
 	}
-	number, err := strconv.Atoi(digits.FindString(cleaned))
+	number, err := strconv.Atoi(digitsPattern.FindString(cleaned))
 	if err != nil {
 		return 0
 	}
@@ -135,6 +135,6 @@ func videoSlideNumber(text string) int {
 	return number
 }
 
-const videoSlideNumberPrompt = "You are an AI that reads slide numbers from images of presentation slides. " +
+const slideNumberPrompt = "You are an AI that reads slide numbers from images of presentation slides. " +
 	"Respond only with the slide number as an integer, or 'null' if no slide number is visible. " +
 	"If the image does not look like a presentation slide, respond with 'null'."

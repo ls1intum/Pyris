@@ -25,25 +25,25 @@ type retryBudget struct {
 }
 
 // WithRetry shares one backoff budget across the Weaviate operations of a request.
-func WithRetry(ctx context.Context) context.Context {
+func WithRetryBudget(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(retryContextKey{}).(*retryBudget); ok {
 		return ctx
 	}
 	return context.WithValue(ctx, retryContextKey{}, &retryBudget{remaining: 8 * time.Second})
 }
 
-func retry(ctx context.Context, fn func() error) error {
-	ctx = WithRetry(ctx)
+func retry(ctx context.Context, operation func() error) error {
+	ctx = WithRetryBudget(ctx)
 	budget := ctx.Value(retryContextKey{}).(*retryBudget)
 	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := fn()
+		err := operation()
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err == nil || !transient(err) {
+		if err == nil || !isTransient(err) {
 			return err
 		}
 		maxDelay := min(4*time.Second, 250*time.Millisecond<<attempt)
@@ -71,7 +71,7 @@ func (b *retryBudget) take(delay time.Duration) bool {
 	return true
 }
 
-func transient(err error) bool {
+func isTransient(err error) bool {
 	// A search that got no answer already blocked a chat for the whole request
 	// timeout. Another attempt would do it again. Writes use HTTP and can take
 	// long while Weaviate builds its index, so they get another chance.
@@ -82,8 +82,8 @@ func transient(err error) bool {
 	if errors.As(err, &network) && network.Timeout() {
 		return true
 	}
-	if statusIs(err, http.StatusTooManyRequests) || statusIs(err, http.StatusServiceUnavailable) ||
-		statusIs(err, http.StatusBadGateway) || statusIs(err, http.StatusGatewayTimeout) {
+	if hasStatus(err, http.StatusTooManyRequests) || hasStatus(err, http.StatusServiceUnavailable) ||
+		hasStatus(err, http.StatusBadGateway) || hasStatus(err, http.StatusGatewayTimeout) {
 		return true
 	}
 	if status.Code(err) == codes.Unavailable {

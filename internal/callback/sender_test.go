@@ -20,7 +20,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/telemetry"
 )
 
-func newSender(t *testing.T, feature string, stream bool, handler func(Fields) int) *Sender {
+func newSender(t *testing.T, pipeline string, stream bool, handler func(Fields) int) *Sender {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer fixture" || !strings.HasSuffix(r.URL.Path, "/runs/unique-run/status") {
@@ -33,23 +33,23 @@ func newSender(t *testing.T, feature string, stream bool, handler func(Fields) i
 		w.WriteHeader(handler(body))
 	}))
 	t.Cleanup(server.Close)
-	s := New(t.Context(), server.Client(), feature, api.PipelineExecutionSettingsDTO{AuthenticationToken: "fixture", RunId: api.Ptr("unique-run"),
+	sender := NewSender(t.Context(), server.Client(), pipeline, api.PipelineExecutionSettingsDTO{AuthenticationToken: "fixture", RunId: api.Ptr("unique-run"),
 		ArtemisBaseUrl: server.URL, StreamResponse: &stream}, nil)
-	s.retryUnit = time.Millisecond
-	return s
+	sender.retryStep = time.Millisecond
+	return sender
 }
 
 func TestOrderedCallbacksAndBilling(t *testing.T) {
 	events := make(chan Fields, 5)
-	s := newSender(t, Chat, false, func(body Fields) int { events <- body; return 200 })
-	s.Progress(Fields{"activitySeq": 1})
-	s.Progress(Fields{"activitySeq": 2})
-	s.Flush()
-	u := llm.Usage{NumInputTokens: 10, NumOutputTokens: 5}
-	if !s.Update(Fields{"result": "reply", "final": true, "tokens": []llm.Usage{u}}) || !s.Finish(Fields{"tokens": []llm.Usage{u, u}}, nil) {
+	sender := newSender(t, PipelineChat, false, func(body Fields) int { events <- body; return 200 })
+	sender.Progress(Fields{"activitySeq": 1})
+	sender.Progress(Fields{"activitySeq": 2})
+	sender.Flush()
+	usage := llm.Usage{NumInputTokens: 10, NumOutputTokens: 5}
+	if !sender.Update(Fields{"result": "reply", "final": true, "tokens": []llm.Usage{usage}}) || !sender.Finish(Fields{"tokens": []llm.Usage{usage, usage}}, nil) {
 		t.Fatal("delivery failed")
 	}
-	if s.Update(Fields{}) || s.Finish(nil, errors.New("second")) {
+	if sender.Update(Fields{}) || sender.Finish(nil, errors.New("second")) {
 		t.Fatal("sent a frame after terminal delivery")
 	}
 	if len(events) != 4 {
@@ -71,7 +71,7 @@ func TestOrderedCallbacksAndBilling(t *testing.T) {
 
 func TestUndeliveredAnswerCarriedToTerminal(t *testing.T) {
 	var attempts atomic.Int32
-	s := newSender(t, Chat, false, func(body Fields) int {
+	sender := newSender(t, PipelineChat, false, func(body Fields) int {
 		if body["result"] != "pending" || body["final"] != true {
 			t.Error("lost result")
 		}
@@ -83,17 +83,17 @@ func TestUndeliveredAnswerCarriedToTerminal(t *testing.T) {
 		}
 		return 200
 	})
-	if s.Update(Fields{"result": "pending", "final": true, "tokens": []llm.Usage{{NumInputTokens: 3}}}) || !s.Finish(nil, nil) || attempts.Load() != 5 {
+	if sender.Update(Fields{"result": "pending", "final": true, "tokens": []llm.Usage{{NumInputTokens: 3}}}) || !sender.Finish(nil, nil) || attempts.Load() != 5 {
 		t.Fatalf("unexpected retries: %d", attempts.Load())
 	}
 }
 
 func TestIngestionStickyStagesAndSafeFailure(t *testing.T) {
 	frames := make(chan Fields, 4)
-	s := newSender(t, Ingestion, false, func(body Fields) int { frames <- body; return 200 })
-	s.Update(Fields{"result": "checkpoint", "displayPageNumbers": []int{1}, "stageName": "slides", "stageProgress": 2, "stageTotal": 3})
-	s.Progress(Fields{})
-	s.Finish(nil, Failure("VECTOR_STORE_WRITE_FAILED", "Unable to index.", errors.New("sensitive provider response")))
+	sender := newSender(t, PipelineIngestion, false, func(body Fields) int { frames <- body; return 200 })
+	sender.Update(Fields{"result": "checkpoint", "displayPageNumbers": []int{1}, "stageName": "slides", "stageProgress": 2, "stageTotal": 3})
+	sender.Progress(Fields{})
+	sender.Finish(nil, Failure("VECTOR_STORE_WRITE_FAILED", "Unable to index.", errors.New("sensitive provider response")))
 	first, second, third := <-frames, <-frames, <-frames
 	if first["result"] != "checkpoint" || second["result"] != nil || third["displayPageNumbers"] != nil || third["stageName"] != "slides" || third["stageProgress"] != float64(2) {
 		t.Error("incorrect stage lifecycle")
@@ -105,7 +105,7 @@ func TestIngestionStickyStagesAndSafeFailure(t *testing.T) {
 
 func TestPartialResetAndStop(t *testing.T) {
 	events := make(chan Fields, 10)
-	s := newSender(t, Chat, true, func(frame Fields) int { events <- frame; return 200 })
+	sender := newSender(t, PipelineChat, true, func(frame Fields) int { events <- frame; return 200 })
 	next := func() Fields {
 		select {
 		case frame := <-events:
@@ -115,18 +115,18 @@ func TestPartialResetAndStop(t *testing.T) {
 			return nil
 		}
 	}
-	s.Delta("ab", nil)
-	s.Delta("c", nil)
+	sender.AppendDraft("ab", nil)
+	sender.AppendDraft("c", nil)
 	if frame := next(); frame["partialResult"] != "abc" || frame["partialSeq"] != float64(1) {
 		t.Fatalf("invalid draft %v", frame)
 	}
-	s.ResetDelta()
+	sender.ResetDraft()
 	if frame := next(); frame["partialResult"] != "" || frame["partialSeq"] != float64(2) {
 		t.Fatalf("stale draft %v", frame)
 	}
-	s.Update(Fields{"result": "answer", "final": true})
-	s.Delta("late", nil)
-	s.Finish(nil, nil)
+	sender.Update(Fields{"result": "answer", "final": true})
+	sender.AppendDraft("late", nil)
+	sender.Finish(nil, nil)
 	if next()["result"] != "answer" || next()["runState"] != "FINISHED" || len(events) != 0 {
 		t.Fatal("partial overtook final answer")
 	}
@@ -137,19 +137,19 @@ func TestPartialResetAndStop(t *testing.T) {
 func TestDraftIsCleanedOnlyWhenSent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		events := make(draftRecorder, 10)
-		s := New(t.Context(), &http.Client{Transport: events}, Chat, api.PipelineExecutionSettingsDTO{
+		sender := NewSender(t.Context(), &http.Client{Transport: events}, PipelineChat, api.PipelineExecutionSettingsDTO{
 			ArtemisBaseUrl: "http://artemis.test", StreamResponse: api.Ptr(true),
 		}, nil)
 		cleaned := 0
 		for range 5000 {
-			s.Delta("a[src:1]", func(text string) string { cleaned++; return strings.ReplaceAll(text, "[src:1]", "") })
+			sender.AppendDraft("a[src:1]", func(text string) string { cleaned++; return strings.ReplaceAll(text, "[src:1]", "") })
 		}
 		time.Sleep(50 * time.Millisecond)
 		synctest.Wait()
 		if draft := <-events; draft["partialResult"] != strings.Repeat("a", 5000) || cleaned != 1 {
 			t.Errorf("cleaned %d times: %.20v", cleaned, draft["partialResult"])
 		}
-		s.Finish(nil, nil)
+		sender.Finish(nil, nil)
 	})
 }
 
@@ -163,8 +163,8 @@ func TestCommandAndLegacyCallback(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	sender := New(t.Context(), server.Client(), Chat, api.PipelineExecutionSettingsDTO{AuthenticationToken: "credential", ArtemisBaseUrl: server.URL + "/"}, nil)
-	if applied, err := sender.Command(Fields{"type": "pointOut"}); err != nil || !applied {
+	sender := NewSender(t.Context(), server.Client(), PipelineChat, api.PipelineExecutionSettingsDTO{AuthenticationToken: "credential", ArtemisBaseUrl: server.URL + "/"}, nil)
+	if applied, err := sender.SendCommand(Fields{"type": "pointOut"}); err != nil || !applied {
 		t.Fatal("command result missing")
 	}
 	if !sender.Finish(nil, nil) {
@@ -174,7 +174,7 @@ func TestCommandAndLegacyCallback(t *testing.T) {
 
 func TestRevocationAndPanics(t *testing.T) {
 	var calls atomic.Int32
-	s := newSender(t, "struggle-intervention", false, func(frame Fields) int {
+	failing := newSender(t, "struggle-intervention", false, func(frame Fields) int {
 		if frame["runState"] != "FAILED" || frame["error"].(Fields)["message"] != "Fatal error." {
 			t.Error("panic leaked")
 		}
@@ -183,16 +183,16 @@ func TestRevocationAndPanics(t *testing.T) {
 		}
 		return 200
 	})
-	if Execute(t.Context(), s, func() (Fields, error) { panic("sensitive") }) == nil || calls.Load() != 2 {
+	if Execute(t.Context(), failing, func() (Fields, error) { panic("sensitive") }) == nil || calls.Load() != 2 {
 		t.Fatal("terminal decision wasn't retried")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	sender := New(ctx, http.DefaultClient, Ingestion, api.PipelineExecutionSettingsDTO{}, nil)
+	sender := NewSender(ctx, http.DefaultClient, PipelineIngestion, api.PipelineExecutionSettingsDTO{}, nil)
 	cancel()
 	if sender.Finish(nil, nil) {
 		t.Error("canceled job acknowledged")
 	}
-	<-sender.done
+	<-sender.stopped
 }
 
 func TestFailureIsLoggedWithItsCause(t *testing.T) {
@@ -201,16 +201,16 @@ func TestFailureIsLoggedWithItsCause(t *testing.T) {
 	slog.SetDefault(telemetry.NewLogger(&log))
 	defer slog.SetDefault(previous)
 
-	ctx, finish := telemetry.Start(t.Context(), Ingestion, "secret-run")
-	s := newSender(t, Ingestion, false, func(frame Fields) int {
+	ctx, finish := telemetry.StartRun(t.Context(), PipelineIngestion, "secret-run")
+	sender := newSender(t, PipelineIngestion, false, func(frame Fields) int {
 		if frame["error"].(Fields)["message"] != "Could not read the video." {
 			t.Error("the cause reached Artemis")
 		}
 		return 403
 	})
-	s.id = new(17)
+	sender.contentID = new(17)
 	cause := Failure("", "Could not read the video.", Failure("", "Download failed.", errors.New("GET https://video.test/a.m3u8?jwt=secret-token: 404")))
-	finish(Execute(ctx, s, func() (Fields, error) { return nil, cause }))
+	finish(Execute(ctx, sender, func() (Fields, error) { return nil, cause }))
 	for _, want := range []string{
 		"level=ERROR", "pipeline=ingestion", "run=run-", "id=17",
 		"Could not read the video: Download failed: GET https://video.test/a.m3u8?... 404",
@@ -239,30 +239,30 @@ func (r draftRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // Use virtual time so the timing assertions also hold on a busy CI runner.
 func TestDraftPacing(t *testing.T) {
-	for _, feature := range []string{Chat, GlobalSearch} {
-		t.Run(feature, func(t *testing.T) {
+	for _, pipeline := range []string{PipelineChat, PipelineGlobalSearch} {
+		t.Run(pipeline, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				events := make(draftRecorder, 10)
-				requireDraft := func(seq float64, text string) {
+				requireDraft := func(sequence float64, text string) {
 					t.Helper()
 					synctest.Wait()
 					if len(events) != 1 {
 						t.Fatalf("expected one draft, got %d", len(events))
 					}
-					if draft := <-events; draft["partialSeq"] != seq || draft["partialResult"] != text {
-						t.Fatalf("expected draft %.0f %q, got %v", seq, text, draft)
+					if draft := <-events; draft["partialSeq"] != sequence || draft["partialResult"] != text {
+						t.Fatalf("expected draft %.0f %q, got %v", sequence, text, draft)
 					}
 				}
-				s := New(t.Context(), &http.Client{Transport: events}, feature, api.PipelineExecutionSettingsDTO{
+				sender := NewSender(t.Context(), &http.Client{Transport: events}, pipeline, api.PipelineExecutionSettingsDTO{
 					ArtemisBaseUrl: "http://artemis.test", AuthenticationToken: "fixture", StreamResponse: api.Ptr(true),
 				}, nil)
 				// The provider can take seconds to start. Measure from the first text.
 				time.Sleep(2 * time.Second)
-				s.Delta("A", nil)
-				s.Delta("B", nil)
+				sender.AppendDraft("A", nil)
+				sender.AppendDraft("B", nil)
 				time.Sleep(50 * time.Millisecond)
 				requireDraft(1, "AB")
-				s.Delta("C", nil)
+				sender.AppendDraft("C", nil)
 				time.Sleep(250 * time.Millisecond)
 				synctest.Wait()
 				if len(events) != 0 {
@@ -270,7 +270,7 @@ func TestDraftPacing(t *testing.T) {
 				}
 				time.Sleep(100 * time.Millisecond)
 				requireDraft(2, "ABC")
-				if !s.Finish(nil, nil) {
+				if !sender.Finish(nil, nil) {
 					t.Fatal("missing completion")
 				}
 			})

@@ -17,22 +17,22 @@ import (
 
 const competencyBilling = "IRIS_COMPETENCY_GENERATION"
 
-func (s *Service) ExtractCompetencies(ctx context.Context, dto api.CompetencyExtractionPipelineExecutionDTO, cb callback.Reporter) (callback.Fields, error) {
-	r := agent.Run{Clients: (*agent.Clients)(s), Reporter: cb, Settings: dto.Execution.Settings}
-	maxN := 10
-	if dto.MaxN != nil {
-		maxN = *dto.MaxN
+func (s *Service) ExtractCompetencies(ctx context.Context, request api.CompetencyExtractionPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
+	run := agent.Run{Clients: (*agent.Clients)(s), Reporter: reporter, Settings: request.Execution.Settings}
+	maxCount := 10
+	if request.MaxN != nil {
+		maxCount = *request.MaxN
 	}
-	options := api.Value(dto.TaxonomyOptions)
-	if dto.CourseDescription == "" || len(options) == 0 || maxN <= 0 {
-		return r.Failed(ctx, "Fatal error.", errors.New("course description, taxonomy options and a positive maxN are required"))
+	taxonomyOptions := api.Value(request.TaxonomyOptions)
+	if request.CourseDescription == "" || len(taxonomyOptions) == 0 || maxCount <= 0 {
+		return run.Failed(ctx, "Fatal error.", errors.New("course description, taxonomy options and a positive maxN are required"))
 	}
-	taxonomies := make([]string, len(options))
-	for i, taxonomy := range options {
+	taxonomies := make([]string, len(taxonomyOptions))
+	for i, taxonomy := range taxonomyOptions {
 		taxonomies[i] = string(taxonomy)
 	}
 	var current string
-	if competencies := api.Value(dto.CurrentCompetencies); len(competencies) > 0 {
+	if competencies := api.Value(request.CurrentCompetencies); len(competencies) > 0 {
 		lines := make([]string, len(competencies))
 		for i, competency := range competencies {
 			lines[i] = fmt.Sprintf("{\n    \"title\": %s,\n    \"description\": %s,\n    \"taxonomy\": %s\n}",
@@ -42,28 +42,28 @@ func (s *Service) ExtractCompetencies(ctx context.Context, dto api.CompetencyExt
 			"\nDo not repeat these competencies.\n"
 	}
 	prompt := prompts.Render("competency_extraction", prompts.Data{
-		"taxonomy_list": strings.Join(taxonomies, ", "), "course_description": dto.CourseDescription,
-		"max_n": maxN, "current_competencies": current,
+		"taxonomy_list": strings.Join(taxonomies, ", "), "course_description": request.CourseDescription,
+		"max_n": maxCount, "current_competencies": current,
 	})
-	result, err := r.Chat(ctx, llm.ChatRequest{
-		Role: r.Role("competency_extraction_pipeline", "chat"), PipelineID: competencyBilling,
+	result, err := run.Chat(ctx, llm.ChatRequest{
+		Role: run.Role("competency_extraction_pipeline", "chat"), PipelineID: competencyBilling,
 		Messages: []llm.Message{llm.TextMessage("system", prompt)}, Temperature: api.Ptr(0.4),
 	})
 	if err != nil {
-		return r.Failed(ctx, "Fatal error.", err)
+		return run.Failed(ctx, "Fatal error.", err)
 	}
-	return r.Complete(callback.Fields{"result": parseCompetencies(result.Text, maxN)}), nil
+	return run.WithUsage(callback.Fields{"result": parseCompetencies(result.Text, maxCount)}), nil
 }
 
-func parseCompetencies(text string, maxN int) []api.Competency {
-	results := []api.Competency{}
-	for len(results) < maxN {
+func parseCompetencies(text string, maxCount int) []api.Competency {
+	competencies := []api.Competency{}
+	for len(competencies) < maxCount {
 		start := strings.IndexByte(text, '{')
 		if start < 0 {
 			break
 		}
 		text = text[start:]
-		object, rest := modeltext.LooseObject(text)
+		object, rest := modeltext.CutObject(text)
 		var competency struct {
 			Title       *string
 			Description *string
@@ -77,10 +77,10 @@ func parseCompetencies(text string, maxN int) []api.Competency {
 		// The prompt asks for short titles and the chosen taxonomies. A result
 		// that misses this is still useful, because an instructor reviews it.
 		if competency.Title != nil && competency.Description != nil && competency.Taxonomy.Valid() {
-			results = append(results, api.Competency{
+			competencies = append(competencies, api.Competency{
 				Title: *competency.Title, Description: *competency.Description, Taxonomy: competency.Taxonomy,
 			})
 		}
 	}
-	return results
+	return competencies
 }

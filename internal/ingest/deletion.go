@@ -11,21 +11,21 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-func (s *Service) DeleteLectures(ctx context.Context, dto api.LecturesDeletionExecutionDto, cb callback.Reporter) (callback.Fields, error) {
-	cb.Progress(nil)
-	ctx = vector.WithRetry(ctx)
-	if err := s.db.Ensure(ctx); err != nil {
+func (s *Service) DeleteLectures(ctx context.Context, request api.LecturesDeletionExecutionDto, reporter callback.Reporter) (callback.Fields, error) {
+	reporter.Progress(nil)
+	ctx = vector.WithRetryBudget(ctx)
+	if err := s.db.EnsureSchema(ctx); err != nil {
 		return nil, job.Failure(ctx, job.PurgeFailed, "Could not prepare the lecture index.", err)
 	}
 	var failures []error
-	for _, unit := range dto.PyrisLectureUnits {
-		key := courseindex.UnitOwner(dto.Settings.ArtemisBaseUrl, unit)
-		release, err := s.locks.acquire(ctx, key)
+	for _, unit := range request.PyrisLectureUnits {
+		owner := courseindex.UnitOwner(request.Settings.ArtemisBaseUrl, unit)
+		release, err := s.locks.acquire(ctx, owner)
 		if err != nil {
 			return nil, err
 		}
 		for _, collection := range []string{vector.Lectures, vector.LectureTranscriptions, vector.LectureUnitSegments, vector.LectureUnits} {
-			if err := s.index().Purge(ctx, collection, key, nil); err != nil {
+			if err := s.index().Purge(ctx, collection, owner, nil); err != nil {
 				failures = append(failures, err)
 			}
 		}

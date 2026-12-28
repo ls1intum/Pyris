@@ -10,7 +10,7 @@ import (
 )
 
 func TestDockerWeaviate(t *testing.T) {
-	client := New(dialect(t), nil)
+	client := New(testDatabase(t), nil)
 	t.Cleanup(func() { _ = client.Close() })
 	for _, schema := range schemas {
 		deleteSchema(t, client, schema.Class)
@@ -18,7 +18,7 @@ func TestDockerWeaviate(t *testing.T) {
 	// Old version: unnamed vector, word-tokenized URL and several missing properties.
 	legacy := map[string]any{
 		"class": Lectures, "vectorizer": "none",
-		"properties": []schemaProperty{courseID, lectureID, unitID, baseURL, searchable("page_text_content", "")},
+		"properties": []schemaProperty{courseID, lectureID, unitID, baseURL, searchableText("page_text_content", "")},
 	}
 	if err := client.request(t.Context(), http.MethodPost, "/v1/schema", legacy, nil); err != nil {
 		t.Fatal(err)
@@ -40,14 +40,14 @@ func TestDockerWeaviate(t *testing.T) {
 		}
 	}
 
-	if err := client.Ensure(t.Context()); err != nil {
+	if err := client.EnsureSchema(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
-	for !client.InstanceExact(Lectures) && time.Now().Before(deadline) {
+	for !client.HasExactBaseURLs(Lectures) && time.Now().Before(deadline) {
 		time.Sleep(25 * time.Millisecond)
 	}
-	if !client.InstanceExact(Lectures) || !client.FAQBaseURLExact() {
+	if !client.HasExactBaseURLs(Lectures) || !client.HasExactFAQBaseURLs() {
 		t.Fatal("field-tokenized URL indexes were not enabled")
 	}
 	row, err := client.Get(t.Context(), Lectures, oldID)
@@ -64,7 +64,7 @@ func TestDockerWeaviate(t *testing.T) {
 	if err != nil || len(found) != 1 || found[0].ID != oldID || found[0].Properties["course_id"] != course {
 		t.Fatalf("legacy hybrid query = %#v, %v", found, err)
 	}
-	grouped, err := client.GroupInts(t.Context(), Lectures, "lecture_unit_id", query.Filter, 10)
+	grouped, err := client.DistinctInts(t.Context(), Lectures, "lecture_unit_id", query.Filter, 10)
 	if err != nil || len(grouped) != 1 || grouped[0] != unit {
 		t.Fatalf("integer aggregation = %#v, %v", grouped, err)
 	}
@@ -98,12 +98,12 @@ func TestDockerWeaviate(t *testing.T) {
 	if err != nil || deleted != 1 {
 		t.Fatalf("scoped batch delete = %d, %v", deleted, err)
 	}
-	live, err := client.Confirm(t.Context(), FAQs, faqs, 2)
+	live, err := client.ConfirmStored(t.Context(), FAQs, faqs, 2)
 	if err != nil || len(live) != 1 || live[0].ID != faq1 {
 		t.Fatalf("object-store-confirmed FAQs = %#v, %v", live, err)
 	}
 	deleteSchema(t, client, FAQs)
-	if err := client.EnsureFAQs(t.Context()); err != nil {
+	if err := client.EnsureFAQCollection(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.Write(t.Context(), FAQs, objects[:1]); err != nil {
@@ -140,7 +140,7 @@ func TestDockerWeaviate(t *testing.T) {
 func deleteSchema(t *testing.T, client *Client, collection string) {
 	t.Helper()
 	err := client.request(t.Context(), http.MethodDelete, "/v1/schema/"+collection, nil, nil)
-	if err != nil && !statusIs(err, http.StatusNotFound) {
+	if err != nil && !hasStatus(err, http.StatusNotFound) {
 		t.Fatal(err)
 	}
 }

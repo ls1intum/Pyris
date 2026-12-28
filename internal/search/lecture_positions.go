@@ -9,7 +9,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-func (s *Service) ContextContent(ctx context.Context, scope material.Scope, pages []material.SlidePosition, timestamps []material.VideoPosition) (material.LectureContent, error) {
+func (s *Service) ContentAt(ctx context.Context, scope material.Scope, pages []material.SlidePosition, timestamps []material.VideoPosition) (material.LectureContent, error) {
 	if !scope.Valid() || len(pages)+len(timestamps) == 0 {
 		return material.LectureContent{}, nil
 	}
@@ -38,7 +38,7 @@ func (s *Service) ContextContent(ctx context.Context, scope material.Scope, page
 	var chunks, transcripts []vector.Hit
 	group, fetchCtx := guard.WithContext(ctx)
 	group.Go(func() error {
-		rows, err := s.fetchPositions(fetchCtx, scope, vector.Lectures, material.SlideProperties, pageFilters)
+		rows, err := s.rowsAt(fetchCtx, scope, vector.Lectures, material.SlideProperties, pageFilters)
 		for _, row := range rows {
 			page := material.Number(row.Properties, "page_number")
 			unit, ok := row.Properties["lecture_unit_id"].(int)
@@ -49,7 +49,7 @@ func (s *Service) ContextContent(ctx context.Context, scope material.Scope, page
 		return err
 	})
 	group.Go(func() error {
-		rows, err := s.fetchPositions(fetchCtx, scope, vector.LectureTranscriptions, material.TranscriptionProperties, timeFilters)
+		rows, err := s.rowsAt(fetchCtx, scope, vector.LectureTranscriptions, material.TranscriptionProperties, timeFilters)
 		for _, row := range rows {
 			unit, _ := row.Properties["lecture_unit_id"].(int)
 			start, hasStart := row.Properties["segment_start_time"].(float64)
@@ -66,10 +66,10 @@ func (s *Service) ContextContent(ctx context.Context, scope material.Scope, page
 	if err := group.Wait(); err != nil {
 		return material.LectureContent{}, err
 	}
-	cache := lectureMetadata{
+	cache := unitCache{
 		units: make(map[material.UnitKey]vector.Hit), slidePages: make(map[material.PageKey][]vector.Hit), checkedSlides: make(map[material.PageKey]bool),
 	}
-	if err := s.fillLectureMetadata(ctx, scope.BaseURL, &cache, material.UnitsOf(scope.BaseURL, chunks, transcripts), transcripts); err != nil {
+	if err := s.loadUnits(ctx, scope.BaseURL, &cache, material.UnitsOf(scope.BaseURL, chunks, transcripts), transcripts); err != nil {
 		return material.LectureContent{}, err
 	}
 	result := material.LectureContent{}
@@ -86,13 +86,13 @@ func (s *Service) ContextContent(ctx context.Context, scope material.Scope, page
 	return result, nil
 }
 
-func (s *Service) fetchPositions(ctx context.Context, scope material.Scope, collection string, props []string, positions []vector.Filter) ([]vector.Hit, error) {
+func (s *Service) rowsAt(ctx context.Context, scope material.Scope, collection string, properties []string, positions []vector.Filter) ([]vector.Hit, error) {
 	if len(positions) == 0 {
 		return nil, nil
 	}
 	hits, err := s.db.Search(ctx, collection, vector.Query{
 		Filter:     vector.And(s.scopeFilter(collection, scope), vector.Or(positions...)),
-		Properties: props, Limit: retrievalCeiling,
+		Properties: properties, Limit: maxSearchRows,
 	})
 	if err != nil {
 		return nil, err
@@ -106,7 +106,7 @@ func (s *Service) fetchPositions(ctx context.Context, scope material.Scope, coll
 	return owned, nil
 }
 
-func (s *Service) expandLectureSegments(ctx context.Context, scope material.Scope, now time.Time, cache *lectureMetadata, segments []material.Passage, withTranscripts bool) ([]material.Passage, []material.Passage, error) {
+func (s *Service) sourcesOfSummaries(ctx context.Context, scope material.Scope, now time.Time, cache *unitCache, segments []material.Passage, withTranscripts bool) ([]material.Passage, []material.Passage, error) {
 	var slides, transcripts []vector.Hit
 	slideKeys := make([]material.PageKey, 0, len(segments))
 	transcriptKeys := make([]material.PageKey, 0, len(segments))
@@ -122,23 +122,23 @@ func (s *Service) expandLectureSegments(ctx context.Context, scope material.Scop
 	}
 	group, fetchCtx := guard.WithContext(ctx)
 	group.Go(func() error {
-		rows, err := s.fetchPositions(fetchCtx, scope, vector.Lectures, material.SlideProperties, pageFilters(slideKeys))
+		rows, err := s.rowsAt(fetchCtx, scope, vector.Lectures, material.SlideProperties, pageFilters(slideKeys))
 		slides = rows
 		return err
 	})
 	group.Go(func() error {
-		rows, err := s.fetchPositions(fetchCtx, scope, vector.LectureTranscriptions, material.TranscriptionProperties, pageFilters(transcriptKeys))
+		rows, err := s.rowsAt(fetchCtx, scope, vector.LectureTranscriptions, material.TranscriptionProperties, pageFilters(transcriptKeys))
 		transcripts = rows
 		return err
 	})
 	if err := group.Wait(); err != nil {
 		return nil, nil, err
 	}
-	if err := s.fillLectureMetadata(ctx, scope.BaseURL, cache, nil, transcripts); err != nil {
+	if err := s.loadUnits(ctx, scope.BaseURL, cache, nil, transcripts); err != nil {
 		return nil, nil, err
 	}
-	return cache.visiblePositions(slides, vector.Lectures, now, slideKeys),
-		cache.visiblePositions(transcripts, vector.LectureTranscriptions, now, transcriptKeys), nil
+	return cache.visiblePassagesAt(slides, vector.Lectures, now, slideKeys),
+		cache.visiblePassagesAt(transcripts, vector.LectureTranscriptions, now, transcriptKeys), nil
 }
 
 func pageFilters(keys []material.PageKey) []vector.Filter {

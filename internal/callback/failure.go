@@ -9,8 +9,9 @@ import (
 // A failure carries the safe, stable code and message to return to Artemis.
 // Provider errors can contain prompts or secrets and are never forwarded.
 type failure struct {
-	code, message string
-	cause         error
+	code    string
+	message string
+	cause   error
 }
 
 func Failure(code, publicMessage string, cause error) error {
@@ -28,11 +29,11 @@ var urlQuery = regexp.MustCompile(`(https?://[^\s"'?]+)\?[^\s"']+`)
 func RedactURLs(text string) string { return urlQuery.ReplaceAllString(text, "$1?...") }
 
 // describe adds the causes that a failure hides from Artemis.
-func describe(err error) string {
+func logText(err error) string {
 	text := err.Error()
-	var f *failure
-	for errors.As(err, &f) && f.cause != nil {
-		err = f.cause
+	var known *failure
+	for errors.As(err, &known) && known.cause != nil {
+		err = known.cause
 		text = strings.TrimSuffix(text, ".") + ": " + err.Error()
 	}
 	return RedactURLs(text)

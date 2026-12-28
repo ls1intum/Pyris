@@ -40,23 +40,23 @@ type nativeModel struct {
 	meanPool  bool
 }
 
-func openModel(dir, library string) (model, error) {
-	modelPath, err := findONNXFile(dir)
+func openModel(modelDir, runtimeLibrary string) (model, error) {
+	modelPath, err := findONNXFile(modelDir)
 	if err != nil {
 		return nil, err
 	}
 	var head logisticHead
-	if err := readJSON(filepath.Join(dir, "model_head.json"), &head); err != nil {
+	if err := readJSON(filepath.Join(modelDir, "model_head.json"), &head); err != nil {
 		return nil, err
 	}
 	if len(head.Coefficients) == 0 || len(head.Classes) != 2 || head.Classes[0] != 0 || head.Classes[1] != 1 {
 		return nil, errors.New("invalid intent classification head")
 	}
 	pooling := poolingConfig{Mean: true}
-	if err := readJSON(filepath.Join(dir, "pooling_config.json"), &pooling); err != nil {
+	if err := readJSON(filepath.Join(modelDir, "pooling_config.json"), &pooling); err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "tokenizer.json"))
+	data, err := os.ReadFile(filepath.Join(modelDir, "tokenizer.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +64,7 @@ func openModel(dir, library string) (model, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open intent tokenizer: %w", err)
 	}
-	session, err := openSession(modelPath, library)
+	session, err := openSession(modelPath, runtimeLibrary)
 	if err != nil {
 		_ = tokenizer.Close()
 		return nil, err
@@ -109,26 +109,26 @@ func findONNXFile(dir string) (string, error) {
 	return filepath.Join(dir, first), nil
 }
 
-func readJSON(path string, dst any) error {
+func readJSON(path string, target any) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal(data, dst); err != nil {
+	if err := json.Unmarshal(data, target); err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
 	return nil
 }
 
-func openSession(modelPath, library string) (*ort.Session, error) {
+func openSession(modelPath, runtimeLibrary string) (*ort.Session, error) {
 	runtimeMu.Lock()
 	if os.Getenv("ORT_DISABLE_TELEMETRY") == "" {
 		// Native telemetry can start during initialization, before the C API
 		// offers a chance to disable it.
 		_ = os.Setenv("ORT_DISABLE_TELEMETRY", "1")
 	}
-	if library != "" {
-		ort.SetSharedLibraryPath(library)
+	if runtimeLibrary != "" {
+		ort.SetSharedLibraryPath(runtimeLibrary)
 	}
 	err := ort.Init()
 	if err == nil {
@@ -138,18 +138,18 @@ func openSession(modelPath, library string) (*ort.Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts, err := ort.NewSessionOptions()
+	options, err := ort.NewSessionOptions()
 	if err != nil {
 		return nil, err
 	}
-	defer opts.Close()
-	if err := opts.SetIntraOpNumThreads(4); err != nil {
+	defer options.Close()
+	if err := options.SetIntraOpNumThreads(4); err != nil {
 		return nil, err
 	}
-	if err := opts.SetGraphOptimizationLevel(ort.GraphOptimizationLevelAll); err != nil {
+	if err := options.SetGraphOptimizationLevel(ort.GraphOptimizationLevelAll); err != nil {
 		return nil, err
 	}
-	return ort.NewSession(modelPath, opts)
+	return ort.NewSession(modelPath, options)
 }
 
 func (m *nativeModel) encode(query string) (ids, mask []int64, err error) {

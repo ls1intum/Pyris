@@ -24,31 +24,31 @@ func lostConnection(err error) error {
 	return transientError{fmt.Errorf("model provider connection failed: %w", err)}
 }
 
-func retryAfter(h http.Header) time.Duration {
+func retryAfter(header http.Header) time.Duration {
 	for _, field := range []string{"Retry-After-Ms", "Retry-After"} {
-		raw := h.Get(field)
+		raw := header.Get(field)
 		if raw == "" {
 			continue
 		}
-		if v, err := strconv.ParseFloat(raw, 64); err == nil && !math.IsNaN(v) {
+		if seconds, err := strconv.ParseFloat(raw, 64); err == nil && !math.IsNaN(seconds) {
 			if field == "Retry-After-Ms" {
-				v /= 1000
+				seconds /= 1000
 			}
-			if v > 30 {
+			if seconds > 30 {
 				return 31 * time.Second
 			}
-			return time.Duration(max(0, v) * float64(time.Second))
+			return time.Duration(max(0, seconds) * float64(time.Second))
 		}
 		if field == "Retry-After" {
-			if t, err := http.ParseTime(raw); err == nil {
-				return max(0, time.Until(t))
+			if date, err := http.ParseTime(raw); err == nil {
+				return max(0, time.Until(date))
 			}
 		}
 	}
 	return -1
 }
 
-func (r request) retryDelay(err error, attempt int) (time.Duration, bool) {
+func (r providerRequest) retryDelay(err error, attempt int) (time.Duration, bool) {
 	var status *HTTPError
 	var transient transientError
 	if errors.As(err, &status) {
@@ -59,14 +59,14 @@ func (r request) retryDelay(err error, attempt int) (time.Duration, bool) {
 				return 0, false
 			}
 		}
-		if status.retryAfter >= 0 && r.pause == 0 {
+		if status.retryAfter >= 0 && r.pauseStep == 0 {
 			return status.retryAfter, status.retryAfter <= 30*time.Second
 		}
 	} else if !errors.As(err, &transient) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return 0, false
 	}
-	if r.pause > 0 {
-		return r.pause * time.Duration(attempt+1), true
+	if r.pauseStep > 0 {
+		return r.pauseStep * time.Duration(attempt+1), true
 	}
 	ceiling := time.Second << min(attempt, 4)
 	return ceiling/2 + rand.N(ceiling/2), true

@@ -5,9 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ls1intum/Pyris/internal/pythontext"
-
 	"github.com/ls1intum/Pyris/internal/callback"
+	"github.com/ls1intum/Pyris/internal/pythontext"
 )
 
 type Activity struct {
@@ -21,67 +20,67 @@ type Activity struct {
 }
 
 type ActivityTracker struct {
-	Reporter   callback.Reporter
-	Activities []Activity
-	started    []time.Time
-	Sequence   int
-	assigned   int
+	Reporter      callback.Reporter
+	Activities    []Activity
+	started       []time.Time
+	Sequence      int
+	assignedCount int
 }
 
 func (a *ActivityTracker) start(kind, name, detail string) int {
 	if a == nil {
 		return -1
 	}
-	handle := len(a.Activities)
+	index := len(a.Activities)
 	a.Activities = append(a.Activities, Activity{
-		ID: "act-" + strconv.Itoa(handle+1), Kind: kind, Name: name, State: "RUNNING", Detail: detail,
+		ID: "act-" + strconv.Itoa(index+1), Kind: kind, Name: name, State: "RUNNING", Detail: detail,
 	})
 	a.started = append(a.started, time.Now())
-	a.progress()
-	return handle
+	a.report()
+	return index
 }
 
-func (a *ActivityTracker) finish(handle int, state, result string) {
-	if a == nil || handle < 0 {
+func (a *ActivityTracker) finish(index int, state, result string) {
+	if a == nil || index < 0 {
 		return
 	}
-	item := &a.Activities[handle]
-	duration := time.Since(a.started[handle]).Milliseconds()
-	item.State, item.Result, item.DurationMillis = state, result, &duration
-	a.progress()
+	activity := &a.Activities[index]
+	duration := time.Since(a.started[index]).Milliseconds()
+	activity.State, activity.Result, activity.DurationMillis = state, result, &duration
+	a.report()
 }
 
-func (a *ActivityTracker) progress() {
+func (a *ActivityTracker) report() {
 	a.Sequence++
 	a.Reporter.Progress(callback.Fields{"activities": append([]Activity{}, a.Activities...), "activitySeq": a.Sequence})
 }
 
 func (a *ActivityTracker) ToolActivities() []Activity {
-	items := make([]Activity, 0, len(a.Activities))
-	for _, item := range a.Activities {
-		if item.Kind == "TOOL" {
-			items = append(items, item)
+	toolActivities := make([]Activity, 0, len(a.Activities))
+	for _, activity := range a.Activities {
+		if activity.Kind == "TOOL" {
+			toolActivities = append(toolActivities, activity)
 		}
 	}
-	return items
+	return toolActivities
 }
 
 func (a *ActivityTracker) NextToolActivities() []Activity {
-	items := make([]Activity, 0, len(a.Activities)-a.assigned)
-	for _, item := range a.Activities[a.assigned:] {
-		if item.Kind == "TOOL" {
-			items = append(items, item)
+	toolActivities := make([]Activity, 0, len(a.Activities)-a.assignedCount)
+	for _, activity := range a.Activities[a.assignedCount:] {
+		if activity.Kind == "TOOL" {
+			toolActivities = append(toolActivities, activity)
 		}
 	}
-	a.assigned = len(a.Activities)
-	return items
+	a.assignedCount = len(a.Activities)
+	return toolActivities
 }
 
-func toolDetail(name string, args Arguments) string {
+func toolDetail(name string, arguments Arguments) string {
 	switch name {
 	case "lecture_content_retrieval", "faq_content_retrieval":
 		for _, field := range []string{"query", "student_query", "input"} {
-			if text, ok := args[field].(string); ok {
+			if text, ok := arguments[field].(string); ok {
 				return pythontext.Prefix(strings.TrimSpace(text), 120)
 			}
 		}
@@ -89,7 +88,7 @@ func toolDetail(name string, args Arguments) string {
 	return ""
 }
 
-func toolResult(name, text string) string {
+func resultSummary(name, text string) string {
 	var marker, suffix string
 	switch name {
 	case "lecture_content_retrieval":
@@ -99,8 +98,8 @@ func toolResult(name, text string) string {
 	default:
 		return ""
 	}
-	if n := strings.Count(text, marker); n > 0 {
-		return strconv.Itoa(n) + suffix
+	if count := strings.Count(text, marker); count > 0 {
+		return strconv.Itoa(count) + suffix
 	}
 	return ""
 }

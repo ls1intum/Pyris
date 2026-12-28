@@ -17,23 +17,23 @@ import (
 // Compatibility annotations live next to their wire properties in OpenAPI.
 // Only the DTOs that previously enabled populate_by_name have legacy aliases.
 // Full validation is delegated to the JSON Schema validator after coercion.
-type shape struct {
-	Ref        string            `json:"$ref"`
-	Type       string            `json:"type"`
-	Alias      string            `json:"x-pyris-alias"`
-	Aware      bool              `json:"x-pyris-aware"`
-	Format     string            `json:"format"`
-	Const      string            `json:"const"`
-	Default    any               `json:"default"`
-	Items      *shape            `json:"items"`
-	Properties map[string]*shape `json:"properties"`
-	AnyOf      []*shape          `json:"anyOf"`
+type schemaNode struct {
+	Ref           string                 `json:"$ref"`
+	Type          string                 `json:"type"`
+	Alias         string                 `json:"x-pyris-alias"`
+	NeedsTimeZone bool                   `json:"x-pyris-aware"`
+	Format        string                 `json:"format"`
+	Const         string                 `json:"const"`
+	Default       any                    `json:"default"`
+	Items         *schemaNode            `json:"items"`
+	Properties    map[string]*schemaNode `json:"properties"`
+	AnyOf         []*schemaNode          `json:"anyOf"`
 
 	validator    *jsonschema.Schema
-	textFallback *shape
+	textFallback *schemaNode
 }
 
-type definitions map[string]*shape
+type definitions map[string]*schemaNode
 
 // Preserve 64-bit Artemis IDs in open-ended objects. json/v2's raw-number
 // example uses the same hook to avoid decoding them into float64 first.
@@ -48,70 +48,70 @@ var preserveNumbers = jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(func(d *j
 	return err
 }))
 
-func (d definitions) resolve(s *shape) *shape {
-	if s.Ref != "" {
-		return d[strings.TrimPrefix(s.Ref, schemaPrefix)]
+func (d definitions) resolve(node *schemaNode) *schemaNode {
+	if node.Ref != "" {
+		return d[strings.TrimPrefix(node.Ref, schemaPrefix)]
 	}
-	return s
+	return node
 }
 
 // AnyOf is used for nullable fields and for polymorphic context/message
 // content. Choose the most specific object by matching its actual fields,
 // since the text variant has no required properties and accepts any object.
-func (d definitions) branch(s *shape, v any) *shape {
-	if len(s.AnyOf) == 0 {
-		return s
+func (d definitions) chooseVariant(node *schemaNode, value any) *schemaNode {
+	if len(node.AnyOf) == 0 {
+		return node
 	}
-	obj, isObject := v.(map[string]any)
-	var best *shape
+	fields, isObject := value.(map[string]any)
+	var best *schemaNode
 	bestScore := -1
-	for _, candidate := range s.AnyOf {
-		part := d.resolve(candidate)
-		if part.Type == "null" {
+	for _, candidate := range node.AnyOf {
+		variant := d.resolve(candidate)
+		if variant.Type == "null" {
 			continue
 		}
-		if isObject && part.Type == "object" {
+		if isObject && variant.Type == "object" {
 			score := 0
-			for key, prop := range part.Properties {
-				if prop.Const != "" && obj[key] == prop.Const {
-					return part
+			for key, property := range variant.Properties {
+				if property.Const != "" && fields[key] == property.Const {
+					return variant
 				}
-				_, wire := obj[key]
-				_, legacy := obj[prop.Alias]
-				if wire || prop.Alias != "" && legacy {
+				_, wire := fields[key]
+				_, legacy := fields[property.Alias]
+				if wire || property.Alias != "" && legacy {
 					score++
 				}
 			}
 			if score > bestScore {
-				best, bestScore = part, score
+				best, bestScore = variant, score
 			}
 		} else if best == nil {
-			best = part
+			best = variant
 		}
 	}
 	if best == nil {
-		return s
+		return node
 	}
 	return best
 }
 
-func (d definitions) normalize(s *shape, v any) any {
-	if v == nil {
+func (d definitions) normalize(node *schemaNode, input any) any {
+	if input == nil {
 		return nil
 	}
-	resolved := d.resolve(s)
-	part := d.branch(resolved, v)
-	switch part.Type {
+	resolved := d.resolve(node)
+	variant := d.chooseVariant(resolved, input)
+	switch variant.Type {
 	case "object":
-		obj, ok := v.(map[string]any)
-		if !ok || len(part.Properties) == 0 {
-			return v
+		fields, ok := input.(map[string]any)
+		if !ok || len(variant.Properties) == 0 {
+			return input
 		}
-		clean := make(map[string]any, len(obj))
-		for key, property := range part.Properties {
-			value, present := obj[key]
+		clean := make(map[string]any, len(fields))
+		for key, property := range variant.Properties {
+			value, present := fields[key]
 			if !present && property.Alias != "" {
-				value, present = obj[property.Alias]
+				value, present = fields[property.Alias]
 			}
 			if !present || (value == nil && key == "videoSourceType") {
 				if property.Default != nil {
@@ -121,9 +121,9 @@ func (d definitions) normalize(s *shape, v any) any {
 			}
 			// A bad optional cost must not discard the message or its token
 			// counters. Unlike ordinary numbers, quoted amounts are invalid.
-			if key == "totalCostUsd" && part == d["TokenUsageDTO"] {
-				if n, ok := value.(json.Number); ok {
-					if cost, err := n.Float64(); err == nil && cost >= 0 {
+			if key == "totalCostUsd" && variant == d["TokenUsageDTO"] {
+				if parsed, ok := value.(json.Number); ok {
+					if cost, err := parsed.Float64(); err == nil && cost >= 0 {
 						clean[key] = cost
 					}
 				}
@@ -133,25 +133,25 @@ func (d definitions) normalize(s *shape, v any) any {
 		}
 		// In the Python message union, malformed structured content falls
 		// back to the text variant. Empty text is left out of the prompt.
-		if part.textFallback != nil {
+		if variant.textFallback != nil {
 			encoded, legacy := clean["jsonContent"].(string)
-			if (legacy && !json.Valid([]byte(encoded))) || part.validator.Validate(clean) != nil {
-				return d.normalize(part.textFallback, obj)
+			if (legacy && !json.Valid([]byte(encoded))) || variant.validator.Validate(clean) != nil {
+				return d.normalize(variant.textFallback, fields)
 			}
 		}
 		// Pydantic validators that depend on sibling properties.
-		if part == d["GlobalSearchRequestDTO"] && clean["searchesNothing"] == true {
+		if variant == d["GlobalSearchRequestDTO"] && clean["searchesNothing"] == true {
 			clean["courseIds"] = []any{}
 		}
-		if part == d["ChatPipelineExecutionDTO"] && clean["lectureUnitId"] == nil {
+		if variant == d["ChatPipelineExecutionDTO"] && clean["lectureUnitId"] == nil {
 			contexts, _ := clean["context"].([]any)
 			for _, item := range contexts {
-				ctx, _ := item.(map[string]any)
-				if ctx["type"] != "combinedView" {
+				context, _ := item.(map[string]any)
+				if context["type"] != "combinedView" {
 					continue
 				}
 				for _, field := range []string{"slides", "video"} {
-					source, _ := ctx[field].(map[string]any)
+					source, _ := context[field].(map[string]any)
 					if id := source["lectureUnitId"]; id != nil {
 						clean["lectureUnitId"] = id
 						break
@@ -162,22 +162,22 @@ func (d definitions) normalize(s *shape, v any) any {
 		}
 		return clean
 	case "array":
-		if values, ok := v.([]any); ok && part.Items != nil {
+		if values, ok := input.([]any); ok && variant.Items != nil {
 			for i, item := range values {
-				values[i] = d.normalize(part.Items, item)
+				values[i] = d.normalize(variant.Items, item)
 			}
 		}
 	case "string":
-		if part == d["ExerciseType"] {
-			if str, ok := v.(string); ok {
-				return strings.ReplaceAll(strings.ToUpper(str), "-", "_")
+		if variant == d["ExerciseType"] {
+			if text, ok := input.(string); ok {
+				return strings.ReplaceAll(strings.ToUpper(text), "-", "_")
 			}
 		}
-		if part.Format == "date-time" {
-			return normalizeTime(v, s.Aware)
+		if variant.Format == "date-time" {
+			return normalizeTime(input, node.NeedsTimeZone)
 		}
 	case "boolean":
-		switch strings.ToLower(fmt.Sprint(v)) {
+		switch strings.ToLower(fmt.Sprint(input)) {
 		case "1", "true", "yes", "y", "on", "t":
 			return true
 		case "0", "false", "no", "n", "off", "f":
@@ -185,81 +185,81 @@ func (d definitions) normalize(s *shape, v any) any {
 		}
 	case "number", "integer":
 		var raw string
-		switch val := v.(type) {
+		switch number := input.(type) {
 		case string:
-			raw = strings.TrimSpace(val)
+			raw = strings.TrimSpace(number)
 		case json.Number:
-			raw = val.String()
+			raw = number.String()
 		case bool:
-			if val {
+			if number {
 				return 1
 			}
 			return 0
 		default:
-			return v
+			return input
 		}
-		if part.Type == "integer" {
-			if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
-				return n
+		if variant.Type == "integer" {
+			if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil {
+				return parsed
 			}
 			// Decimal integer spellings (including "1.0") are legal. Never
 			// round a 64-bit identifier through an imprecise float.
-			if n, err := strconv.ParseFloat(raw, 64); err == nil && math.Abs(n) < 1<<53 && math.Trunc(n) == n {
-				return int64(n)
+			if parsed, err := strconv.ParseFloat(raw, 64); err == nil && math.Abs(parsed) < 1<<53 && math.Trunc(parsed) == parsed {
+				return int64(parsed)
 			}
-		} else if n, err := strconv.ParseFloat(raw, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
-			return n
+		} else if parsed, err := strconv.ParseFloat(raw, 64); err == nil && !math.IsNaN(parsed) && !math.IsInf(parsed, 0) {
+			return parsed
 		}
 	}
-	return v
+	return input
 }
 
-func normalizeTime(v any, aware bool) any {
-	if str, ok := v.(string); ok && len(str) >= 10 && str[4] == '-' && str[7] == '-' {
-		if len(str) > 10 && (str[10] == ' ' || str[10] == 't' || str[10] == '_') {
-			str = str[:10] + "T" + str[11:]
+func normalizeTime(value any, needsTimeZone bool) any {
+	if text, ok := value.(string); ok && len(text) >= 10 && text[4] == '-' && text[7] == '-' {
+		if len(text) > 10 && (text[10] == ' ' || text[10] == 't' || text[10] == '_') {
+			text = text[:10] + "T" + text[11:]
 		}
-		if strings.HasSuffix(str, "z") {
-			str = str[:len(str)-1] + "Z"
+		if strings.HasSuffix(text, "z") {
+			text = text[:len(text)-1] + "Z"
 		}
-		if t, err := time.Parse(time.RFC3339Nano, str); err == nil {
-			if t.Nanosecond()%1000 != 0 || strings.Contains(str, ",") {
-				return t.Truncate(time.Microsecond).Format(time.RFC3339Nano)
+		if parsed, err := time.Parse(time.RFC3339Nano, text); err == nil {
+			if parsed.Nanosecond()%1000 != 0 || strings.Contains(text, ",") {
+				return parsed.Truncate(time.Microsecond).Format(time.RFC3339Nano)
 			}
-			return str
+			return text
 		}
 		for _, layout := range []string{"2006-01-02T15:04Z07:00", "2006-01-02T15:04Z0700", "2006-01-02T15:04:05Z0700"} {
-			if t, err := time.Parse(layout, str); err == nil {
-				return t.Truncate(time.Microsecond).Format(time.RFC3339Nano)
+			if parsed, err := time.Parse(layout, text); err == nil {
+				return parsed.Truncate(time.Microsecond).Format(time.RFC3339Nano)
 			}
 		}
-		if !aware {
+		if !needsTimeZone {
 			for _, layout := range []string{time.DateOnly, "2006-01-02T15:04", "2006-01-02T15:04:05"} {
-				if t, err := time.Parse(layout, str); err == nil {
-					return t.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
+				if parsed, err := time.Parse(layout, text); err == nil {
+					return parsed.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
 				}
 			}
 		}
-		return v
+		return value
 	}
 	// Pydantic interprets large Unix timestamps as milliseconds and rounds
 	// numeric fractions to microseconds. Dividing first loses precision.
-	if n, err := strconv.ParseFloat(fmt.Sprint(v), 64); err == nil && math.Abs(n) <= 253402300799999 {
+	if timestamp, err := strconv.ParseFloat(fmt.Sprint(value), 64); err == nil && math.Abs(timestamp) <= 253402300799999 {
 		scale := int64(1_000_000)
-		if math.Abs(n) > 2e10 {
+		if math.Abs(timestamp) > 2e10 {
 			scale = 1_000
 		}
-		whole, fraction := math.Modf(n)
+		whole, fraction := math.Modf(timestamp)
 		micros := int64(whole)*scale + int64(math.Round(fraction*float64(scale)))
 		return time.UnixMicro(micros).UTC().Format(time.RFC3339Nano)
 	}
-	return v
+	return value
 }
 
-func knownField(name string) bool {
+func isKnownField(name string) bool {
 	schemas, _ := requestSchemas()
-	for _, s := range schemas {
-		if _, ok := s.Properties[name]; ok {
+	for _, node := range schemas {
+		if _, ok := node.Properties[name]; ok {
 			return true
 		}
 	}

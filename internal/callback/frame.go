@@ -7,54 +7,54 @@ import (
 )
 
 const (
-	Ingestion    = "ingestion"
-	FAQ          = "faqs"
-	Chat         = "chat"
-	GlobalSearch = "global-search"
+	PipelineIngestion    = "ingestion"
+	PipelineFAQ          = "faqs"
+	PipelineChat         = "chat"
+	PipelineGlobalSearch = "global-search"
 )
 
 // Defaults match the endpoint-specific status DTOs. In particular a null
 // result is not an empty chat answer, and search arrays must not be null.
 func (s *Sender) frame(fields Fields) Fields {
-	f := Fields{"runState": "RUNNING", "error": nil, "tokens": []llm.Usage{}, "result": nil}
-	switch s.feature {
-	case Chat:
-		for _, k := range []string{"final", "partialResult", "partialSeq", "sessionTitle", "activities", "activitySeq", "messageActivities", "suggestedContext", "compaction"} {
-			f[k] = nil
+	frame := Fields{"runState": "RUNNING", "error": nil, "tokens": []llm.Usage{}, "result": nil}
+	switch s.pipeline {
+	case PipelineChat:
+		for _, name := range []string{"final", "partialResult", "partialSeq", "sessionTitle", "activities", "activitySeq", "messageActivities", "suggestedContext", "compaction"} {
+			frame[name] = nil
 		}
-		f["suggestions"] = []string{}
-	case GlobalSearch:
-		for _, k := range []string{"answer", "partialResult", "partialSeq", "stage"} {
-			f[k] = nil
+		frame["suggestions"] = []string{}
+	case PipelineGlobalSearch:
+		for _, name := range []string{"answer", "partialResult", "partialSeq", "stage"} {
+			frame[name] = nil
 		}
-		for _, k := range []string{"sources", "entitySources", "stageSources", "citationSourceTypes"} {
-			f[k] = []any{}
+		for _, name := range []string{"sources", "entitySources", "stageSources", "citationSourceTypes"} {
+			frame[name] = []any{}
 		}
-	case Ingestion, FAQ:
-		for _, k := range []string{"id", "displayPageNumbers", "stageName", "stageProgress", "stageTotal"} {
-			f[k] = nil
+	case PipelineIngestion, PipelineFAQ:
+		for _, name := range []string{"id", "displayPageNumbers", "stageName", "stageProgress", "stageTotal"} {
+			frame[name] = nil
 		}
 	case "tutor-suggestion":
-		f["artifact"] = nil
+		frame["artifact"] = nil
 	case "autonomous-tutor":
-		f["confidence"] = nil
+		frame["confidence"] = nil
 	case "struggle-intervention":
-		for _, k := range []string{"action", "confidence", "rationale", "anchor_file", "anchor_line", "inline_hint", "resolved", "closing_sentence", "episode_label"} {
-			f[k] = nil
+		for _, name := range []string{"action", "confidence", "rationale", "anchor_file", "anchor_line", "inline_hint", "resolved", "closing_sentence", "episode_label"} {
+			frame[name] = nil
 		}
 	case "competency-extraction":
-		f["result"] = []any{}
+		frame["result"] = []any{}
 	case "rewriting":
-		f["result"], f["improvement"] = "", ""
-		f["suggestions"], f["inconsistencies"] = []string{}, []string{}
+		frame["result"], frame["improvement"] = "", ""
+		frame["suggestions"], frame["inconsistencies"] = []string{}, []string{}
 	case "inconsistency-check":
-		f["result"] = ""
+		frame["result"] = ""
 	}
-	maps.Copy(f, s.sticky)
-	maps.Copy(f, s.pending)
-	maps.Copy(f, fields)
-	if usage, ok := f["tokens"].([]llm.Usage); ok && usage == nil {
-		f["tokens"] = []llm.Usage{}
+	maps.Copy(frame, s.stickyFields)
+	maps.Copy(frame, s.undeliveredFields)
+	maps.Copy(frame, fields)
+	if usage, ok := frame["tokens"].([]llm.Usage); ok && usage == nil {
+		frame["tokens"] = []llm.Usage{}
 	}
-	return f
+	return frame
 }

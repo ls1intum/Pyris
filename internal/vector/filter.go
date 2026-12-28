@@ -41,33 +41,33 @@ func IDNotIn(ids []string) Filter {
 }
 
 func comparison(operator weaviate.Filters_Operator, property string, value any) Filter {
-	f := &weaviate.Filters{
+	filter := &weaviate.Filters{
 		Operator: operator,
 		Target:   &weaviate.FilterTarget{Target: &weaviate.FilterTarget_Property{Property: property}},
 	}
 	switch value := value.(type) {
 	case string:
-		f.TestValue = &weaviate.Filters_ValueText{ValueText: value}
+		filter.TestValue = &weaviate.Filters_ValueText{ValueText: value}
 	case time.Time:
-		f.TestValue = &weaviate.Filters_ValueText{ValueText: value.UTC().Format(time.RFC3339Nano)}
+		filter.TestValue = &weaviate.Filters_ValueText{ValueText: value.UTC().Format(time.RFC3339Nano)}
 	case int:
-		f.TestValue = &weaviate.Filters_ValueInt{ValueInt: int64(value)}
+		filter.TestValue = &weaviate.Filters_ValueInt{ValueInt: int64(value)}
 	case float64:
-		f.TestValue = &weaviate.Filters_ValueNumber{ValueNumber: value}
+		filter.TestValue = &weaviate.Filters_ValueNumber{ValueNumber: value}
 	case bool:
-		f.TestValue = &weaviate.Filters_ValueBoolean{ValueBoolean: value}
+		filter.TestValue = &weaviate.Filters_ValueBoolean{ValueBoolean: value}
 	case []int:
 		integers := make([]int64, len(value))
 		for i, number := range value {
 			integers[i] = int64(number)
 		}
-		f.TestValue = &weaviate.Filters_ValueIntArray{ValueIntArray: &weaviate.IntArray{Values: integers}}
+		filter.TestValue = &weaviate.Filters_ValueIntArray{ValueIntArray: &weaviate.IntArray{Values: integers}}
 	case []string:
-		f.TestValue = &weaviate.Filters_ValueTextArray{ValueTextArray: &weaviate.TextArray{Values: value}}
+		filter.TestValue = &weaviate.Filters_ValueTextArray{ValueTextArray: &weaviate.TextArray{Values: value}}
 	default:
 		panic(fmt.Sprintf("unsupported type %T for Weaviate property %s", value, property))
 	}
-	return Filter{f}
+	return Filter{filter}
 }
 
 func And(filters ...Filter) Filter {
@@ -95,20 +95,20 @@ func joinFilters(operator weaviate.Filters_Operator, filters []Filter) Filter {
 	}
 }
 
-func scalar(prop *weaviate.Value) any {
-	switch v := prop.GetKind().(type) {
+func scalarValue(property *weaviate.Value) any {
+	switch value := property.GetKind().(type) {
 	case *weaviate.Value_TextValue:
-		return v.TextValue
+		return value.TextValue
 	case *weaviate.Value_IntValue:
-		return int(v.IntValue)
+		return int(value.IntValue)
 	case *weaviate.Value_NumberValue:
-		return v.NumberValue
+		return value.NumberValue
 	case *weaviate.Value_DateValue:
-		return v.DateValue
+		return value.DateValue
 	case *weaviate.Value_BoolValue:
-		return v.BoolValue
+		return value.BoolValue
 	case *weaviate.Value_UuidValue:
-		return v.UuidValue
+		return value.UuidValue
 	default:
 		// All primitive properties in the Pyris collections are scalars.
 		return nil

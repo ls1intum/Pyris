@@ -22,7 +22,7 @@ var requestSchemas = sync.OnceValues(func() (definitions, error) {
 		Paths      map[string]struct {
 			Post struct {
 				RequestBody struct {
-					Content map[string]struct{ Schema shape }
+					Content map[string]struct{ Schema schemaNode }
 				}
 			}
 		}

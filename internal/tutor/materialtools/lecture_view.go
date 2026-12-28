@@ -18,7 +18,7 @@ type LectureView struct {
 	Videos         []material.VideoPosition
 	Combined       *api.CombinedViewContextDTO
 	CombinedUnitID int
-	moved          bool
+	wasMoved       bool
 	Contents       []string
 }
 
@@ -32,21 +32,21 @@ func ParseLectureView(contexts []api.ChatPipelineExecutionDTO_Context_Item) Lect
 			view.Videos = append(view.Videos, material.VideoPosition{LectureUnitID: video.LectureUnitId, Timestamp: video.Timestamp})
 		}
 	}
-	for _, ctx := range contexts {
-		raw, _ := ctx.MarshalJSON()
-		var tag struct{ Type string }
-		_ = json.Unmarshal(raw, &tag)
-		switch tag.Type {
+	for _, item := range contexts {
+		raw, _ := item.MarshalJSON()
+		var header struct{ Type string }
+		_ = json.Unmarshal(raw, &header)
+		switch header.Type {
 		case "slides":
-			if slides, err := ctx.AsSlidesContextDTO(); err == nil {
+			if slides, err := item.AsSlidesContextDTO(); err == nil {
 				add(&slides, nil)
 			}
 		case "video":
-			if video, err := ctx.AsVideoContextDTO(); err == nil {
+			if video, err := item.AsVideoContextDTO(); err == nil {
 				add(nil, &video)
 			}
 		case "combinedView":
-			if combined, err := ctx.AsCombinedViewContextDTO(); err == nil {
+			if combined, err := item.AsCombinedViewContextDTO(); err == nil {
 				if view.Combined == nil {
 					view.Combined = &combined
 					switch {
@@ -63,8 +63,8 @@ func ParseLectureView(contexts []api.ChatPipelineExecutionDTO_Context_Item) Lect
 	return view
 }
 
-func (v *LectureView) Describe(content material.LectureContent, citations *citation.Registry) []string {
-	var positions []string
+func (v *LectureView) DescribePositions(content material.LectureContent, registry *citation.Registry) []string {
+	var sentences []string
 	pageChunks := make(map[material.SlidePosition][]material.Passage)
 	for _, chunk := range content.PageChunks {
 		if chunk.PageNumber != nil {
@@ -72,8 +72,8 @@ func (v *LectureView) Describe(content material.LectureContent, citations *citat
 			pageChunks[key] = append(pageChunks[key], chunk)
 		}
 	}
-	for _, page := range v.Slides {
-		chunks := pageChunks[page]
+	for _, slide := range v.Slides {
+		chunks := pageChunks[slide]
 		if len(chunks) == 0 {
 			continue
 		}
@@ -82,42 +82,42 @@ func (v *LectureView) Describe(content material.LectureContent, citations *citat
 		if printed := first.DisplayPageNumber; printed != nil && *printed > 0 {
 			label = fmt.Sprintf("page %d", *printed)
 		}
-		position := fmt.Sprintf("The student is currently viewing %s of the lecture slides of the lecture unit %s (lecture unit ID: %d).",
-			label, first.LectureUnitName, page.LectureUnitID)
+		sentence := fmt.Sprintf("The student is currently viewing %s of the lecture slides of the lecture unit %s (lecture unit ID: %d).",
+			label, first.LectureUnitName, slide.LectureUnitID)
 		var rendered []string
 		for _, chunk := range chunks {
-			rendered = append(rendered, citation.SourceIDLine(citations.RegisterPageChunk(chunk))+citation.Frame(chunk.Text))
+			rendered = append(rendered, citation.SourceIDLine(registry.RegisterPageChunk(chunk))+citation.Frame(chunk.Text))
 		}
-		positions = append(positions, position)
-		v.Contents = append(v.Contents, position+" The content of this slide:\n---\n"+strings.Join(rendered, "\n")+"\n---")
+		sentences = append(sentences, sentence)
+		v.Contents = append(v.Contents, sentence+" The content of this slide:\n---\n"+strings.Join(rendered, "\n")+"\n---")
 	}
 
-	for _, timestamp := range v.Videos {
+	for _, video := range v.Videos {
 		var rendered []string
-		var name string
+		var unitName string
 		for _, segment := range content.Transcriptions {
-			if segment.LectureUnitID != timestamp.LectureUnitID || !segmentContains(segment, timestamp.Timestamp) {
+			if segment.LectureUnitID != video.LectureUnitID || !segmentContains(segment, video.Timestamp) {
 				continue
 			}
-			name = segment.LectureUnitName
-			rendered = append(rendered, citation.SourceIDLine(citations.RegisterTranscription(segment))+citation.Frame(segment.Text))
+			unitName = segment.LectureUnitName
+			rendered = append(rendered, citation.SourceIDLine(registry.RegisterTranscription(segment))+citation.Frame(segment.Text))
 		}
 		if len(rendered) == 0 {
 			continue
 		}
-		position := fmt.Sprintf("The student is currently at %s seconds in the lecture video of the lecture unit %s (lecture unit ID: %d).",
-			pythontext.Float(timestamp.Timestamp), name, timestamp.LectureUnitID)
-		positions = append(positions, position)
-		v.Contents = append(v.Contents, position+" The transcript at this point:\n---\n"+strings.Join(rendered, "\n")+"\n---")
+		sentence := fmt.Sprintf("The student is currently at %s seconds in the lecture video of the lecture unit %s (lecture unit ID: %d).",
+			pythontext.Float(video.Timestamp), unitName, video.LectureUnitID)
+		sentences = append(sentences, sentence)
+		v.Contents = append(v.Contents, sentence+" The transcript at this point:\n---\n"+strings.Join(rendered, "\n")+"\n---")
 	}
-	return positions
+	return sentences
 }
 
 func (v *LectureView) CurrentPosition() agent.Tool {
 	const name = "read_students_current_position"
 	return agent.ToolWithoutArguments(name, prompts.ToolDescription(name), func() any {
 		switch {
-		case v.moved:
+		case v.wasMoved:
 			return "You already moved the student's view in this answer, so the position this tool described is no longer the one they are looking at. What you pointed them to is what they see now. Use the lecture content retrieval tool for anything else."
 		case len(v.Contents) == 0:
 			return "The material at the student's current position is not available, so there is nothing to read here. Use the lecture content retrieval tool instead."

@@ -20,20 +20,20 @@ const rewritingBilling = "IRIS_REWRITING_PIPELINE"
 
 type Service agent.Clients
 
-func (s *Service) Rewrite(ctx context.Context, dto api.RewritingPipelineExecutionDTO, cb callback.Reporter) (callback.Fields, error) {
-	r := agent.Run{Clients: (*agent.Clients)(s), Settings: dto.Execution.Settings, Reporter: cb}
-	if dto.ToBeRewritten == "" {
-		return r.Failed(ctx, "Fatal error.", errors.New("you need to provide a text to rewrite"))
+func (s *Service) Rewrite(ctx context.Context, request api.RewritingPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
+	run := agent.Run{Clients: (*agent.Clients)(s), Settings: request.Execution.Settings, Reporter: reporter}
+	if request.ToBeRewritten == "" {
+		return run.Failed(ctx, "Fatal error.", errors.New("you need to provide a text to rewrite"))
 	}
 
-	variant := r.Variant()
-	prompt := prompts.Render("rewriting_"+variant, prompts.Data{"rewritten_text": dto.ToBeRewritten})
-	rewritten, err := r.Chat(ctx, llm.ChatRequest{
-		Role: r.Role("rewriting_pipeline", "rewriting"), PipelineID: rewritingBilling,
+	variant := run.Variant()
+	prompt := prompts.Render("rewriting_"+variant, prompts.Data{"rewritten_text": request.ToBeRewritten})
+	rewritten, err := run.Chat(ctx, llm.ChatRequest{
+		Role: run.Role("rewriting_pipeline", "rewriting"), PipelineID: rewritingBilling,
 		Messages: []llm.Message{llm.TextMessage("system", prompt)}, Temperature: api.Ptr(0.4),
 	})
 	if err != nil {
-		return r.Failed(ctx, "Fatal error.", err)
+		return run.Failed(ctx, "Fatal error.", err)
 	}
 	answer := modeltext.UnwrapMarkdown(rewritten.Text)
 	fields := callback.Fields{
@@ -41,14 +41,14 @@ func (s *Service) Rewrite(ctx context.Context, dto api.RewritingPipelineExecutio
 	}
 
 	if variant == "faq" {
-		faqs, err := s.Retrieval.RetrieveFAQs(ctx, r.CourseScope(dto.CourseId), answer, 10, 0.75, r.Local())
+		faqs, err := s.Retrieval.RetrieveFAQs(ctx, run.CourseScope(request.CourseId), answer, 10, 0.75, run.IsLocal())
 		if err != nil {
-			return r.Failed(ctx, "Fatal error.", err)
+			return run.Failed(ctx, "Fatal error.", err)
 		}
 		if len(faqs) != 0 {
-			check, err := checkFAQConsistency(ctx, &r, faqs, answer)
+			check, err := checkFAQConsistency(ctx, &run, faqs, answer)
 			if err != nil {
-				return r.Failed(ctx, "Fatal error.", err)
+				return run.Failed(ctx, "Fatal error.", err)
 			}
 			if strings.Contains(strings.ToLower(check.Type), "inconsistent") {
 				var conflicts []struct {
@@ -57,7 +57,7 @@ func (s *Service) Rewrite(ctx context.Context, dto api.RewritingPipelineExecutio
 					Answer string          `json:"faq_question_answer"`
 				}
 				if err := json.Unmarshal(check.FAQs, &conflicts); err != nil {
-					return r.Failed(ctx, "Fatal error.", fmt.Errorf("decode inconsistent FAQs: %w", err))
+					return run.Failed(ctx, "Fatal error.", fmt.Errorf("decode inconsistent FAQs: %w", err))
 				}
 				inconsistent := make([]string, len(conflicts))
 				for i, faq := range conflicts {
@@ -78,7 +78,7 @@ func (s *Service) Rewrite(ctx context.Context, dto api.RewritingPipelineExecutio
 			}
 		}
 	}
-	return r.Complete(fields), nil
+	return run.WithUsage(fields), nil
 }
 
 // The details matter only for an inconsistent answer. For a consistent one,
@@ -90,7 +90,7 @@ type faqConsistency struct {
 	Improved    any             `json:"improved version"`
 }
 
-func checkFAQConsistency(ctx context.Context, r *agent.Run, faqs []material.FAQ, answer string) (faqConsistency, error) {
+func checkFAQConsistency(ctx context.Context, run *agent.Run, faqs []material.FAQ, answer string) (faqConsistency, error) {
 	promptFAQs := make([]map[string]any, len(faqs))
 	for i, faq := range faqs {
 		promptFAQs[i] = map[string]any{
@@ -99,8 +99,8 @@ func checkFAQConsistency(ctx context.Context, r *agent.Run, faqs []material.FAQ,
 		}
 	}
 	prompt := prompts.Render("rewriting_consistency", prompts.Data{"faqs": modeltext.JSON(promptFAQs), "final_result": answer})
-	result, err := r.Chat(ctx, llm.ChatRequest{
-		Role: r.Role("rewriting_pipeline", "consistency"), PipelineID: rewritingBilling,
+	result, err := run.Chat(ctx, llm.ChatRequest{
+		Role: run.Role("rewriting_pipeline", "consistency"), PipelineID: rewritingBilling,
 		Messages: []llm.Message{llm.TextMessage("system", prompt)}, Temperature: api.Ptr(0.0),
 	})
 	var check faqConsistency

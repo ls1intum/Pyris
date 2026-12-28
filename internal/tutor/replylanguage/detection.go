@@ -7,7 +7,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/language"
 )
 
-var nonProse = []*regexp.Regexp{
+var nonProsePatterns = []*regexp.Regexp{
 	regexp.MustCompile("(?s:```.*?(```|$))"),
 	regexp.MustCompile("`[^`]*`"),
 	regexp.MustCompile(`\[cite:[^\]]*\]`),
@@ -16,8 +16,8 @@ var nonProse = []*regexp.Regexp{
 	regexp.MustCompile(`https?://[^\s\p{Z}]+`),
 }
 
-func detectLanguageName(text string) string {
-	for _, pattern := range nonProse {
+func detectName(text string) string {
+	for _, pattern := range nonProsePatterns {
 		text = pattern.ReplaceAllString(text, " ")
 	}
 	letters := 0
@@ -30,7 +30,7 @@ func detectLanguageName(text string) string {
 		return ""
 	}
 
-	sample := language.Prepare(text)
+	sample := language.NewSample(text)
 	// German and English are the two Artemis languages. Only long prose
 	// can override that prior with another language.
 	if letters >= 80 {

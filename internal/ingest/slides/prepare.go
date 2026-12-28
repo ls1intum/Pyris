@@ -40,46 +40,46 @@ func ParseChunkCounts(raw any) (map[int]int, bool) {
 }
 
 // describe adds what this run found out about the pages to the unit record.
-func (p *Plan) Describe(properties map[string]any) error {
-	if p.version {
+func (p *Plan) SetUnitProperties(properties map[string]any) error {
+	if p.assessed {
 		properties["ingestion_pipeline_version"] = PipelineVersion
 	}
 	if p.ChunkCounts != nil {
-		counts, err := json.Marshal(p.ChunkCounts)
+		chunkCounts, err := json.Marshal(p.ChunkCounts)
 		if err != nil {
 			return err
 		}
-		properties["expected_chunk_counts"] = string(counts)
+		properties["expected_chunk_counts"] = string(chunkCounts)
 	}
-	if !p.Present {
+	if !p.HasPDF {
 		properties["quality_score"], properties["quality_flags"] = nil, nil
-	} else if p.score != nil {
-		flags, err := json.Marshal(p.flags)
+	} else if p.qualityScore != nil {
+		flags, err := json.Marshal(p.qualityFlags)
 		if err != nil {
 			return err
 		}
-		properties["quality_score"], properties["quality_flags"] = *p.score, string(flags)
+		properties["quality_score"], properties["quality_flags"] = *p.qualityScore, string(flags)
 	}
 	return nil
 }
 
-const noSlideContent = "[This slide has no extractable text and could not be described.]"
+const noContentText = "[This slide has no extractable text and could not be described.]"
 
 const (
-	billingPages = "IRIS_LECTURE_INGESTION"
+	slideBilling = "IRIS_LECTURE_INGESTION"
 	pageFailed   = "PAGE_INGESTION_FAILED"
 	visionFailed = "SLIDE_VISION_FAILED"
 )
 
 type Plan struct {
 	courseindex.Replacement
-	Present        bool
+	HasPDF         bool
 	Language       string
 	DisplayNumbers []int
 	ChunkCounts    map[int]int
-	score          *float64
-	flags          []string
-	version        bool
+	qualityScore   *float64
+	qualityFlags   []string
+	assessed       bool
 }
 
 var Properties = []string{
@@ -93,163 +93,163 @@ type Preparer struct {
 	Index  courseindex.Store
 }
 
-func (s *Preparer) Prepare(ctx context.Context, p *job.Progress, key courseindex.Owner, req api.IngestionPipelineExecutionDto, runID string, baseline map[string]any) (Plan, error) {
-	unit := req.PyrisLectureUnit
-	old, capped, err := s.Index.Owned(ctx, vector.Lectures, key, vector.Filter{}, s.Index.RowLimit(), Properties...)
+func (p *Preparer) Prepare(ctx context.Context, progress *job.Progress, owner courseindex.Owner, request api.IngestionPipelineExecutionDto, runID string, storedUnit map[string]any) (Plan, error) {
+	unit := request.PyrisLectureUnit
+	storedRows, capped, err := p.Index.Owned(ctx, vector.Lectures, owner, vector.Filter{}, p.Index.RowLimit(), Properties...)
 	if err != nil {
 		return Plan{}, job.Failure(ctx, pageFailed, "Could not read the indexed PDF.", err)
 	}
 	if capped {
 		return Plan{}, job.Failure(ctx, "PAGE_RANGE_FETCH_CAPPED", "Could not confirm the entire PDF page range.", errors.New("page chunk lookup reached its row limit"))
 	}
-	result := Plan{Replacement: courseindex.Replacement{Stored: old}, Present: api.Value(unit.PdfFile) != ""}
-	if !result.Present {
-		result.Replaced = len(old) > 0
-		result.ChunkCounts = map[int]int{}
-		return result, nil
+	plan := Plan{Replacement: courseindex.Replacement{Stored: storedRows}, HasPDF: api.Value(unit.PdfFile) != ""}
+	if !plan.HasPDF {
+		plan.Replaced = len(storedRows) > 0
+		plan.ChunkCounts = map[int]int{}
+		return plan, nil
 	}
 
-	dir, err := os.MkdirTemp("", "pyris-pdf-")
+	tempDir, err := os.MkdirTemp("", "pyris-pdf-")
 	if err != nil {
 		return Plan{}, job.Failure(ctx, pageFailed, "Could not prepare the PDF.", err)
 	}
-	defer os.RemoveAll(dir)
-	path := filepath.Join(dir, "slides.pdf")
+	defer os.RemoveAll(tempDir)
+	path := filepath.Join(tempDir, "slides.pdf")
 	if err := decodePDF(path, api.Value(unit.PdfFile)); err != nil {
 		return Plan{}, job.Failure(ctx, pageFailed, "Could not decode the PDF attachment.", err)
 	}
-	pages, err := extractPDF(ctx, path)
+	pageTexts, err := extractPageTexts(ctx, path)
 	if err != nil {
 		return Plan{}, job.Failure(ctx, pageFailed, "Could not read the PDF attachment.", err)
 	}
-	if len(pages) == 0 {
+	if len(pageTexts) == 0 {
 		return Plan{}, job.Failure(ctx, "NO_INGESTIBLE_CONTENT", "The PDF attachment has no readable pages.", errors.New("empty PDF"))
 	}
 
-	result.Language = s.courseLanguage(unit, pages)
-	manifest, known := ParseChunkCounts(baseline["expected_chunk_counts"])
-	structurallyCurrent, display := Complete(old, len(pages), api.Value(unit.AttachmentVersion), result.Language, manifest, known)
-	if baseline["expected_chunk_counts"] != nil && !known {
-		structurallyCurrent = false
+	plan.Language = p.detectCourseLanguage(unit, pageTexts)
+	expectedCounts, countsKnown := ParseChunkCounts(storedUnit["expected_chunk_counts"])
+	isCurrent, storedNumbers := IsComplete(storedRows, len(pageTexts), api.Value(unit.AttachmentVersion), plan.Language, expectedCounts, countsKnown)
+	if storedUnit["expected_chunk_counts"] != nil && !countsKnown {
+		isCurrent = false
 	}
 	force := api.Value(unit.ForceReingest)
-	if structurallyCurrent && !force {
-		result.DisplayNumbers = display
-		if baseline == nil {
+	if isCurrent && !force {
+		plan.DisplayNumbers = storedNumbers
+		if storedUnit == nil {
 			// An earlier first attempt stored these pages but failed before it
 			// could record their quality in the unit.
-			byPage := make(map[int][]string)
-			for _, row := range old {
+			chunksByPage := make(map[int][]string)
+			for _, row := range storedRows {
 				page, _ := row.Properties["page_number"].(int)
 				text, _ := row.Properties["page_text_content"].(string)
-				byPage[page] = append(byPage[page], text)
+				chunksByPage[page] = append(chunksByPage[page], text)
 			}
-			result.assess(byPage)
+			plan.assess(chunksByPage)
 		}
-		return result, nil
+		return plan, nil
 	}
 
-	interpreted, err := job.Parallel(ctx, len(pages), s.Config.LectureIngestion.VisionConcurrency,
+	interpreted, err := job.Parallel(ctx, len(pageTexts), p.Config.LectureIngestion.VisionConcurrency,
 		func(ctx context.Context, i int) (slide, error) {
 			previous := ""
 			if i > 0 {
-				previous = pages[i-1]
+				previous = pageTexts[i-1]
 			}
-			encoded, err := renderPDFPage(ctx, path, i+1)
+			image, err := renderPage(ctx, path, i+1)
 			if err != nil {
 				return slide{}, job.Failure(ctx, pageFailed, "Could not render a PDF slide.", err)
 			}
-			return s.interpretSlide(ctx, p, req.Settings, encoded, pages[i], previous, api.Value(unit.LectureName), result.Language)
+			return p.interpretSlide(ctx, progress, request.Settings, image, pageTexts[i], previous, api.Value(unit.LectureName), plan.Language)
 		},
-		func(finished int) { p.Stage("vision", finished, len(pages)) },
+		func(finished int) { progress.ReportStageProgress("vision", finished, len(pageTexts)) },
 	)
 	if err != nil {
 		return Plan{}, err
 	}
 
-	numbers := make([]int, len(interpreted))
-	byPage := make(map[int][]string, len(interpreted))
+	recognizedNumbers := make([]int, len(interpreted))
+	chunksByPage := make(map[int][]string, len(interpreted))
 	for i, page := range interpreted {
-		numbers[i] = page.display
-		byPage[i+1] = splitText(page.text, 512, 102, slideSplitters)
+		recognizedNumbers[i] = page.displayNumber
+		chunksByPage[i+1] = splitText(page.text, 512, 102, slideSeparators)
 	}
-	result.DisplayNumbers = reconcileDisplayNumbers(numbers)
-	result.assess(byPage)
-	if stored, ok := baseline["quality_score"].(float64); force && structurallyCurrent && ok && stored > *result.score {
-		result.DisplayNumbers, result.score, result.flags, result.ChunkCounts = display, nil, nil, nil
-		return result, nil
+	plan.DisplayNumbers = reconcileDisplayNumbers(recognizedNumbers)
+	plan.assess(chunksByPage)
+	if storedScore, ok := storedUnit["quality_score"].(float64); force && isCurrent && ok && storedScore > *plan.qualityScore {
+		plan.DisplayNumbers, plan.qualityScore, plan.qualityFlags, plan.ChunkCounts = storedNumbers, nil, nil, nil
+		return plan, nil
 	}
 
-	result.Replaced = true
-	for i, number := range result.DisplayNumbers {
+	plan.Replaced = true
+	for i, number := range plan.DisplayNumbers {
 		page := i + 1
-		chunks := byPage[page]
+		chunks := chunksByPage[page]
 		if len(chunks) == 0 {
 			return Plan{}, job.Failure(ctx, pageFailed, "Could not index text for every PDF slide.", fmt.Errorf("slide %d has no content", page))
 		}
 		for _, chunk := range chunks {
-			properties := key.Properties()
+			properties := owner.Properties()
 			properties["page_number"] = page
 			properties["display_page_number"] = number
 			properties["attachment_version"] = api.Value(unit.AttachmentVersion)
-			properties["course_language"] = result.Language
+			properties["course_language"] = plan.Language
 			properties["page_text_content"] = chunk
 			properties["ingestion_run_id"] = runID
-			result.Prepared = append(result.Prepared, vector.Object{ID: uuid.NewString(), Properties: properties})
+			plan.Prepared = append(plan.Prepared, vector.Object{ID: uuid.NewString(), Properties: properties})
 		}
 	}
-	if err := job.EmbedObjects(ctx, s.Models, p, "embedding", job.Role(req.Settings, job.SlidePipeline, "embedding"), result.Prepared, "page_text_content"); err != nil {
+	if err := job.EmbedObjects(ctx, p.Models, progress, "embedding", job.ModelRole(request.Settings, job.SlidePipeline, "embedding"), plan.Prepared, "page_text_content"); err != nil {
 		return Plan{}, job.Failure(ctx, pageFailed, "Could not embed the PDF slides.", err)
 	}
-	return result, nil
+	return plan, nil
 }
 
 // assess records what the unit has to know about its pages.
-func (p *Plan) assess(byPage map[int][]string) {
-	score, flags := assessPages(byPage)
-	p.version, p.score, p.flags = true, &score, flags
-	p.ChunkCounts = make(map[int]int, len(byPage))
-	for page, chunks := range byPage {
+func (p *Plan) assess(chunksByPage map[int][]string) {
+	score, flags := assessPages(chunksByPage)
+	p.assessed, p.qualityScore, p.qualityFlags = true, &score, flags
+	p.ChunkCounts = make(map[int]int, len(chunksByPage))
+	for page, chunks := range chunksByPage {
 		p.ChunkCounts[page] = len(chunks)
 	}
 }
 
-func Complete(rows []vector.Hit, total, version int, expectedLanguage string, manifest map[int]int, known bool) (bool, []int) {
-	if len(rows) == 0 || total == 0 {
+func IsComplete(rows []vector.Hit, pageCount, attachmentVersion int, expectedLanguage string, expectedCounts map[int]int, countsKnown bool) (bool, []int) {
+	if len(rows) == 0 || pageCount == 0 {
 		return false, nil
 	}
-	counts := make(map[int]int)
-	display := make([]int, total)
-	generation := rows[0].Properties["ingestion_run_id"]
-	code := language.Code(expectedLanguage)
+	chunkCounts := make(map[int]int)
+	displayNumbers := make([]int, pageCount)
+	runID := rows[0].Properties["ingestion_run_id"]
+	languageCode := language.ParseCode(expectedLanguage)
 	for _, row := range rows {
-		p := row.Properties
-		page, _ := p["page_number"].(int)
-		storedLanguage, _ := p["course_language"].(string)
-		number, hasNumber := p["display_page_number"].(int)
-		if page < 1 || page > total || p["attachment_version"] != version || code == "" ||
-			language.Code(storedLanguage) != code || p["ingestion_run_id"] != generation || !hasNumber {
+		rowProperties := row.Properties
+		page, _ := rowProperties["page_number"].(int)
+		storedLanguage, _ := rowProperties["course_language"].(string)
+		number, hasNumber := rowProperties["display_page_number"].(int)
+		if page < 1 || page > pageCount || rowProperties["attachment_version"] != attachmentVersion || languageCode == "" ||
+			language.ParseCode(storedLanguage) != languageCode || rowProperties["ingestion_run_id"] != runID || !hasNumber {
 			return false, nil
 		}
-		if counts[page] > 0 && display[page-1] != number {
+		if chunkCounts[page] > 0 && displayNumbers[page-1] != number {
 			return false, nil
 		}
-		counts[page]++
-		display[page-1] = number
+		chunkCounts[page]++
+		displayNumbers[page-1] = number
 	}
-	return len(counts) == total && (!known || maps.Equal(counts, manifest)), display
+	return len(chunkCounts) == pageCount && (!countsKnown || maps.Equal(chunkCounts, expectedCounts)), displayNumbers
 }
 
-func (s *Preparer) courseLanguage(unit api.LectureUnitPageDTO, pages []string) string {
+func (p *Preparer) detectCourseLanguage(unit api.LectureUnitPageDTO, pageTexts []string) string {
 	if declared := strings.TrimSpace(api.Value(unit.CourseLanguage)); declared != "" {
 		return declared
 	}
-	cfg := s.Config.LectureIngestion
-	sample := []rune(strings.TrimSpace(strings.Join(pages, "\n")))
-	if len(sample) >= cfg.LanguageDetectionMinChars && cfg.LanguageDetectionMaxChars > 0 {
-		if detected := language.Detect(string(sample[:min(len(sample), cfg.LanguageDetectionMaxChars)])); detected != "" {
+	settings := p.Config.LectureIngestion
+	sample := []rune(strings.TrimSpace(strings.Join(pageTexts, "\n")))
+	if len(sample) >= settings.LanguageDetectionMinChars && settings.LanguageDetectionMaxChars > 0 {
+		if detected := language.Detect(string(sample[:min(len(sample), settings.LanguageDetectionMaxChars)])); detected != "" {
 			return detected
 		}
 	}
-	return cfg.DefaultLanguage
+	return settings.DefaultLanguage
 }

@@ -8,21 +8,21 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/modeltext"
 )
 
-func parseConfirmClose(raw string) callback.Fields {
-	obj := modeltext.OuterObject(raw)
-	rationale := nonBlankJSON(obj["rationale"])
+func closeFields(text string) callback.Fields {
+	answer := modeltext.OuterObject(text)
+	rationale := nonBlankText(answer["rationale"])
 	fields := callback.Fields{"resolved": false, "closing_sentence": nil, "episode_label": nil, "rationale": rationale}
-	if validGateAction(api.Value(nonBlankJSON(obj["action"]))) {
+	if isValidAction(api.Value(nonBlankText(answer["action"]))) {
 		fields["rationale"] = markRationale("refused close: answer carried a gate action", rationale)
 		return fields
 	}
 	var resolved bool
-	if err := json.Unmarshal(obj["resolved"], &resolved); err != nil || !resolved {
+	if err := json.Unmarshal(answer["resolved"], &resolved); err != nil || !resolved {
 		return fields
 	}
 	fields["resolved"] = true
-	sentence := nonBlankJSON(obj["closingSentence"])
-	label := nonBlankJSON(obj["episodeLabel"])
+	sentence := nonBlankText(answer["closingSentence"])
+	label := nonBlankText(answer["episodeLabel"])
 	if sentence == nil || label == nil {
 		fields["rationale"] = markRationale("degraded close: model omitted closingSentence/episodeLabel", rationale)
 	}

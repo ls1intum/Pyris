@@ -24,7 +24,7 @@ import (
 func TestHTTPBoundary(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.APIDocsEnabled = false
-	h := New(t.Context(), cfg, http.DefaultClient, nil, nil, nil, func(context.Context) error { return errors.New("unavailable") }).Handler()
+	handler := New(t.Context(), cfg, http.DefaultClient, nil, nil, nil, func(context.Context) error { return errors.New("unavailable") }).Handler()
 	for _, test := range []struct {
 		path, key string
 		status    int
@@ -37,7 +37,7 @@ func TestHTTPBoundary(t *testing.T) {
 		{"/api/v1/courses/1/faqs/4/ingestion-state?base_url=https://other.test", "limited", 403},
 		{"/api/v1/health/else", "fixture", 404},
 	} {
-		value := invoke(t, h, "GET", test.path, test.key, "", test.status)
+		value := invoke(t, handler, "GET", test.path, test.key, "", test.status)
 		if test.status == 200 && test.path == "/api/v1/health/" {
 			var health api.IrisHealthResponse
 			if json.Unmarshal(value, &health) != nil || !health.IsHealthy || health.BootId == "" || health.Modules["Weaviate Vector Database"].Status != "DEGRADED" {
@@ -45,24 +45,24 @@ func TestHTTPBoundary(t *testing.T) {
 			}
 		}
 	}
-	invoke(t, h, "POST", "/api/v1/health/", "fixture", "", 405)
+	invoke(t, handler, "POST", "/api/v1/health/", "fixture", "", 405)
 	for _, name := range []string{"chat", "competency-extraction", "rewriting", "inconsistency-check", "global-search", "tutor-suggestion", "autonomous-tutor", "struggle-intervention"} {
-		got := invoke(t, h, "POST", "/api/v1/pipelines/"+name+"/run", "fixture", `{"settings":{"authenticationToken":"redact"}}`, 422)
+		got := invoke(t, handler, "POST", "/api/v1/pipelines/"+name+"/run", "fixture", `{"settings":{"authenticationToken":"redact"}}`, 422)
 		if bytes.Contains(got, []byte("redact")) {
 			t.Error("disclosed run token")
 		}
 	}
 	for _, path := range []string{"lectures/metadata", "lectures/visibility", "lectures/delete", "faqs/ingest", "faqs/delete"} {
-		invoke(t, h, "POST", "/api/v1/webhooks/"+path, "fixture", "{}", 422)
+		invoke(t, handler, "POST", "/api/v1/webhooks/"+path, "fixture", "{}", 422)
 	}
 }
 
 func TestHealthReportsTheImageVersion(t *testing.T) {
 	for _, version := range []string{"v3.10.0", ""} {
 		t.Setenv("PYRIS_VERSION", version)
-		h := New(t.Context(), testConfig(t), http.DefaultClient, nil, nil, nil, func(context.Context) error { return nil }).Handler()
+		handler := New(t.Context(), testConfig(t), http.DefaultClient, nil, nil, nil, func(context.Context) error { return nil }).Handler()
 		var health map[string]any
-		if err := json.Unmarshal(invoke(t, h, "GET", "/api/v1/health/", "fixture", "", 200), &health); err != nil {
+		if err := json.Unmarshal(invoke(t, handler, "GET", "/api/v1/health/", "fixture", "", 200), &health); err != nil {
 			t.Fatal(err)
 		}
 		got, present := health["version"]
@@ -77,7 +77,7 @@ func TestRequestLog(t *testing.T) {
 	previous := slog.Default()
 	slog.SetDefault(telemetry.NewLogger(&log))
 	defer slog.SetDefault(previous)
-	h := New(t.Context(), testConfig(t), http.DefaultClient, nil, nil, nil, func(context.Context) error { return nil }).Handler()
+	handler := New(t.Context(), testConfig(t), http.DefaultClient, nil, nil, nil, func(context.Context) error { return nil }).Handler()
 	for _, test := range []struct {
 		method, path, key, body string
 		status                  int
@@ -89,7 +89,7 @@ func TestRequestLog(t *testing.T) {
 		{"POST", "/api/v1/pipelines/chat/run", "fixture", `{"settings":{"authenticationToken":"run-secret"}}`, 422, "Field required"},
 	} {
 		log.Reset()
-		invoke(t, h, test.method, test.path, test.key, test.body, test.status)
+		invoke(t, handler, test.method, test.path, test.key, test.body, test.status)
 		line := log.String()
 		if test.want == "" {
 			if line != "" {
@@ -106,30 +106,30 @@ func TestRequestLog(t *testing.T) {
 func TestInstallationURLDecodedOnce(t *testing.T) {
 	cfg := testConfig(t)
 	probe := &probeIngestion{}
-	h := New(t.Context(), cfg, http.DefaultClient, nil, probe, nil, nil).Handler()
-	base := "https://example.test/school%2Fcampus"
-	result := invoke(t, h, "GET", "/api/v1/courses/5000000000/faqs/3/ingestion-state?base_url="+url.QueryEscape(base), "fixture", "", 200)
-	if probe.base != base || string(result) != `{"state":"DONE"}` {
-		t.Fatalf("incorrect base URL or state: %q, %s", probe.base, result)
+	handler := New(t.Context(), cfg, http.DefaultClient, nil, probe, nil, nil).Handler()
+	baseURL := "https://example.test/school%2Fcampus"
+	result := invoke(t, handler, "GET", "/api/v1/courses/5000000000/faqs/3/ingestion-state?base_url="+url.QueryEscape(baseURL), "fixture", "", 200)
+	if probe.receivedBaseURL != baseURL || string(result) != `{"state":"DONE"}` {
+		t.Fatalf("incorrect base URL or state: %q, %s", probe.receivedBaseURL, result)
 	}
-	legacyBase := "https://example.test/school%2Fcampus+staff"
-	legacyPath := "/api/v1/courses/5000000000/faqs/3/ingestion-state?base_url=" + url.QueryEscape(url.QueryEscape(legacyBase))
-	invoke(t, h, "GET", legacyPath, "fixture", "", 200)
-	if probe.base != legacyBase {
-		t.Fatalf("legacy installation identity changed: %q", probe.base)
+	legacyBaseURL := "https://example.test/school%2Fcampus+staff"
+	legacyPath := "/api/v1/courses/5000000000/faqs/3/ingestion-state?base_url=" + url.QueryEscape(url.QueryEscape(legacyBaseURL))
+	invoke(t, handler, "GET", legacyPath, "fixture", "", 200)
+	if probe.receivedBaseURL != legacyBaseURL {
+		t.Fatalf("legacy installation identity changed: %q", probe.receivedBaseURL)
 	}
-	invoke(t, h, "GET", legacyPath, "limited", "", 403)
+	invoke(t, handler, "GET", legacyPath, "limited", "", 403)
 	for _, pair := range []struct {
 		id     string
 		status int
 	}{{"1", 202}, {"2", 503}, {"3", 404}} {
-		invoke(t, h, "POST", "/api/v1/webhooks/lectures/visibility", "fixture", `{"courseId":`+pair.id+`,"lectureId":8,"lectureUnitId":11,"baseUrl":"https://example.test"}`, pair.status)
+		invoke(t, handler, "POST", "/api/v1/webhooks/lectures/visibility", "fixture", `{"courseId":`+pair.id+`,"lectureId":8,"lectureUnitId":11,"baseUrl":"https://example.test"}`, pair.status)
 	}
-	if !bytes.Contains(invoke(t, h, "GET", "/openapi.json", "", "", 200), []byte("installationKey")) {
+	if !bytes.Contains(invoke(t, handler, "GET", "/openapi.json", "", "", 200), []byte("installationKey")) {
 		t.Error("missing authorization scheme")
 	}
 	for _, path := range []string{"/docs", "/redoc"} {
-		invoke(t, h, "GET", path, "", "", 200)
+		invoke(t, handler, "GET", path, "", "", 200)
 	}
 }
 
@@ -144,24 +144,24 @@ func TestRunOutlivesIncomingRequest(t *testing.T) {
 		reply <- string(data)
 	}))
 	defer target.Close()
-	p := &probeTutor{started: make(chan struct{}), release: make(chan struct{})}
-	s := New(t.Context(), cfg, target.Client(), p, nil, nil, nil)
-	h := s.Handler()
+	tutor := &probeTutor{started: make(chan struct{}), release: make(chan struct{})}
+	server := New(t.Context(), cfg, target.Client(), tutor, nil, nil, nil)
+	handler := server.Handler()
 	body := `{"settings":{"authenticationToken":"job","runId":"run-1","artemisBaseUrl":"` + target.URL + `"},"chatMode":"COURSE_CHAT","user":{"id":4},"course":{"id":5}}`
 	path := "/api/v1/pipelines/chat/run?event=build%20failed%2Btest"
-	invoke(t, h, "POST", path, "limited", body, 403)
-	result := invoke(t, h, "POST", path, "fixture", body, 202)
+	invoke(t, handler, "POST", path, "limited", body, 403)
+	result := invoke(t, handler, "POST", path, "fixture", body, 202)
 	if string(result) != "null" {
 		t.Fatal("incorrect 202 body")
 	}
 	select {
-	case <-p.started:
+	case <-tutor.started:
 	case <-time.After(5 * time.Second):
 		t.Fatal("async pipeline not started")
 	}
-	close(p.release)
-	s.Drain()
-	if p.count.Load() != 1 || len(reply) != 1 || !strings.Contains(<-reply, `"result":"build failed+test"`) {
+	close(tutor.release)
+	server.Drain()
+	if tutor.calls.Load() != 1 || len(reply) != 1 || !strings.Contains(<-reply, `"result":"build failed+test"`) {
 		t.Fatal("lost event or callback")
 	}
 }
@@ -169,13 +169,13 @@ func TestRunOutlivesIncomingRequest(t *testing.T) {
 func BenchmarkAuthenticatedVariants(b *testing.B) {
 	cfg := config.Defaults()
 	cfg.APIKeys = []config.APIKey{{Token: "test"}}
-	h := New(b.Context(), &cfg, http.DefaultClient, nil, nil, nil, nil).Handler()
+	handler := New(b.Context(), &cfg, http.DefaultClient, nil, nil, nil, nil).Handler()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/pipelines/CHAT/variants", nil)
 	req.Header.Set("Authorization", "test")
 	b.ReportAllocs()
 	for b.Loop() {
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
+		handler.ServeHTTP(w, req)
 		if w.Code != 200 {
 			b.Fatal(w.Code)
 		}
@@ -192,18 +192,18 @@ func TestRestartReportsInFlightRunOnceWhenWatchdogIsDisabled(t *testing.T) {
 		frames <- string(data)
 	}))
 	defer target.Close()
-	p := &probeTutor{started: make(chan struct{}), release: make(chan struct{})}
-	s := New(ctx, cfg, target.Client(), p, nil, nil, nil)
+	tutor := &probeTutor{started: make(chan struct{}), release: make(chan struct{})}
+	server := New(ctx, cfg, target.Client(), tutor, nil, nil, nil)
 	body := `{"settings":{"authenticationToken":"job","runId":"run-2","artemisBaseUrl":"` + target.URL + `"},"chatMode":"COURSE_CHAT","user":{"id":4},"course":{"id":5}}`
-	invoke(t, s.Handler(), "POST", "/api/v1/pipelines/chat/run", "fixture", body, 202)
+	invoke(t, server.Handler(), "POST", "/api/v1/pipelines/chat/run", "fixture", body, 202)
 	select {
-	case <-p.started:
+	case <-tutor.started:
 	case <-time.After(5 * time.Second):
 		t.Fatal("no active run")
 	}
-	watchdog.NotifyRestart(ctx)
-	close(p.release)
-	s.Drain()
+	watchdog.NotifyOpenRuns(ctx)
+	close(tutor.release)
+	server.Drain()
 	if len(frames) != 1 {
 		t.Fatalf("expected one terminal update, got %d", len(frames))
 	}
@@ -216,14 +216,14 @@ func TestRestartReportsInFlightRunOnceWhenWatchdogIsDisabled(t *testing.T) {
 func TestGlobalSearchNeverFallsBackToCloudWhenLocalIsDisabled(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.LocalLLMEnabled = false
-	h := New(t.Context(), cfg, http.DefaultClient, nil, nil, nil, nil).Handler()
-	result := invoke(t, h, "POST", "/api/v1/pipelines/global-search/run", "limited", `{"query":"How do stacks work?","settings":{"artemisBaseUrl":"http://parity:19091","authenticationToken":"hidden","selection":"LOCAL_AI"}}`, 400)
+	handler := New(t.Context(), cfg, http.DefaultClient, nil, nil, nil, nil).Handler()
+	result := invoke(t, handler, "POST", "/api/v1/pipelines/global-search/run", "limited", `{"query":"How do stacks work?","settings":{"artemisBaseUrl":"http://parity:19091","authenticationToken":"hidden","selection":"LOCAL_AI"}}`, 400)
 	if !bytes.Contains(result, []byte("local_llm_disabled")) || bytes.Contains(result, []byte("hidden")) {
 		t.Fatal("unsafe local selection rejection")
 	}
-	result = invoke(t, h, "POST", "/api/v1/search/lectures", "limited", `{"query":"How do stacks work?","artemisBaseUrl":"http://parity:19091","selection":"LOCAL_AI"}`, 400)
+	result = invoke(t, handler, "POST", "/api/v1/search/lectures", "limited", `{"query":"How do stacks work?","artemisBaseUrl":"http://parity:19091","selection":"LOCAL_AI"}`, 400)
 	if !bytes.Contains(result, []byte("local_llm_disabled")) {
 		t.Fatal("synchronous search accepted local mode when disabled")
 	}
-	invoke(t, h, "POST", "/api/v1/search/lectures", "limited", `{"query":"test","artemisBaseUrl":"http://parity:19091","selection":"NO_AI"}`, 422)
+	invoke(t, handler, "POST", "/api/v1/search/lectures", "limited", `{"query":"test","artemisBaseUrl":"http://parity:19091","selection":"NO_AI"}`, 422)
 }

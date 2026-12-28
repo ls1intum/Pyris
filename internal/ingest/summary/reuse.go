@@ -9,24 +9,24 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-func canReuseSummary(previous vector.Hit, pdf slides.Plan, transcript transcript.Plan, summary Plan, expected *string) bool {
-	if previous.ID == "" || expected == nil || *expected == "" ||
-		!Complete(summary.Segments.Stored, summary, expected, pdf.DisplayNumbers) || slices.ContainsFunc(summary.Segments.Stored, hasNoSummary) {
+func canReuseSummary(storedUnit vector.Hit, slidePlan slides.Plan, transcriptPlan transcript.Plan, plan Plan, fingerprint *string) bool {
+	if storedUnit.ID == "" || fingerprint == nil || *fingerprint == "" ||
+		!IsComplete(plan.Segments.Stored, plan, fingerprint, slidePlan.DisplayNumbers) || slices.ContainsFunc(plan.Segments.Stored, hasNoSummary) {
 		return false
 	}
-	stored := courseindex.Optional[string](previous.Properties, "content_fingerprint")
-	if stored != nil {
-		return *stored == *expected
+	storedFingerprint := courseindex.Optional[string](storedUnit.Properties, "content_fingerprint")
+	if storedFingerprint != nil {
+		return *storedFingerprint == *fingerprint
 	}
 
 	// An unstamped unit summary can be adopted only if no source row it
 	// summarized was replaced by a run that did not finish its unit summary.
-	return allUnstamped(pdf.Stored, "ingestion_run_id") &&
-		allUnstamped(transcript.Stored, "ingestion_run_id") &&
-		allUnstamped(summary.Segments.Stored, "content_fingerprint")
+	return allWithout(slidePlan.Stored, "ingestion_run_id") &&
+		allWithout(transcriptPlan.Stored, "ingestion_run_id") &&
+		allWithout(plan.Segments.Stored, "content_fingerprint")
 }
 
-func allUnstamped(rows []vector.Hit, field string) bool {
+func allWithout(rows []vector.Hit, field string) bool {
 	for _, row := range rows {
 		if row.Properties[field] != nil {
 			return false
@@ -35,27 +35,27 @@ func allUnstamped(rows []vector.Hit, field string) bool {
 	return true
 }
 
-func Complete(rows []vector.Hit, summary Plan, stamp *string, display []int) bool {
-	if len(rows) != summary.maxPage-summary.minPage+1 {
+func IsComplete(rows []vector.Hit, plan Plan, fingerprint *string, displayNumbers []int) bool {
+	if len(rows) != plan.maxPage-plan.minPage+1 {
 		return false
 	}
-	found := make(map[int]bool, len(rows))
+	foundPages := make(map[int]bool, len(rows))
 	for _, row := range rows {
 		page, ok := row.Properties["page_number"].(int)
-		if !ok || page < summary.minPage || page > summary.maxPage || found[page] {
+		if !ok || page < plan.minPage || page > plan.maxPage || foundPages[page] {
 			return false
 		}
-		if stored := courseindex.Optional[string](row.Properties, "content_fingerprint"); stored != nil && stamp != nil && *stored != *stamp {
+		if storedFingerprint := courseindex.Optional[string](row.Properties, "content_fingerprint"); storedFingerprint != nil && fingerprint != nil && *storedFingerprint != *fingerprint {
 			return false
 		}
-		if len(display) > 0 {
+		if len(displayNumbers) > 0 {
 			// Null numbers occur on pre-display-page segment rows and are
 			// tolerated for legacy adoption. New writes always stamp them.
-			if number, ok := row.Properties["display_page_number"].(int); ok && number != display[page-1] {
+			if number, ok := row.Properties["display_page_number"].(int); ok && number != displayNumbers[page-1] {
 				return false
 			}
 		}
-		found[page] = true
+		foundPages[page] = true
 	}
 	return true
 }

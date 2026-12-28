@@ -8,15 +8,15 @@ import (
 	"github.com/google/uuid"
 )
 
-func parts(content any) []any {
-	switch v := content.(type) {
+func contentParts(content any) []any {
+	switch value := content.(type) {
 	case string:
-		return []any{map[string]any{"type": "text", "text": v}}
+		return []any{map[string]any{"type": "text", "text": value}}
 	case []any:
-		return v
+		return value
 	case []map[string]any:
-		result := make([]any, len(v))
-		for i, part := range v {
+		result := make([]any, len(value))
+		for i, part := range value {
 			result[i] = part
 		}
 		return result
@@ -24,11 +24,11 @@ func parts(content any) []any {
 	return nil
 }
 
-func ollamaParams(m Model, r ChatRequest, messages []Message, format map[string]any) map[string]any {
+func ollamaParameters(model Model, request ChatRequest, messages []Message, format map[string]any) map[string]any {
 	converted := make([]Message, 0, len(messages))
-	for _, msg := range messages {
+	for _, message := range messages {
 		var texts, images []string
-		for _, raw := range parts(msg["content"]) {
+		for _, raw := range contentParts(message["content"]) {
 			part, _ := raw.(map[string]any)
 			if text, ok := part["text"].(string); ok {
 				texts = append(texts, text)
@@ -40,45 +40,45 @@ func ollamaParams(m Model, r ChatRequest, messages []Message, format map[string]
 				}
 			}
 		}
-		next := Message{"role": msg["role"], "content": strings.Join(texts, "\n")}
+		next := Message{"role": message["role"], "content": strings.Join(texts, "\n")}
 		if len(images) > 0 {
 			next["images"] = images
 		}
-		if calls, ok := msg["tool_calls"].([]map[string]any); ok {
+		if calls, ok := message["tool_calls"].([]map[string]any); ok {
 			var toolCalls []any
 			for _, call := range calls {
-				fn, _ := call["function"].(map[string]any)
-				arguments, _ := fn["arguments"].(string)
-				var args map[string]any
-				if json.Unmarshal([]byte(arguments), &args) == nil {
-					toolCalls = append(toolCalls, map[string]any{"function": map[string]any{"name": fn["name"], "arguments": args}})
+				function, _ := call["function"].(map[string]any)
+				arguments, _ := function["arguments"].(string)
+				var values map[string]any
+				if json.Unmarshal([]byte(arguments), &values) == nil {
+					toolCalls = append(toolCalls, map[string]any{"function": map[string]any{"name": function["name"], "arguments": values}})
 				}
 			}
 			next["tool_calls"] = toolCalls
 		}
-		if msg["role"] == "tool" && msg["name"] != nil {
-			next["tool_name"] = msg["name"]
+		if message["role"] == "tool" && message["name"] != nil {
+			next["tool_name"] = message["name"]
 		}
 		converted = append(converted, next)
 	}
-	params := map[string]any{"model": m.Model, "messages": converted, "stream": r.OnDelta != nil, "options": m.Options}
-	if len(r.Tools) > 0 && r.ToolChoice != "none" {
-		params["tools"] = r.Tools
+	parameters := map[string]any{"model": model.Model, "messages": converted, "stream": request.OnDelta != nil, "options": model.Options}
+	if len(request.Tools) > 0 && request.ToolChoice != "none" {
+		parameters["tools"] = request.Tools
 	}
-	if m.Think != nil {
-		params["think"] = m.Think
+	if model.Think != nil {
+		parameters["think"] = model.Think
 	}
 	if schema, ok := format["json_schema"].(map[string]any); ok {
-		params["format"] = schema["schema"]
+		parameters["format"] = schema["schema"]
 	} else if format["type"] == "json_object" {
-		params["format"] = "json"
+		parameters["format"] = "json"
 	}
-	return params
+	return parameters
 }
 
-func readOllama(body io.Reader, r ChatRequest, stream bool) (answer, error) {
-	dec := json.NewDecoder(body)
-	var a answer
+func readOllama(body io.Reader, request ChatRequest, stream bool) (providerAnswer, error) {
+	decoder := json.NewDecoder(body)
+	var parsed providerAnswer
 	var text strings.Builder
 	for {
 		var frame struct {
@@ -88,32 +88,32 @@ func readOllama(body io.Reader, r ChatRequest, stream bool) (answer, error) {
 			Prompt     json.RawMessage `json:"prompt_eval_count"`
 			Completion json.RawMessage `json:"eval_count"`
 		}
-		if err := dec.Decode(&frame); err != nil {
-			return a, err
+		if err := decoder.Decode(&frame); err != nil {
+			return parsed, err
 		}
 		if frame.Error != "" {
-			return a, failedResponse(nil)
+			return parsed, failedResponse(nil)
 		}
-		if len(frame.Message.Calls) > 0 && len(a.calls) == 0 && r.OnReset != nil {
-			r.OnReset()
+		if len(frame.Message.Calls) > 0 && len(parsed.calls) == 0 && request.OnReset != nil {
+			request.OnReset()
 		}
 		for _, tool := range frame.Message.Calls {
 			id := tool.ID
 			if id == "" {
 				id = "call_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:24]
 			}
-			a.calls = append(a.calls, ToolCall{id, tool.Function.Name, argumentText(tool.Function.Arguments)})
+			parsed.calls = append(parsed.calls, ToolCall{id, tool.Function.Name, argumentText(tool.Function.Arguments)})
 		}
-		if len(a.calls) == 0 && frame.Message.Content != "" {
+		if len(parsed.calls) == 0 && frame.Message.Content != "" {
 			text.WriteString(frame.Message.Content)
 			if stream {
-				r.OnDelta(frame.Message.Content)
+				request.OnDelta(frame.Message.Content)
 			}
 		}
 		if !stream || frame.Done {
-			a.text = text.String()
-			a.usage = &providerUsage{Prompt: frame.Prompt, Completion: frame.Completion}
-			return a, nil
+			parsed.text = text.String()
+			parsed.usage = &providerUsage{Prompt: frame.Prompt, Completion: frame.Completion}
+			return parsed, nil
 		}
 	}
 }

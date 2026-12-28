@@ -15,7 +15,7 @@ import (
 	"github.com/getsentry/sentry-go"
 )
 
-type key struct{}
+type traceKey struct{}
 
 // span is one span of the OpenTelemetry protocol in its JSON form.
 type span struct {
@@ -37,49 +37,49 @@ type attribute struct {
 }
 
 type trace struct {
-	exporter *exporter
-	id       string
-	root     string
-	name     string
-	run      string
-	mu       sync.Mutex
-	spans    []span
+	exporter   *exporter
+	id         string
+	rootSpanID string
+	name       string
+	runDigest  string
+	mu         sync.Mutex
+	spans      []span
 }
 
 // Start associates model calls with their pipeline. Even valid UUIDs were
 // authentication tokens on older Artemis releases, so no raw run ID leaves
 // the process. A digest lets operators correlate retries of a single run.
-func Start(ctx context.Context, name, run string) (context.Context, func(error)) {
-	attrs := []slog.Attr{slog.String("pipeline", name)}
+func StartRun(ctx context.Context, pipeline, run string) (context.Context, func(error)) {
+	logAttributes := []slog.Attr{slog.String("pipeline", pipeline)}
 	if run != "" {
 		digest := sha256.Sum256([]byte(run))
 		run = "run-" + hex.EncodeToString(digest[:12])
-		attrs = append(attrs, slog.String("run", run))
+		logAttributes = append(logAttributes, slog.String("run", run))
 	}
-	ctx = context.WithValue(ctx, logKey{}, attrs)
-	root, _ := ctx.Value(key{}).(*trace)
-	if root == nil {
+	ctx = context.WithValue(ctx, logAttributesKey{}, logAttributes)
+	parent, _ := ctx.Value(traceKey{}).(*trace)
+	if parent == nil {
 		return ctx, func(error) {}
 	}
-	e := root.exporter
-	t := &trace{exporter: e, id: randomID(16), root: randomID(8), name: name, run: run}
-	ctx = context.WithValue(ctx, key{}, t)
+	target := parent.exporter
+	current := &trace{exporter: target, id: randomID(16), rootSpanID: randomID(8), name: pipeline, runDigest: run}
+	ctx = context.WithValue(ctx, traceKey{}, current)
 	begin := time.Now()
 	var hub *sentry.Hub
 	var transaction *sentry.Span
-	if e.sentry != nil {
-		hub = sentry.NewHub(e.sentry, sentry.NewScope())
+	if target.sentry != nil {
+		hub = sentry.NewHub(target.sentry, sentry.NewScope())
 		// The service log has the cause under the same run digest.
 		hub.Scope().SetTag("run", run)
 		ctx = sentry.SetHubOnContext(ctx, hub)
-		if e.sentry.Options().EnableTracing {
-			transaction = sentry.StartTransaction(ctx, name, sentry.WithOpName("pyris.pipeline"))
+		if target.sentry.Options().EnableTracing {
+			transaction = sentry.StartTransaction(ctx, pipeline, sentry.WithOpName("pyris.pipeline"))
 			ctx = transaction.Context()
 		}
 	}
 	return ctx, func(err error) {
 		if hub != nil && err != nil && ctx.Err() == nil {
-			hub.CaptureMessage("Pyris " + name + " failed")
+			hub.CaptureMessage("Pyris " + pipeline + " failed")
 		}
 		if transaction != nil {
 			if err != nil {
@@ -87,14 +87,14 @@ func Start(ctx context.Context, name, run string) (context.Context, func(error))
 			}
 			transaction.Finish()
 		}
-		if e.queue != nil {
-			t.add(t.root, "", name, begin, err, "langfuse.observation.type", "span")
-			t.mu.Lock()
-			batch := t.spans
-			t.spans = nil
-			t.mu.Unlock()
+		if target.queue != nil {
+			current.addSpan(current.rootSpanID, "", pipeline, begin, err, "langfuse.observation.type", "span")
+			current.mu.Lock()
+			batch := current.spans
+			current.spans = nil
+			current.mu.Unlock()
 			select {
-			case e.queue <- batch:
+			case target.queue <- batch:
 			default:
 				slog.Warn("Langfuse queue full, dropping a trace")
 			}
@@ -103,39 +103,39 @@ func Start(ctx context.Context, name, run string) (context.Context, func(error))
 }
 
 // Record adds a model call to the trace of its pipeline.
-func Record(ctx context.Context, operation, model string, start time.Time, input, output int, err error) {
-	t, _ := ctx.Value(key{}).(*trace)
-	if t == nil || t.id == "" || t.exporter.queue == nil {
+func RecordCall(ctx context.Context, operation, model string, start time.Time, input, output int, err error) {
+	current, _ := ctx.Value(traceKey{}).(*trace)
+	if current == nil || current.id == "" || current.exporter.queue == nil {
 		return
 	}
 	if model == "" {
-		t.add(randomID(8), t.root, operation, start, err, "langfuse.observation.type", "span")
+		current.addSpan(randomID(8), current.rootSpanID, operation, start, err, "langfuse.observation.type", "span")
 		return
 	}
 	usage, _ := json.Marshal(map[string]int{"input": input, "output": output, "total": input + output})
-	t.add(randomID(8), t.root, operation, start, err, "langfuse.observation.type", "generation",
+	current.addSpan(randomID(8), current.rootSpanID, operation, start, err, "langfuse.observation.type", "generation",
 		"langfuse.observation.model.name", model, "langfuse.observation.usage_details", string(usage))
 }
 
 // add ends a span now. Langfuse filters by the attributes of single spans, so
 // each one carries those of its trace.
-func (t *trace) add(id, parent, name string, start time.Time, err error, attributes ...string) {
-	attributes = append(attributes, "langfuse.trace.name", t.name, "langfuse.environment", t.exporter.env)
-	if t.run != "" {
-		attributes = append(attributes, "langfuse.session.id", t.run)
+func (t *trace) addSpan(id, parent, name string, start time.Time, err error, attributes ...string) {
+	attributes = append(attributes, "langfuse.trace.name", t.name, "langfuse.environment", t.exporter.environment)
+	if t.runDigest != "" {
+		attributes = append(attributes, "langfuse.session.id", t.runDigest)
 	}
 	if err != nil {
 		attributes = append(attributes, "langfuse.observation.level", "ERROR")
 	}
-	s := span{TraceID: t.id, ID: id, Parent: parent, Name: name, Kind: 1,
+	ended := span{TraceID: t.id, ID: id, Parent: parent, Name: name, Kind: 1,
 		Start: strconv.FormatInt(start.UnixNano(), 10), End: strconv.FormatInt(time.Now().UnixNano(), 10)}
 	for pair := range slices.Chunk(attributes, 2) {
-		a := attribute{Key: pair[0]}
-		a.Value.Text = pair[1]
-		s.Attributes = append(s.Attributes, a)
+		converted := attribute{Key: pair[0]}
+		converted.Value.Text = pair[1]
+		ended.Attributes = append(ended.Attributes, converted)
 	}
 	t.mu.Lock()
-	t.spans = append(t.spans, s)
+	t.spans = append(t.spans, ended)
 	t.mu.Unlock()
 }
 

@@ -15,31 +15,31 @@ const TopLogprobs = 10
 
 var foldCase = cases.Fold()
 
-func FromLogprobs(entries []llm.Logprob) float64 {
-	if len(entries) == 0 {
+func FromLogprobs(tokens []llm.Logprob) float64 {
+	if len(tokens) == 0 {
 		return 0
 	}
-	var rich bool
-	for _, entry := range entries {
+	var hasAlternatives bool
+	for _, entry := range tokens {
 		if len(entry.TopLogprobs) > 0 {
-			rich = true
+			hasAlternatives = true
 			break
 		}
 	}
-	if !rich {
+	if !hasAlternatives {
 		var sum float64
-		for _, token := range entries {
+		for _, token := range tokens {
 			sum += token.Logprob
 		}
-		return UnitInterval(math.Exp(sum / float64(len(entries))))
+		return ClampProbability(math.Exp(sum / float64(len(tokens))))
 	}
 	var uncertainty float64
-	for _, token := range entries {
+	for _, token := range tokens {
 		if score, uncertain := tokenUncertainty(token); uncertain {
 			uncertainty = 0.9*uncertainty + score
 		}
 	}
-	return UnitInterval(math.Exp(-uncertainty))
+	return ClampProbability(math.Exp(-uncertainty))
 }
 
 func normalizeToken(text string) string {

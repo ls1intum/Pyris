@@ -9,23 +9,23 @@ import (
 )
 
 var (
-	claimMarkers = regexp.MustCompile(`([.!?]|\$\$) ?((?:\[\d+\])+)`)
-	singleMarker = regexp.MustCompile(`\[(\d+)\]`)
+	claimCitation = regexp.MustCompile(`([.!?]|\$\$) ?((?:\[\d+\])+)`)
+	singleMarker  = regexp.MustCompile(`\[(\d+)\]`)
 )
 
 func rewriteMarkers(text string, rewrite func([]int) []int) string {
-	return claimMarkers.ReplaceAllStringFunc(text, func(match string) string {
+	return claimCitation.ReplaceAllStringFunc(text, func(match string) string {
 		start := strings.IndexByte(match, '[')
 		markers := match[start:]
-		values := make([]int, 0, strings.Count(markers, "["))
+		ids := make([]int, 0, strings.Count(markers, "["))
 		for _, marker := range singleMarker.FindAllStringSubmatch(markers, -1) {
 			if id, err := strconv.Atoi(marker[1]); err == nil {
-				values = append(values, id)
+				ids = append(ids, id)
 			}
 		}
 		var out strings.Builder
 		out.WriteString(match[:start])
-		for _, id := range rewrite(values) {
+		for _, id := range rewrite(ids) {
 			out.WriteByte('[')
 			out.WriteString(strconv.Itoa(id))
 			out.WriteByte(']')
@@ -37,7 +37,7 @@ func rewriteMarkers(text string, rewrite func([]int) []int) string {
 func ReadingOrder(answer string, used map[int]bool) []int {
 	order := make([]int, 0, len(used))
 	seen := make(map[int]bool, len(used))
-	for _, chain := range claimMarkers.FindAllString(answer, -1) {
+	for _, chain := range claimCitation.FindAllString(answer, -1) {
 		for _, marker := range singleMarker.FindAllStringSubmatch(chain, -1) {
 			id, err := strconv.Atoi(marker[1])
 			if err == nil && used[id-1] && !seen[id-1] {

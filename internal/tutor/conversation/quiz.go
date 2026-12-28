@@ -48,15 +48,15 @@ func describeJSON(raw json.RawMessage) string {
 			}
 		}
 		questions := make([]string, 0, len(widget.Questions))
-		for i, q := range widget.Questions {
-			if q.Question == nil {
+		for i, question := range widget.Questions {
+			if question.Question == nil {
 				break
 			}
 			response := responses[i]
 			if response == nil {
-				response = q.Response
+				response = question.Response
 			}
-			questions = append(questions, describeQuizQuestion(q, i+1, response))
+			questions = append(questions, describeQuizQuestion(question, i+1, response))
 		}
 		if len(questions) == len(widget.Questions) {
 			return clipQuizDescription("[" + strings.Join(questions, "\n") + "]")
@@ -81,27 +81,27 @@ func clipQuizDescription(text string) string {
 	return text
 }
 
-func describeQuizQuestion(q QuizQuestion, number int, response *quizResponse) string {
+func describeQuizQuestion(question QuizQuestion, number int, response *quizResponse) string {
 	label := "Quiz question"
 	if number > 0 {
 		label += fmt.Sprint(" ", number)
 	}
 	var text strings.Builder
-	fmt.Fprintf(&text, "%s shown to the student: %s", label, *q.Question)
-	for i, option := range q.Options {
+	fmt.Fprintf(&text, "%s shown to the student: %s", label, *question.Question)
+	for i, option := range question.Options {
 		fmt.Fprintf(&text, "\n  %d) %s", i+1, option.Text)
 		if option.Correct {
 			text.WriteString(" (correct)")
 		}
 	}
-	if q.Explanation != "" {
-		fmt.Fprintf(&text, "\n  Explanation: %s", q.Explanation)
+	if question.Explanation != "" {
+		fmt.Fprintf(&text, "\n  Explanation: %s", question.Explanation)
 	}
 	if response != nil && response.Submitted && response.SelectedIndex != nil &&
-		*response.SelectedIndex >= 0 && *response.SelectedIndex < len(q.Options) {
+		*response.SelectedIndex >= 0 && *response.SelectedIndex < len(question.Options) {
 		selected := *response.SelectedIndex
 		verdict := "incorrect"
-		if q.Options[selected].Correct {
+		if question.Options[selected].Correct {
 			verdict = "correct"
 		}
 		fmt.Fprintf(&text, "\n  The student answered option %d (%s).", selected+1, verdict)

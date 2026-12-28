@@ -19,20 +19,20 @@ import (
 )
 
 func TestBatchRetriesOnlyFailedObjects(t *testing.T) {
-	var mu sync.Mutex
+	var lock sync.Mutex
 	var got [][]string
-	httpTest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct{ Objects []Object }
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Objects []Object }
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Error(err)
 			return
 		}
-		ids := make([]string, len(req.Objects))
-		for i, object := range req.Objects {
+		ids := make([]string, len(request.Objects))
+		for i, object := range request.Objects {
 			ids[i] = object.ID
 		}
-		mu.Lock()
-		defer mu.Unlock()
+		lock.Lock()
+		defer lock.Unlock()
 		got = append(got, ids)
 		if len(got) == 1 {
 			io.WriteString(w, `[{"id":"second","result":{"status":"FAILED","errors":{"error":[{"message":"read only"}]}}},{"id":"first","result":{"status":"SUCCESS"}}]`)
@@ -40,14 +40,14 @@ func TestBatchRetriesOnlyFailedObjects(t *testing.T) {
 		}
 		io.WriteString(w, `[{"id":"second","result":{"status":"SUCCESS"}}]`)
 	}))
-	defer httpTest.Close()
-	client := &Client{endpoint: httpTest.URL, http: httpTest.Client()}
+	defer server.Close()
+	client := &Client{endpoint: server.URL, http: server.Client()}
 	err := client.Write(t.Context(), FAQs, []Object{{ID: "first"}, {ID: "second"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	mu.Lock()
-	defer mu.Unlock()
+	lock.Lock()
+	defer lock.Unlock()
 	if len(got) != 2 || len(got[0]) != 2 || len(got[1]) != 1 || got[1][0] != "second" {
 		t.Fatalf("expected the retry to keep the second ID and omit the first, got %v", got)
 	}
@@ -75,14 +75,14 @@ func TestSilentDatabaseIsNotSearchedAgain(t *testing.T) {
 	if status.Code(err) != codes.DeadlineExceeded || attempts != 1 {
 		t.Errorf("%d attempts: %v", attempts, err)
 	}
-	if !transient(status.Error(codes.Unavailable, "connection refused")) || !transient(context.DeadlineExceeded) {
+	if !isTransient(status.Error(codes.Unavailable, "connection refused")) || !isTransient(context.DeadlineExceeded) {
 		t.Error("a short outage or a slow write is not retried")
 	}
 }
 
 func TestTransientBudgetExhaustion(t *testing.T) {
 	ctx := context.WithValue(t.Context(), retryContextKey{}, &retryBudget{})
-	for _, tt := range []struct {
+	for _, tc := range []struct {
 		code        int
 		rateLimited bool
 	}{
@@ -93,15 +93,15 @@ func TestTransientBudgetExhaustion(t *testing.T) {
 		calls := 0
 		err := retry(ctx, func() error {
 			calls++
-			return &statusError{code: tt.code}
+			return &statusError{code: tc.code}
 		})
-		if calls != 1 || errors.Is(err, ErrRateLimited) != tt.rateLimited {
-			t.Errorf("HTTP %d: attempts=%d error=%v", tt.code, calls, err)
+		if calls != 1 || errors.Is(err, ErrRateLimited) != tc.rateLimited {
+			t.Errorf("HTTP %d: attempts=%d error=%v", tc.code, calls, err)
 		}
 	}
 }
 
-func dialect(t *testing.T) config.Weaviate {
+func testDatabase(t *testing.T) config.Weaviate {
 	t.Helper()
 	port := os.Getenv("PYRIS_TEST_VECTOR_WEAVIATE_PORT")
 	if port == "" {

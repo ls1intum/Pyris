@@ -9,26 +9,26 @@ import (
 	"unicode/utf8"
 )
 
-func assessPages(chunks map[int][]string) (float64, []string) {
-	if len(chunks) == 0 {
+func assessPages(chunksByPage map[int][]string) (float64, []string) {
+	if len(chunksByPage) == 0 {
 		return 0, []string{"no chunks"}
 	}
 	kinds := []string{"empty", "thin", "garbled"}
-	pages := make([][]int, len(kinds))
-	for page, pieces := range chunks {
-		text := strings.TrimSpace(strings.Join(pieces, ""))
+	flaggedPages := make([][]int, len(kinds))
+	for page, chunks := range chunksByPage {
+		text := strings.TrimSpace(strings.Join(chunks, ""))
 		switch {
 		case text == "":
-			pages[0] = append(pages[0], page)
+			flaggedPages[0] = append(flaggedPages[0], page)
 		case utf8.RuneCountInString(text) < 80:
-			pages[1] = append(pages[1], page)
+			flaggedPages[1] = append(flaggedPages[1], page)
 		case readableFraction(text) < 0.5:
-			pages[2] = append(pages[2], page)
+			flaggedPages[2] = append(flaggedPages[2], page)
 		}
 	}
 	flags := make([]string, 0, len(kinds))
-	bad := 0
-	for i, group := range pages {
+	flaggedCount := 0
+	for i, group := range flaggedPages {
 		if len(group) == 0 {
 			continue
 		}
@@ -38,25 +38,25 @@ func assessPages(chunks map[int][]string) (float64, []string) {
 			numbers[j] = strconv.Itoa(page)
 		}
 		flags = append(flags, kinds[i]+" pages: ["+strings.Join(numbers, ", ")+"]")
-		bad += len(group)
+		flaggedCount += len(group)
 	}
-	score := float64(len(chunks)-bad) / float64(len(chunks))
+	score := float64(len(chunksByPage)-flaggedCount) / float64(len(chunksByPage))
 	return math.RoundToEven(score*10000) / 10000, flags
 }
 
 func readableFraction(text string) float64 {
-	var count, letters int
+	var characterCount, readableCount int
 	for _, r := range text {
 		if unicode.IsSpace(r) {
 			continue
 		}
-		count++
+		characterCount++
 		if unicode.IsLetter(r) || unicode.IsNumber(r) {
-			letters++
+			readableCount++
 		}
 	}
-	if count == 0 {
+	if characterCount == 0 {
 		return 0
 	}
-	return float64(letters) / float64(count)
+	return float64(readableCount) / float64(characterCount)
 }

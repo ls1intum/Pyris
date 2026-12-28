@@ -6,26 +6,26 @@ import (
 )
 
 type Config struct {
-	APIKeys                        []APIKey                                    `yaml:"api_keys"`
-	EnvVars                        map[string]string                           `yaml:"env_vars"`
-	Weaviate                       Weaviate                                    `yaml:"weaviate"`
-	Langfuse                       Langfuse                                    `yaml:"langfuse"`
-	LocalLLMEnabled                bool                                        `yaml:"local_llm_enabled"`
-	APIDocsEnabled                 bool                                        `yaml:"api_docs_enabled"`
-	WatchdogEnabled                bool                                        `yaml:"watchdog_enabled"`
-	LLMConfiguration               map[string]map[string]map[string]RoleModels `yaml:"llm_configuration"`
-	Models                         map[string]Model                            `yaml:"-"`
-	Transcription                  Transcription                               `yaml:"transcription"`
-	IngestionWorker                Worker                                      `yaml:"ingestion_worker"`
-	LectureIngestion               LectureIngestion                            `yaml:"lecture_ingestion"`
-	GlobalSearchRerankFloor        float64                                     `yaml:"global_search_rerank_floor"`
-	GlobalSearchExpandUnits        bool                                        `yaml:"global_search_expand_units"`
-	GlobalSearchExpandMaxUnits     int                                         `yaml:"global_search_expand_max_units"`
-	GlobalSearchExpandPerUnit      int                                         `yaml:"global_search_expand_per_unit"`
-	GlobalSearchExpandFetchLimit   int                                         `yaml:"global_search_expand_fetch_limit"`
-	GlobalSearchRerankResultsList  bool                                        `yaml:"global_search_rerank_results_list"`
-	GlobalSearchRerankListTimeoutS float64                                     `yaml:"global_search_rerank_list_timeout_s"`
-	GlobalSearchLaneDepthMax       int                                         `yaml:"global_search_lane_depth_max"`
+	APIKeys                              []APIKey                                    `yaml:"api_keys"`
+	EnvVars                              map[string]string                           `yaml:"env_vars"`
+	Weaviate                             Weaviate                                    `yaml:"weaviate"`
+	Langfuse                             Langfuse                                    `yaml:"langfuse"`
+	LocalLLMEnabled                      bool                                        `yaml:"local_llm_enabled"`
+	APIDocsEnabled                       bool                                        `yaml:"api_docs_enabled"`
+	WatchdogEnabled                      bool                                        `yaml:"watchdog_enabled"`
+	LLMConfiguration                     map[string]map[string]map[string]RoleModels `yaml:"llm_configuration"`
+	Models                               map[string]Model                            `yaml:"-"`
+	Transcription                        Transcription                               `yaml:"transcription"`
+	IngestionWorker                      Worker                                      `yaml:"ingestion_worker"`
+	LectureIngestion                     LectureIngestion                            `yaml:"lecture_ingestion"`
+	GlobalSearchRerankFloor              float64                                     `yaml:"global_search_rerank_floor"`
+	GlobalSearchExpandUnits              bool                                        `yaml:"global_search_expand_units"`
+	GlobalSearchExpandMaxUnits           int                                         `yaml:"global_search_expand_max_units"`
+	GlobalSearchExpandPerUnit            int                                         `yaml:"global_search_expand_per_unit"`
+	GlobalSearchExpandFetchLimit         int                                         `yaml:"global_search_expand_fetch_limit"`
+	GlobalSearchRerankResultsList        bool                                        `yaml:"global_search_rerank_results_list"`
+	GlobalSearchRerankListTimeoutSeconds float64                                     `yaml:"global_search_rerank_list_timeout_s"`
+	GlobalSearchLaneDepthMax             int                                         `yaml:"global_search_lane_depth_max"`
 }
 
 type Weaviate struct {
@@ -89,9 +89,9 @@ type Transcription struct {
 
 // Application reads the service settings without loading model credentials.
 // The standalone census measurement only needs the vector database.
-func Application() (*Config, error) {
+func LoadSettings() (*Config, error) {
 	cfg := Defaults()
-	if err := read("APPLICATION_YML_PATH", &cfg); err != nil {
+	if err := readFile("APPLICATION_YML_PATH", &cfg); err != nil {
 		return nil, err
 	}
 	return &cfg, nil

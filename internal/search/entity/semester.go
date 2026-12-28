@@ -84,16 +84,16 @@ func DropSemesterTwins(sources []Source, query string) []Source {
 }
 
 func prefersSemester(challenger, incumbent Source, now time.Time) bool {
-	a, b := challenger.referenceDate, incumbent.referenceDate
-	if a == nil || b == nil {
-		return a != nil
+	challengerDate, incumbentDate := challenger.referenceDate, incumbent.referenceDate
+	if challengerDate == nil || incumbentDate == nil {
+		return challengerDate != nil
 	}
-	releasedA, releasedB := !a.After(now), !b.After(now)
-	if releasedA != releasedB {
-		return releasedA
+	challengerStarted, incumbentStarted := !challengerDate.After(now), !incumbentDate.After(now)
+	if challengerStarted != incumbentStarted {
+		return challengerStarted
 	}
-	if releasedA {
-		return a.After(*b)
+	if challengerStarted {
+		return challengerDate.After(*incumbentDate)
 	}
-	return a.Before(*b)
+	return challengerDate.Before(*incumbentDate)
 }

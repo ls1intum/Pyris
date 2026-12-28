@@ -8,7 +8,7 @@ import (
 
 const languageCount = 55
 
-type languageDetector struct {
+type detector struct {
 	languages      []string
 	grams          map[uint64]int
 	weights        [][languageCount]float64
@@ -22,7 +22,7 @@ var webAddress = regexp.MustCompile(`https?://[-_.?&~;+=/#0-9A-Za-z]+`)
 
 var mailAddress = regexp.MustCompile(`[-_.0-9A-Za-z]{1,64}@[-_0-9A-Za-z]{1,255}[-_.0-9A-Za-z]{1,255}`)
 
-func (d *languageDetector) extractGrams(text string) []int {
+func (d *detector) extractGrams(text string) []int {
 	runes := []rune(text)
 	cleaned := make([]rune, 0, min(len(runes), 10000))
 	latin, nonLatin := 0, 0
@@ -89,7 +89,7 @@ func isUpper(char rune) bool {
 	return unicode.IsUpper(char) || unicode.Is(unicode.Other_Uppercase, char)
 }
 
-func (d *languageDetector) normalize(char rune) rune {
+func (d *detector) normalize(char rune) rune {
 	switch {
 	case char <= 0x7f:
 		if char < 'A' || char > 'z' || char > 'Z' && char < 'a' {
@@ -125,17 +125,17 @@ func (d *languageDetector) normalize(char rune) rune {
 	return char
 }
 
-func (d *languageDetector) detect(grams []int, languages []int) (string, float64) {
+func (d *detector) classify(grams []int, languages []int) (string, float64) {
 	var total [languageCount]float64
-	random := newLanguageRandom()
+	generator := newPythonRandom()
 	for range 7 {
 		var probability [languageCount]float64
 		for i := range languages {
 			probability[i] = 1 / float64(len(languages))
 		}
-		alpha := (0.5 + 0.05*random.gauss()) / 10000
+		alpha := (0.5 + 0.05*generator.gauss()) / 10000
 		for i := 0; ; i++ {
-			weights := &d.weights[grams[random.choice(len(grams))]]
+			weights := &d.weights[grams[generator.chooseIndex(len(grams))]]
 			for j, language := range languages {
 				probability[j] *= alpha + weights[language]
 			}
@@ -143,15 +143,15 @@ func (d *languageDetector) detect(grams []int, languages []int) (string, float64
 				continue
 			}
 			var sum float64
-			for _, p := range probability[:len(languages)] {
-				sum += p
+			for _, value := range probability[:len(languages)] {
+				sum += value
 			}
-			var maxP float64
+			var highest float64
 			for j := range languages {
 				probability[j] /= sum
-				maxP = max(maxP, probability[j])
+				highest = max(highest, probability[j])
 			}
-			if maxP > 0.99999 || i >= 1000 {
+			if highest > 0.99999 || i >= 1000 {
 				break
 			}
 		}

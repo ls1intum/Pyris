@@ -20,21 +20,21 @@ var (
 	})
 )
 
-func Text(props map[string]any, field string) string {
-	value, _ := props[field].(string)
+func Text(properties map[string]any, field string) string {
+	value, _ := properties[field].(string)
 	return value
 }
 
-func Number(props map[string]any, field string) *int {
-	if value, ok := props[field].(int); ok {
+func Number(properties map[string]any, field string) *int {
+	if value, ok := properties[field].(int); ok {
 		return &value
 	}
 	return nil
 }
 
-func DisplayPage(props map[string]any) *int {
-	if displayed := Number(props, "display_page_number"); displayed != nil {
+func DisplayPage(properties map[string]any) *int {
+	if displayed := Number(properties, "display_page_number"); displayed != nil {
 		return displayed
 	}
-	return Number(props, "page_number")
+	return Number(properties, "page_number")
 }

@@ -18,67 +18,67 @@ import (
 )
 
 type lecturePlan struct {
-	id         courseindex.Owner
+	owner      courseindex.Owner
 	runID      string
 	previous   vector.Hit
-	pdf        slides.Plan
+	slides     slides.Plan
 	transcript transcript.Plan
 	summary    summary.Plan
 }
 
-func (s *Service) Lecture(ctx context.Context, dto api.IngestionPipelineExecutionDto, cb callback.Reporter) (fields callback.Fields, err error) {
-	ctx = vector.WithRetry(ctx)
-	p := &job.Progress{Callback: cb}
+func (s *Service) IngestLecture(ctx context.Context, request api.IngestionPipelineExecutionDto, reporter callback.Reporter) (fields callback.Fields, err error) {
+	ctx = vector.WithRetryBudget(ctx)
+	progress := &job.Progress{Reporter: reporter}
 	fields = make(callback.Fields)
-	defer func() { fields["tokens"] = p.Usage() }()
-	if err := s.db.Ensure(ctx); err != nil {
+	defer func() { fields["tokens"] = progress.Usage() }()
+	if err := s.db.EnsureSchema(ctx); err != nil {
 		return fields, job.Failure(ctx, job.WriteFailed, "Could not prepare the lecture index.", err)
 	}
-	key := courseindex.UnitOwner(dto.Settings.ArtemisBaseUrl, dto.PyrisLectureUnit)
-	plan := lecturePlan{id: key, runID: uuid.NewString()}
-	plan.previous, err = s.readInitialUnit(ctx, key)
+	owner := courseindex.UnitOwner(request.Settings.ArtemisBaseUrl, request.PyrisLectureUnit)
+	plan := lecturePlan{owner: owner, runID: uuid.NewString()}
+	plan.previous, err = s.readStoredUnit(ctx, owner)
 	if err != nil {
 		return fields, job.Failure(ctx, job.AuditFailed, "Could not read the indexed lecture unit.", err)
 	}
-	if err := (&video.Transcriber{Config: s.cfg, Models: s.models}).Process(ctx, p, &dto); err != nil {
+	if err := (&video.Transcriber{Config: s.cfg, Models: s.models}).EnsureTranscript(ctx, progress, &request); err != nil {
 		return fields, err
 	}
-	plan.pdf, err = (&slides.Preparer{Config: s.cfg, Models: s.models, Index: s.index()}).Prepare(ctx, p, key, dto, plan.runID, plan.previous.Properties)
+	plan.slides, err = (&slides.Preparer{Config: s.cfg, Models: s.models, Index: s.index()}).Prepare(ctx, progress, owner, request, plan.runID, plan.previous.Properties)
 	if err != nil {
 		return fields, err
 	}
-	if err := s.storeSource(ctx, key, vector.Lectures, plan.pdf.Replacement, &plan.pdf); err != nil {
+	if err := s.storeSource(ctx, owner, vector.Lectures, plan.slides.Replacement, &plan.slides); err != nil {
 		return fields, err
 	}
-	plan.transcript, err = (&transcript.Preparer{Config: s.cfg, Models: s.models, Index: s.index()}).Prepare(ctx, p, key, dto, plan.runID)
+	plan.transcript, err = (&transcript.Preparer{Config: s.cfg, Models: s.models, Index: s.index()}).Prepare(ctx, progress, owner, request, plan.runID)
 	if err != nil {
 		return fields, err
 	}
-	if err := s.storeSource(ctx, key, vector.LectureTranscriptions, plan.transcript.Replacement, nil); err != nil {
+	if err := s.storeSource(ctx, owner, vector.LectureTranscriptions, plan.transcript.Replacement, nil); err != nil {
 		return fields, err
 	}
-	plan.summary, err = (&summary.Preparer{Config: s.cfg, Models: s.models, Index: s.index()}).Prepare(ctx, p, key, dto, plan.pdf, plan.transcript, plan.previous)
+	plan.summary, err = (&summary.Preparer{Config: s.cfg, Models: s.models, Index: s.index()}).Prepare(ctx, progress, owner, request, plan.slides, plan.transcript, plan.previous)
 	if err != nil {
 		return fields, err
 	}
-	if err := s.commitLecture(ctx, p, dto.PyrisLectureUnit, plan); err != nil {
+	if err := s.commitLecture(ctx, progress, request.PyrisLectureUnit, plan); err != nil {
 		return fields, err
 	}
-	if plan.pdf.Present {
-		fields["displayPageNumbers"] = plan.pdf.DisplayNumbers
-	} else if dto.PyrisLectureUnit.DisplayPageNumbers != nil {
-		fields["displayPageNumbers"] = *dto.PyrisLectureUnit.DisplayPageNumbers
+	if plan.slides.HasPDF {
+		fields["displayPageNumbers"] = plan.slides.DisplayNumbers
+	} else if request.PyrisLectureUnit.DisplayPageNumbers != nil {
+		fields["displayPageNumbers"] = *request.PyrisLectureUnit.DisplayPageNumbers
 	}
 	return fields, nil
 }
 
-func (s *Service) readInitialUnit(ctx context.Context, key courseindex.Owner) (vector.Hit, error) {
-	release, err := s.locks.acquire(ctx, key)
+func (s *Service) readStoredUnit(ctx context.Context, owner courseindex.Owner) (vector.Hit, error) {
+	release, err := s.locks.acquire(ctx, owner)
 	if err != nil {
 		return vector.Hit{}, err
 	}
 	defer release()
-	rows, err := s.index().AllOwned(ctx, vector.LectureUnits, key, vector.Filter{}, unitProperties)
+	rows, err := s.index().AllOwned(ctx, vector.LectureUnits, owner, vector.Filter{}, unitProperties)
 	if len(rows) == 0 {
 		return vector.Hit{}, err
 	}
@@ -86,11 +86,11 @@ func (s *Service) readInitialUnit(ctx context.Context, key courseindex.Owner) (v
 }
 
 func (s *Service) LectureExists(ctx context.Context, baseURL string, courseID, lectureID, unitID int) (bool, error) {
-	if err := s.db.Ensure(ctx); err != nil {
+	if err := s.db.EnsureSchema(ctx); err != nil {
 		return false, err
 	}
-	key := courseindex.Owner{BaseURL: baseURL, CourseID: courseID, LectureID: lectureID, UnitID: unitID}
-	rows, capped, err := s.index().Owned(ctx, vector.LectureUnits, key, vector.Filter{}, s.index().RowLimit())
+	owner := courseindex.Owner{BaseURL: baseURL, CourseID: courseID, LectureID: lectureID, UnitID: unitID}
+	rows, capped, err := s.index().Owned(ctx, vector.LectureUnits, owner, vector.Filter{}, s.index().RowLimit())
 	if err == nil && capped && len(rows) == 0 {
 		err = fmt.Errorf("lecture unit %d lookup reached the row limit", unitID)
 	}

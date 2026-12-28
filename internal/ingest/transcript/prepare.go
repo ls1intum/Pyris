@@ -13,7 +13,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-const transcriptSummaryPrompt = `You are an excellent tutor with deep expertise in computer science and practical applications,
+const summaryPrompt = `You are an excellent tutor with deep expertise in computer science and practical applications,
 teaching at the university level.
 A snippet of the spoken content of one lecture of the lecture %s will be given to you.
 Please accurately follow the instructions below.
@@ -39,8 +39,8 @@ type Plan struct {
 }
 
 type Group struct {
-	Slide    int
-	Segments []api.TranscriptionSegmentDTO
+	SlideNumber int
+	Segments    []api.TranscriptionSegmentDTO
 }
 
 func GroupBySlide(transcript *api.TranscriptionDTO) []Group {
@@ -50,12 +50,12 @@ func GroupBySlide(transcript *api.TranscriptionDTO) []Group {
 	var groups []Group
 	groupIndex := make(map[int]int)
 	for _, segment := range api.Value(transcript.Segments) {
-		page := api.Value(segment.SlideNumber)
-		i, exists := groupIndex[page]
+		slideNumber := api.Value(segment.SlideNumber)
+		i, exists := groupIndex[slideNumber]
 		if !exists {
 			i = len(groups)
-			groupIndex[page] = i
-			groups = append(groups, Group{Slide: page})
+			groupIndex[slideNumber] = i
+			groups = append(groups, Group{SlideNumber: slideNumber})
 		}
 		groups[i].Segments = append(groups[i].Segments, segment)
 	}
@@ -68,69 +68,69 @@ type Preparer struct {
 	Index  courseindex.Store
 }
 
-func (s *Preparer) Prepare(ctx context.Context, p *job.Progress, key courseindex.Owner, req api.IngestionPipelineExecutionDto, runID string) (Plan, error) {
-	unit := req.PyrisLectureUnit
-	old, capped, err := s.Index.Owned(ctx, vector.LectureTranscriptions, key, vector.Filter{}, s.Index.RowLimit(), Properties...)
+func (p *Preparer) Prepare(ctx context.Context, progress *job.Progress, owner courseindex.Owner, request api.IngestionPipelineExecutionDto, runID string) (Plan, error) {
+	unit := request.PyrisLectureUnit
+	stored, capped, err := p.Index.Owned(ctx, vector.LectureTranscriptions, owner, vector.Filter{}, p.Index.RowLimit(), Properties...)
 	if err != nil {
 		return Plan{}, job.Failure(ctx, transcriptFailed, "Could not read the indexed transcript.", err)
 	}
 	if capped {
 		return Plan{}, job.Failure(ctx, "PAGE_RANGE_FETCH_CAPPED", "Could not confirm the entire transcript page range.", fmt.Errorf("transcript lookup reached its row limit"))
 	}
-	result := Plan{Replacement: courseindex.Replacement{Stored: old}, Groups: GroupBySlide(unit.Transcription)}
+	plan := Plan{Replacement: courseindex.Replacement{Stored: stored}, Groups: GroupBySlide(unit.Transcription)}
 	if unit.Transcription != nil && unit.Transcription.Segments != nil {
-		result.Language = api.Value(unit.Transcription.Language)
-		if result.Language == "" {
-			result.Language = "en"
+		plan.Language = api.Value(unit.Transcription.Language)
+		if plan.Language == "" {
+			plan.Language = "en"
 		}
 	}
-	if len(result.Groups) == 0 {
-		result.Replaced = len(old) > 0
-		return result, nil
+	if len(plan.Groups) == 0 {
+		plan.Replaced = len(stored) > 0
+		return plan, nil
 	}
 	if !api.Value(unit.ForceReingest) && unit.ContentFingerprint != nil &&
-		Complete(old, result.Groups, unit.ContentFingerprint) {
-		return result, nil
+		IsComplete(stored, plan.Groups, unit.ContentFingerprint) {
+		return plan, nil
 	}
 
-	result.Replaced = true
-	embedModel := job.Role(req.Settings, job.TranscriptPipeline, "embedding")
-	p.Stage("transcript-chunking", 0, len(result.Groups))
-	for i, group := range result.Groups {
-		chunks, err := s.splitTranscript(ctx, embedModel, group)
+	plan.Replaced = true
+	embeddingRole := job.ModelRole(request.Settings, job.TranscriptPipeline, "embedding")
+	progress.ReportStageProgress("transcript-chunking", 0, len(plan.Groups))
+	for i, group := range plan.Groups {
+		chunks, err := p.splitByTopic(ctx, embeddingRole, group)
 		if err != nil {
 			return Plan{}, job.Failure(ctx, transcriptFailed, "Could not split the lecture transcript.", err)
 		}
 		for _, chunk := range chunks {
-			properties := key.Properties()
-			properties["page_number"] = group.Slide
-			properties["language"] = result.Language
+			properties := owner.Properties()
+			properties["page_number"] = group.SlideNumber
+			properties["language"] = plan.Language
 			properties["segment_start_time"] = chunk.StartTime
 			properties["segment_end_time"] = chunk.EndTime
 			properties["segment_text"] = chunk.Text
 			properties["content_fingerprint"] = unit.ContentFingerprint
 			properties["ingestion_run_id"] = runID
-			result.Prepared = append(result.Prepared, vector.Object{ID: uuid.NewString(), Properties: properties})
+			plan.Prepared = append(plan.Prepared, vector.Object{ID: uuid.NewString(), Properties: properties})
 		}
-		p.Stage("transcript-chunking", i+1, len(result.Groups))
+		progress.ReportStageProgress("transcript-chunking", i+1, len(plan.Groups))
 	}
 
-	summaries, err := job.Parallel(ctx, len(result.Prepared), s.Config.LectureIngestion.SegmentSummaryConcurrency,
+	summaries, err := job.Parallel(ctx, len(plan.Prepared), p.Config.LectureIngestion.SegmentSummaryConcurrency,
 		func(ctx context.Context, i int) (string, error) {
-			text, _ := result.Prepared[i].Properties["segment_text"].(string)
-			return p.Summarize(ctx, s.Models, job.Role(req.Settings, job.TranscriptPipeline, "chat"), job.TranscriptBilling,
-				fmt.Sprintf(transcriptSummaryPrompt, api.Value(unit.LectureName), text))
+			text, _ := plan.Prepared[i].Properties["segment_text"].(string)
+			return progress.Summarize(ctx, p.Models, job.ModelRole(request.Settings, job.TranscriptPipeline, "chat"), job.TranscriptBilling,
+				fmt.Sprintf(summaryPrompt, api.Value(unit.LectureName), text))
 		},
-		func(done int) { p.Stage("transcript-summaries", done, len(result.Prepared)) },
+		func(done int) { progress.ReportStageProgress("transcript-summaries", done, len(plan.Prepared)) },
 	)
 	if err != nil {
 		return Plan{}, job.Failure(ctx, transcriptFailed, "Could not summarize the lecture transcript.", err)
 	}
 	for i, summary := range summaries {
-		result.Prepared[i].Properties["segment_summary"] = summary
+		plan.Prepared[i].Properties["segment_summary"] = summary
 	}
-	if err := job.EmbedObjects(ctx, s.Models, p, "transcript-embedding", embedModel, result.Prepared, "segment_text"); err != nil {
+	if err := job.EmbedObjects(ctx, p.Models, progress, "transcript-embedding", embeddingRole, plan.Prepared, "segment_text"); err != nil {
 		return Plan{}, job.Failure(ctx, transcriptFailed, "Could not embed the lecture transcript.", err)
 	}
-	return result, nil
+	return plan, nil
 }

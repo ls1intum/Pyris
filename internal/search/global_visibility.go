@@ -12,64 +12,64 @@ import (
 )
 
 type visibilityPolicy struct {
-	baseURL      string
-	now          time.Time
-	unrestricted bool
-	staff        map[int]bool
-	allowed      []int
-	excluded     []int
+	baseURL         string
+	now             time.Time
+	unrestricted    bool
+	staffCourses    map[int]bool
+	allowedCourses  []int
+	excludedCourses []int
 }
 
-func newVisibility(baseURL string, access *api.AccessContext, included, excluded *[]int) (visibilityPolicy, error) {
+func newVisibilityPolicy(baseURL string, access *api.AccessContext, included, excluded *[]int) (visibilityPolicy, error) {
 	if strings.TrimSpace(baseURL) == "" {
 		return visibilityPolicy{}, errors.New("artemisBaseUrl must not be blank")
 	}
-	p := visibilityPolicy{baseURL: baseURL, now: time.Now(), excluded: api.Value(excluded)}
+	policy := visibilityPolicy{baseURL: baseURL, now: time.Now(), excludedCourses: api.Value(excluded)}
 	if included != nil {
-		p.allowed = slices.Clone(*included)
-		if p.allowed == nil {
-			p.allowed = []int{}
+		policy.allowedCourses = slices.Clone(*included)
+		if policy.allowedCourses == nil {
+			policy.allowedCourses = []int{}
 		}
 	}
 	if access == nil {
-		return p, nil
+		return policy, nil
 	}
 	if access.Now != nil {
-		p.now = *access.Now
+		policy.now = *access.Now
 	}
-	p.unrestricted = api.Value(access.Unrestricted)
-	p.staff = intSet(api.Value(access.StaffCourseIds))
-	if !p.unrestricted {
+	policy.unrestricted = api.Value(access.Unrestricted)
+	policy.staffCourses = setOf(api.Value(access.StaffCourseIds))
+	if !policy.unrestricted {
 		permitted := api.Value(access.CourseIds)
-		p.allowed = make([]int, 0)
+		policy.allowedCourses = make([]int, 0)
 		if included == nil {
-			p.allowed = append(p.allowed, permitted...)
+			policy.allowedCourses = append(policy.allowedCourses, permitted...)
 		} else {
-			permittedSet := intSet(permitted)
+			permittedSet := setOf(permitted)
 			for _, id := range *included {
 				if permittedSet[id] {
-					p.allowed = append(p.allowed, id)
+					policy.allowedCourses = append(policy.allowedCourses, id)
 				}
 			}
 		}
 	}
-	return p, nil
+	return policy, nil
 }
 
-func intSet(values []int) map[int]bool {
+func setOf(values []int) map[int]bool {
 	set := make(map[int]bool, len(values))
-	for _, v := range values {
-		set[v] = true
+	for _, value := range values {
+		set[value] = true
 	}
 	return set
 }
 
-func (p visibilityPolicy) noCourses() bool {
-	if p.allowed == nil {
+func (p visibilityPolicy) permitsNoCourse() bool {
+	if p.allowedCourses == nil {
 		return false
 	}
-	excluded := intSet(p.excluded)
-	for _, id := range p.allowed {
+	excluded := setOf(p.excludedCourses)
+	for _, id := range p.allowedCourses {
 		if !excluded[id] {
 			return false
 		}
@@ -77,6 +77,6 @@ func (p visibilityPolicy) noCourses() bool {
 	return true
 }
 
-func (p visibilityPolicy) permitsRelease(unit vector.Hit, key material.UnitKey) bool {
-	return key.BaseURL == p.baseURL && (p.unrestricted || p.staff[key.CourseID] || material.UnitReleased(unit, p.now))
+func (p visibilityPolicy) permitsUnit(unit vector.Hit, key material.UnitKey) bool {
+	return key.BaseURL == p.baseURL && (p.unrestricted || p.staffCourses[key.CourseID] || material.UnitReleased(unit, p.now))
 }

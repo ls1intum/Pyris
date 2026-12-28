@@ -34,32 +34,32 @@ func TestStruggleRoutesDecideHelpRequestAndClose(t *testing.T) {
 	for i, tc := range tests {
 		t.Run(fmt.Sprint(tc.intent, i), func(t *testing.T) {
 			var calls int
-			dto := tutortest.Decode[api.StruggleInterventionPipelineExecutionDTO](t, `{
+			request := tutortest.Decode[api.StruggleInterventionPipelineExecutionDTO](t, `{
 				"course":{"id":7,"name":"Computing"}, "settings":{"artemisBaseUrl":"https://artemis.invalid","selection":"LOCAL_AI"},
 				"struggleSignal":{"alert":{"primaryBoundary":"TPS","severity":0.8,"path":"B","boundaryTypes":["TPS"]},"sessionSeconds":90,"trajectory":[{"t":80,"s":0.78}]},
 				"episode":{"episodeId":"synthetic","isNew":false,"hints":[{"level":"C","text":"Earlier hint.","atSessionS":14.1}]},
 				"programmingExercise":{"id":3,"problemStatement":"Check loop logic."},
 				"programmingExerciseSubmission":{"id":2,"isPractice":true,"repository":{"A.java":"class A {\n    int i = 1;\n}"},"submittedRepository":{"A.java":"class A {\n    int i = 0;\n}"},"submittedRepositoryAvailable":true}
 			}`)
-			dto.Intent = &tc.intent
-			model := tutortest.Models{OnChat: func(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
+			request.Intent = &tc.intent
+			model := tutortest.Models{OnChat: func(_ context.Context, modelRequest llm.ChatRequest) (llm.ChatResult, error) {
 				calls++
-				if !req.Role.Local {
-					t.Errorf("wrong model setting %+v", req.Role)
+				if !modelRequest.Role.Local {
+					t.Errorf("wrong model setting %+v", modelRequest.Role)
 				}
-				tutortest.AssertContains(t, modeltext.JSON(req.Messages), "TPS (test stagnation:")
-				tutortest.AssertContains(t, modeltext.JSON(req.Messages), "Earlier hint.")
+				tutortest.AssertContains(t, modeltext.JSON(modelRequest.Messages), "TPS (test stagnation:")
+				tutortest.AssertContains(t, modeltext.JSON(modelRequest.Messages), "Earlier hint.")
 				if calls == 1 {
-					tutortest.AssertContains(t, modeltext.JSON(req.Tools), "local_vs_submitted_diff")
-					return tutortest.Reply(req, "", llm.ToolCall{ID: "repo", Name: "local_vs_submitted_diff"},
+					tutortest.AssertContains(t, modeltext.JSON(modelRequest.Tools), "local_vs_submitted_diff")
+					return tutortest.Reply(modelRequest, "", llm.ToolCall{ID: "repo", Name: "local_vs_submitted_diff"},
 						llm.ToolCall{ID: "file", Name: "file_lookup", Arguments: `{"file_path":"A.java"}`}), nil
 				}
-				tutortest.AssertContains(t, modeltext.JSON(req.Messages), "+++ local/A.java")
-				tutortest.AssertContains(t, modeltext.JSON(req.Messages), "   2|     int i = 1;")
-				return tutortest.Reply(req, tc.response), nil
+				tutortest.AssertContains(t, modeltext.JSON(modelRequest.Messages), "+++ local/A.java")
+				tutortest.AssertContains(t, modeltext.JSON(modelRequest.Messages), "   2|     int i = 1;")
+				return tutortest.Reply(modelRequest, tc.response), nil
 			}}
 			service := Service{Models: model}
-			fields, err := service.Intervene(context.Background(), dto, &tutortest.Reporter{})
+			fields, err := service.Intervene(context.Background(), request, &tutortest.Reporter{})
 			if (err != nil) != tc.fails {
 				t.Errorf("route error %v, want failure %v", err, tc.fails)
 			}
@@ -110,7 +110,7 @@ func TestTeachingPythonParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, fixture := range fixtures.Gate {
-		gate := parseStruggleGate(fixture.Output, fixture.Repo)
+		gate := parseDecision(fixture.Output, fixture.Repo)
 		fields := callback.Fields{
 			"action": gate.action, "message": gate.message, "confidence": gate.confidence, "rationale": gate.rationale,
 			"anchor": nil, "inline_hint": gate.inlineHint, "parse_failed": gate.parseFailed,
@@ -127,18 +127,18 @@ func TestTeachingPythonParity(t *testing.T) {
 	for i, fixture := range fixtures.Close {
 		var expected callback.Fields
 		_ = json.Unmarshal(fixture.Expected, &expected)
-		if got, want := modeltext.JSON(parseConfirmClose(fixture.Output)), modeltext.JSON(expected); got != want {
+		if got, want := modeltext.JSON(closeFields(fixture.Output)), modeltext.JSON(expected); got != want {
 			t.Errorf("confirm close %d: got %s, want %s", i, got, want)
 		}
 	}
 	for i, fixture := range fixtures.Confidence {
-		text, p := confidence.FromAnswer(fixture.Output)
+		text, stated := confidence.FromAnswer(fixture.Output)
 		var expected string
 		var probability float64
 		_ = json.Unmarshal(fixture.Expected[0], &expected)
 		_ = json.Unmarshal(fixture.Expected[1], &probability)
-		if text != expected || math.Abs(p-probability) > 1e-12 {
-			t.Errorf("verbal confidence %d: got %q, %f, want %q, %f", i, text, p, expected, probability)
+		if text != expected || math.Abs(stated-probability) > 1e-12 {
+			t.Errorf("verbal confidence %d: got %q, %f, want %q, %f", i, text, stated, expected, probability)
 		}
 	}
 	for i, fixture := range fixtures.Logprobs {
@@ -147,7 +147,7 @@ func TestTeachingPythonParity(t *testing.T) {
 		}
 	}
 	for i, fixture := range fixtures.Diff {
-		if got := localVsSubmittedDiff(fixture.Submission); got != fixture.Expected {
+		if got := diffToSubmission(fixture.Submission); got != fixture.Expected {
 			t.Errorf("diff %d: got %q, want %q", i, got, fixture.Expected)
 		}
 	}

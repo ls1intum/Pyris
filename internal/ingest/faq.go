@@ -15,31 +15,31 @@ import (
 
 const faqRowLimit = 1000
 
-func (s *Service) IngestFAQ(ctx context.Context, dto api.FaqIngestionPipelineExecutionDto, cb callback.Reporter) (callback.Fields, error) {
-	ctx = vector.WithRetry(ctx)
-	cb.Progress(nil)
-	faq := dto.PyrisFaqWebhookDTO
-	key := courseindex.FAQOwner(dto.Settings.ArtemisBaseUrl, faq)
+func (s *Service) IngestFAQ(ctx context.Context, request api.FaqIngestionPipelineExecutionDto, reporter callback.Reporter) (callback.Fields, error) {
+	ctx = vector.WithRetryBudget(ctx)
+	reporter.Progress(nil)
+	faq := request.PyrisFaqWebhookDTO
+	owner := courseindex.FAQOwner(request.Settings.ArtemisBaseUrl, faq)
 	// A delete or later update for this FAQ must wait for its current
 	// embedding. Otherwise a slow ingest can recreate a just-deleted FAQ.
-	release, err := s.locks.acquire(ctx, key)
+	release, err := s.locks.acquire(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	if err := s.db.Ensure(ctx); err != nil {
+	if err := s.db.EnsureSchema(ctx); err != nil {
 		return nil, job.Failure(ctx, job.WriteFailed, "Could not prepare the FAQ index.", err)
 	}
 
 	title, answer := api.Value(faq.QuestionTitle), api.Value(faq.QuestionAnswer)
-	vectors, err := s.models.Embed(ctx, job.Role(dto.Settings, "faq_ingestion_pipeline", "embedding"), []string{title + " : " + answer}, false)
+	vectors, err := s.models.Embed(ctx, job.ModelRole(request.Settings, "faq_ingestion_pipeline", "embedding"), []string{title + " : " + answer}, false)
 	if err != nil {
 		return nil, job.Failure(ctx, job.WriteFailed, "Could not embed the FAQ content.", err)
 	}
 	if len(vectors) != 1 || len(vectors[0]) == 0 {
 		return nil, callback.Failure(job.WriteFailed, "Could not embed the FAQ content.", fmt.Errorf("invalid embedding count for a single FAQ"))
 	}
-	if err := s.db.EnsureFAQs(ctx); err != nil {
+	if err := s.db.EnsureFAQCollection(ctx); err != nil {
 		return nil, job.Failure(ctx, job.WriteFailed, "Could not prepare the FAQ index.", err)
 	}
 
@@ -48,7 +48,7 @@ func (s *Service) IngestFAQ(ctx context.Context, dto api.FaqIngestionPipelineExe
 		ID:     id,
 		Vector: vectors[0],
 		Properties: map[string]any{
-			"base_url": key.BaseURL, "course_id": key.CourseID, "faq_id": key.UnitID,
+			"base_url": owner.BaseURL, "course_id": owner.CourseID, "faq_id": owner.UnitID,
 			"question_title": title, "question_answer": answer,
 			"course_name": api.Value(faq.CourseName), "course_description": api.Value(faq.CourseDescription),
 		},
@@ -59,32 +59,32 @@ func (s *Service) IngestFAQ(ctx context.Context, dto api.FaqIngestionPipelineExe
 	if err := s.index().WriteConfirmed(ctx, vector.FAQs, []vector.Object{object}); err != nil {
 		return nil, job.Failure(ctx, job.WriteFailed, "Could not store the FAQ.", err)
 	}
-	if err := s.index().CheckIndexed(ctx, vector.FAQs, key, []vector.Object{object}); err != nil {
+	if err := s.index().CheckIndexed(ctx, vector.FAQs, owner, []vector.Object{object}); err != nil {
 		return nil, job.Failure(ctx, job.WriteFailed, "Could not verify the stored FAQ.", err)
 	}
-	if err := s.purgeFAQ(ctx, key, id); err != nil {
+	if err := s.purgeFAQ(ctx, owner, id); err != nil {
 		return nil, job.Failure(ctx, job.PurgeFailed, "Could not remove older FAQ rows.", err)
 	}
 	return nil, nil
 }
 
-func (s *Service) DeleteFAQ(ctx context.Context, dto api.FaqDeletionExecutionDto, cb callback.Reporter) (callback.Fields, error) {
-	cb.Progress(nil)
-	ctx = vector.WithRetry(ctx)
-	key := courseindex.FAQOwner(dto.Settings.ArtemisBaseUrl, dto.PyrisFaqWebhookDTO)
-	release, err := s.locks.acquire(ctx, key)
+func (s *Service) DeleteFAQ(ctx context.Context, request api.FaqDeletionExecutionDto, reporter callback.Reporter) (callback.Fields, error) {
+	reporter.Progress(nil)
+	ctx = vector.WithRetryBudget(ctx)
+	owner := courseindex.FAQOwner(request.Settings.ArtemisBaseUrl, request.PyrisFaqWebhookDTO)
+	release, err := s.locks.acquire(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	if err := s.db.Ensure(ctx); err != nil {
+	if err := s.db.EnsureSchema(ctx); err != nil {
 		return nil, job.Failure(ctx, job.PurgeFailed, "Could not prepare the FAQ index.", err)
 	}
 	exists, err := s.db.HasCollection(ctx, vector.FAQs)
 	if err == nil && exists {
-		err = s.db.EnsureFAQs(ctx)
+		err = s.db.EnsureFAQCollection(ctx)
 		if err == nil {
-			err = s.purgeFAQ(ctx, key, "")
+			err = s.purgeFAQ(ctx, owner, "")
 		}
 	}
 	if err != nil {
@@ -93,10 +93,10 @@ func (s *Service) DeleteFAQ(ctx context.Context, dto api.FaqDeletionExecutionDto
 	return nil, nil
 }
 
-func (s *Service) purgeFAQ(ctx context.Context, key courseindex.Owner, keepID string) error {
-	exact := s.db.FAQBaseURLExact()
-	if exact {
-		filter := s.index().OwnerFilter(vector.FAQs, key)
+func (s *Service) purgeFAQ(ctx context.Context, owner courseindex.Owner, keepID string) error {
+	hasExactURLs := s.db.HasExactFAQBaseURLs()
+	if hasExactURLs {
+		filter := s.index().OwnerFilter(vector.FAQs, owner)
 		if keepID != "" {
 			filter = vector.And(filter, vector.IDNotIn([]string{keepID}))
 		}
@@ -105,13 +105,13 @@ func (s *Service) purgeFAQ(ctx context.Context, key courseindex.Owner, keepID st
 		}
 	}
 	rows, err := s.db.Search(ctx, vector.FAQs, vector.Query{
-		Filter: key.Filter(), Limit: faqRowLimit, Properties: []string{"base_url"},
+		Filter: owner.Filter(), Limit: faqRowLimit, Properties: []string{"base_url"},
 	})
 	if err != nil {
 		return err
 	}
 	if len(rows) == faqRowLimit {
-		return fmt.Errorf("FAQ %d lookup reached the row limit", key.UnitID)
+		return fmt.Errorf("FAQ %d lookup reached the row limit", owner.UnitID)
 	}
 	var stale []string
 	for _, row := range rows {
@@ -119,27 +119,27 @@ func (s *Service) purgeFAQ(ctx context.Context, key courseindex.Owner, keepID st
 			continue
 		}
 		baseURL, _ := row.Properties["base_url"].(string)
-		if baseURL == "" || (!exact && baseURL == key.BaseURL) {
+		if baseURL == "" || (!hasExactURLs && baseURL == owner.BaseURL) {
 			stale = append(stale, row.ID)
 		}
 	}
 	if len(stale) == 0 {
 		return nil
 	}
-	_, err = s.db.Delete(ctx, vector.FAQs, vector.And(key.Filter(), vector.IDIn(stale)))
+	_, err = s.db.Delete(ctx, vector.FAQs, vector.And(owner.Filter(), vector.IDIn(stale)))
 	return err
 }
 
 func (s *Service) FAQExists(ctx context.Context, baseURL string, courseID, faqID int) (bool, error) {
-	if err := s.db.Ensure(ctx); err != nil {
+	if err := s.db.EnsureSchema(ctx); err != nil {
 		return false, err
 	}
 	exists, err := s.db.HasCollection(ctx, vector.FAQs)
 	if err != nil || !exists {
 		return false, err
 	}
-	key := courseindex.Owner{BaseURL: baseURL, CourseID: courseID, UnitID: faqID, IsFAQ: true}
-	rows, capped, err := s.index().Owned(ctx, vector.FAQs, key, vector.Filter{}, faqRowLimit)
+	owner := courseindex.Owner{BaseURL: baseURL, CourseID: courseID, UnitID: faqID, IsFAQ: true}
+	rows, capped, err := s.index().Owned(ctx, vector.FAQs, owner, vector.Filter{}, faqRowLimit)
 	if err == nil && len(rows) == 0 && capped {
 		return false, fmt.Errorf("FAQ %d lookup reached the row limit", faqID)
 	}

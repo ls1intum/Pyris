@@ -38,9 +38,9 @@ func dockerConfig(t *testing.T) config.Config {
 	return cfg
 }
 
-func assertCensus(t *testing.T, svc *Service, baseURL string, courseID int, expectedFingerprint string) api.IngestionCensusUnitDTO {
+func assertCensus(t *testing.T, service *Service, baseURL string, courseID int, expectedFingerprint string) api.IngestionCensusUnitDTO {
 	t.Helper()
-	got, err := svc.Census(t.Context(), baseURL, courseID)
+	got, err := service.LectureCensus(t.Context(), baseURL, courseID)
 	if err != nil || len(got.Units) != 1 || api.Value(got.Units[0].ContentFingerprint) != expectedFingerprint ||
 		api.Value(got.CurrentPipelineVersion) != slides.PipelineVersion || got.Truncated {
 		t.Fatalf("lecture census = %#v %v", got, err)
@@ -59,10 +59,10 @@ type rejectingWriteTransport struct {
 	accept int
 }
 
-func (tr *rejectingWriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if (tr.class != "" || tr.rejectUnits.Load() || tr.damagePages.Load() || tr.dropPage.Load()) && req.Method == http.MethodPost && req.URL.Path == "/v1/batch/objects" {
-		body, err := io.ReadAll(req.Body)
-		req.Body.Close()
+func (tr *rejectingWriteTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if (tr.class != "" || tr.rejectUnits.Load() || tr.damagePages.Load() || tr.dropPage.Load()) && request.Method == http.MethodPost && request.URL.Path == "/v1/batch/objects" {
+		body, err := io.ReadAll(request.Body)
+		request.Body.Close()
 		if err != nil {
 			return nil, err
 		}
@@ -82,8 +82,8 @@ func (tr *rejectingWriteTransport) RoundTrip(req *http.Request) (*http.Response,
 				return nil, err
 			}
 			if tr.dropPage.Load() {
-				if n := len(payload.Objects); n > 1 {
-					payload.Objects = payload.Objects[:n-1]
+				if count := len(payload.Objects); count > 1 {
+					payload.Objects = payload.Objects[:count-1]
 				}
 			} else {
 				payload.Objects[0].Properties["page_text_content"] = "mismatched content"
@@ -93,8 +93,8 @@ func (tr *rejectingWriteTransport) RoundTrip(req *http.Request) (*http.Response,
 				return nil, err
 			}
 		}
-		req.Body = io.NopCloser(bytes.NewReader(body))
-		req.ContentLength = int64(len(body))
+		request.Body = io.NopCloser(bytes.NewReader(body))
+		request.ContentLength = int64(len(body))
 	}
-	return tr.delegate.RoundTrip(req)
+	return tr.delegate.RoundTrip(request)
 }

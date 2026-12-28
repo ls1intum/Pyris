@@ -10,7 +10,7 @@ func Defaults() Config {
 			WhisperMaxWorkers: 2, WhisperRequestTimeoutSeconds: 300, WhisperMaxRetries: 6, DownloadTimeoutSeconds: 3600,
 			ExtractAudioTimeoutSeconds: 600, YoutubeMaxDurationSeconds: 21600, YoutubeDownloadTimeoutSeconds: 3600, NoSpeechFilterThreshold: 0.8},
 		GlobalSearchRerankFloor: 0.10, GlobalSearchExpandUnits: true, GlobalSearchExpandMaxUnits: 4,
-		GlobalSearchExpandPerUnit: 3, GlobalSearchExpandFetchLimit: 200, GlobalSearchRerankListTimeoutS: 2, GlobalSearchLaneDepthMax: 10000,
+		GlobalSearchExpandPerUnit: 3, GlobalSearchExpandFetchLimit: 200, GlobalSearchRerankListTimeoutSeconds: 2, GlobalSearchLaneDepthMax: 10000,
 		Models: make(map[string]Model),
 	}
 }

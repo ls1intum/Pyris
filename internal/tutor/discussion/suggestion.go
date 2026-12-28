@@ -18,33 +18,33 @@ import (
 
 type Service agent.Clients
 
-func (s *Service) SuggestReply(ctx context.Context, dto api.CommunicationTutorSuggestionPipelineExecutionDTO, cb callback.Reporter) (callback.Fields, error) {
-	r := agent.Run{Clients: (*agent.Clients)(s), Settings: dto.Settings, Reporter: cb}
-	cb.Update(nil)
-	req := llm.ChatRequest{
-		Role: r.Role("tutor_suggestion_pipeline", "chat"), PipelineID: "NOT_SET", Temperature: api.Ptr(0.5),
+func (s *Service) SuggestReply(ctx context.Context, request api.CommunicationTutorSuggestionPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
+	run := agent.Run{Clients: (*agent.Clients)(s), Settings: request.Settings, Reporter: reporter}
+	reporter.Update(nil)
+	modelRequest := llm.ChatRequest{
+		Role: run.Role("tutor_suggestion_pipeline", "chat"), PipelineID: "NOT_SET", Temperature: api.Ptr(0.5),
 	}
 	const failureMessage = "An error occurred while running the tutor suggestion pipeline."
-	model, err := s.Models.Resolve(req.Role)
+	model, err := s.Models.Resolve(modelRequest.Role)
 	if err != nil {
-		return r.Failed(ctx, failureMessage, err)
+		return run.Failed(ctx, failureMessage, err)
 	}
 
-	visible := conversation.WithoutSummaries(api.Value(dto.ChatHistory))
+	visible := conversation.WithoutSummaries(api.Value(request.ChatHistory))
 	history := conversation.WithContent(conversation.Recent(visible))
-	isProgramming := dto.ProgrammingExerciseDTO != nil
-	isText := dto.TextExerciseDTO != nil
-	material := discussionMaterial(ctx, &r, dto.Course.Id)
+	isProgramming := request.ProgrammingExerciseDTO != nil
+	isText := request.TextExerciseDTO != nil
+	searchTools := searchToolsFor(ctx, &run, request.Course.Id)
 	prompt := prompts.Render("tutor_suggestion_chat_system_prompt", prompts.Data{
-		"allow_lecture_tool": material.HasLectures, "allow_faq_tool": material.HasFAQs, "is_programming_exercise": isProgramming,
-		"is_text_exercise": isText, "tutor_query": conversation.LatestUserText(history) != "", "discussion": tutorDiscussion(dto.Post),
-		"course_name": api.TextOr(dto.Course.Name, "the course"), "regeneration_requested": len(history) > 0 && history[len(history)-1].Sender == api.ARTIFACT,
+		"allow_lecture_tool": searchTools.HasLectures, "allow_faq_tool": searchTools.HasFAQs, "is_programming_exercise": isProgramming,
+		"is_text_exercise": isText, "tutor_query": conversation.LatestUserText(history) != "", "discussion": describeThread(request.Post),
+		"course_name": api.TextOr(request.Course.Name, "the course"), "regeneration_requested": len(history) > 0 && history[len(history)-1].Sender == api.ARTIFACT,
 	})
-	req.Messages = conversation.ModelMessages(prompt, "", history, currentDateNote(), false)
+	modelRequest.Messages = conversation.ModelMessages(prompt, "", history, currentDateNote(), false)
 	var tools []agent.Tool
-	if exercise := dto.ProgrammingExerciseDTO; exercise != nil {
+	if exercise := request.ProgrammingExerciseDTO; exercise != nil {
 		tools = append(tools, artemistools.ExerciseDates(exercise.StartDate, exercise.EndDate))
-		if submission := dto.Submission; submission != nil {
+		if submission := request.Submission; submission != nil {
 			repository := api.Value(submission.Repository)
 			tools = append(tools, artemistools.SubmissionDetails(submission), artemistools.BuildLogs(submission), artemistools.Feedback(submission),
 				artemistools.RepositoryFiles(repository), artemistools.FileLookup(repository, false), artemistools.ProblemStatement(exercise.ProblemStatement))
@@ -53,7 +53,7 @@ func (s *Service) SuggestReply(ctx context.Context, dto api.CommunicationTutorSu
 			tools = append(tools, artemistools.ProblemStatement(exercise.ProblemStatement))
 		}
 	}
-	if exercise := dto.TextExerciseDTO; exercise != nil {
+	if exercise := request.TextExerciseDTO; exercise != nil {
 		if !isProgramming {
 			tools = append(tools, artemistools.ProblemStatement(exercise.ProblemStatement))
 		}
@@ -62,60 +62,60 @@ func (s *Service) SuggestReply(ctx context.Context, dto api.CommunicationTutorSu
 	if len(visible) > 0 {
 		tools = append(tools, artemistools.LastSuggestion(visible))
 	}
-	tools = discussionTools(tools, material, dto.Course)
-	result, err := r.RunTools(ctx, agent.Options{Request: req, Model: model, Tools: tools})
+	tools = withCommonTools(tools, searchTools, request.Course)
+	result, err := run.RunTools(ctx, agent.Options{Request: modelRequest, Model: model, Tools: tools})
 	if err != nil {
-		return r.Failed(ctx, failureMessage, err)
+		return run.Failed(ctx, failureMessage, err)
 	}
-	return r.Complete(tutorSuggestionFields(result.Final.Text)), nil
+	return run.WithUsage(suggestionFields(result.Final.Text)), nil
 }
 
-func tutorDiscussion(post api.PostDTO) string {
+func describeThread(post api.PostDTO) string {
 	if post.Content == "" {
 		return "No post content available."
 	}
-	var out strings.Builder
-	fmt.Fprintf(&out, "The post's question is: %s by user %d\n", post.Content, post.UserID)
+	var text strings.Builder
+	fmt.Fprintf(&text, "The post's question is: %s by user %d\n", post.Content, post.UserID)
 	answers := api.Value(post.Answers)
 	if len(answers) == 0 {
-		return out.String() + "No previous responses yet."
+		return text.String() + "No previous responses yet."
 	}
-	out.WriteString("Previous responses:\n")
+	text.WriteString("Previous responses:\n")
 	for _, answer := range answers {
-		if text := discussionAnswer(answer); text != "" {
-			fmt.Fprintf(&out, "- %s by user %d\n", text, answer.UserID)
+		if answerText := visibleAnswerText(answer); answerText != "" {
+			fmt.Fprintf(&text, "- %s by user %d\n", answerText, answer.UserID)
 		}
 	}
-	return out.String()
+	return text.String()
 }
 
-func tutorSuggestionFields(text string) callback.Fields {
+func suggestionFields(text string) callback.Fields {
 	const unavailable = "No suggestions generated, please try again."
 	var response struct {
 		Reply       any
 		Suggestions json.RawMessage
 	}
-	result := callback.Fields{"result": nil, "artifact": unavailable}
+	fields := callback.Fields{"result": nil, "artifact": unavailable}
 	if err := json.Unmarshal([]byte(modeltext.UnwrapJSON(text)), &response); err != nil {
 		if strings.TrimSpace(text) != "" {
-			result["artifact"] = text
+			fields["artifact"] = text
 		}
-		return result
+		return fields
 	}
 	if reply, _ := response.Reply.(string); strings.TrimSpace(reply) != "" {
-		result["result"] = reply
+		fields["result"] = reply
 		// The pipeline prompt explicitly allows a reply without a new
 		// suggestion. Artemis displays any artifact as a new suggestion.
-		result["artifact"] = nil
+		fields["artifact"] = nil
 	}
 	if len(response.Suggestions) != 0 && string(response.Suggestions) != "null" {
 		var suggestions string
 		switch {
 		case json.Unmarshal(response.Suggestions, &suggestions) != nil:
-			result["artifact"] = string(response.Suggestions)
+			fields["artifact"] = string(response.Suggestions)
 		case strings.TrimSpace(suggestions) != "":
-			result["artifact"] = suggestions
+			fields["artifact"] = suggestions
 		}
 	}
-	return result
+	return fields
 }

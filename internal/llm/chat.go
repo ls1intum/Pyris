@@ -12,36 +12,36 @@ import (
 	"github.com/ls1intum/Pyris/internal/telemetry"
 )
 
-func (c *Client) Chat(ctx context.Context, r ChatRequest) (ChatResult, error) {
-	m, err := c.Resolve(r.Role)
+func (c *Client) Chat(ctx context.Context, request ChatRequest) (ChatResult, error) {
+	model, err := c.Resolve(request.Role)
 	if err != nil {
 		return ChatResult{}, err
 	}
-	switch m.Type {
+	switch model.Type {
 	case "openai_chat", "azure_chat", "ollama":
 	default:
 		return ChatResult{}, errors.New("configured role is not a chat model")
 	}
-	route, params := chatParams(m, r)
-	req, err := jsonRequest(m, route, params)
+	route, parameters := chatParameters(model, request)
+	outgoing, err := jsonRequest(model, route, parameters)
 	if err != nil {
 		return ChatResult{}, err
 	}
-	req.onRetry = r.OnReset
+	outgoing.onRetry = request.OnReset
 	start := time.Now()
 	var result ChatResult
 	var usage []Usage
-	err = c.send(ctx, m, req, func(res *http.Response) error {
+	err = c.send(ctx, model, outgoing, func(res *http.Response) error {
 		// A provider can ignore stream=true and return the entire response.
-		streamed := r.OnDelta != nil && !strings.HasPrefix(res.Header.Get("Content-Type"), "application/json")
-		var response answer
+		streamed := request.OnDelta != nil && !strings.HasPrefix(res.Header.Get("Content-Type"), "application/json")
+		var response providerAnswer
 		var err error
 		switch {
-		case m.Type == "ollama":
-			response, err = readOllama(res.Body, r, streamed)
+		case model.Type == "ollama":
+			response, err = readOllama(res.Body, request, streamed)
 		case streamed:
-			response, err = readStream(res.Body, r, m.UseResponsesAPI)
-		case m.UseResponsesAPI:
+			response, err = readStream(res.Body, request, model.UseResponsesAPI)
+		case model.UseResponsesAPI:
 			var output responseOutput
 			if err = json.NewDecoder(res.Body).Decode(&output); err == nil {
 				response, err = output.answer("")
@@ -57,28 +57,28 @@ func (c *Client) Chat(ctx context.Context, r ChatRequest) (ChatResult, error) {
 			if response.usage != nil {
 				counters = *response.usage
 			}
-			usage = append(usage, counters.usage(m, r.PipelineID))
+			usage = append(usage, counters.usage(model, request.PipelineID))
 		}
 		if err != nil {
 			return err
 		}
-		result, err = response.result(m)
+		result, err = response.result(model)
 		return err
 	})
-	if err == nil && r.Logprobs && m.SupportsLogprobs && len(result.Logprobs) == 0 {
-		slog.WarnContext(ctx, "Model returned no log probabilities, so its answers count as unsure", "model", m.ID)
+	if err == nil && request.Logprobs && model.SupportsLogprobs && len(result.Logprobs) == 0 {
+		slog.WarnContext(ctx, "Model returned no log probabilities, so its answers count as unsure", "model", model.ID)
 	}
 	result.Usage = usage
 	var input, output int
-	for _, u := range usage {
-		input += u.NumInputTokens
-		output += u.NumOutputTokens
+	for _, record := range usage {
+		input += record.NumInputTokens
+		output += record.NumOutputTokens
 	}
-	telemetry.Record(ctx, r.Role.Pipeline+"."+r.Role.Name, m.Model, start, input, output, err)
+	telemetry.RecordCall(ctx, request.Role.Pipeline+"."+request.Role.Name, model.Model, start, input, output, err)
 	return result, err
 }
 
-type answer struct {
+type providerAnswer struct {
 	text      string
 	reasoning string
 	calls     []ToolCall
@@ -88,30 +88,30 @@ type answer struct {
 	items     []json.RawMessage
 }
 
-func (a answer) result(m Model) (ChatResult, error) {
-	if a.finish == "content_filter" {
+func (answer providerAnswer) result(model Model) (ChatResult, error) {
+	if answer.finish == "content_filter" {
 		return ChatResult{}, ErrContentFiltered
 	}
-	if a.finish == "length" && len(a.calls) > 0 {
+	if answer.finish == "length" && len(answer.calls) > 0 {
 		return ChatResult{}, ErrIncomplete
 	}
-	msg := Message{"role": "assistant", "content": a.text}
-	if len(a.calls) > 0 {
-		calls := make([]map[string]any, 0, len(a.calls))
-		for _, tool := range a.calls {
+	message := Message{"role": "assistant", "content": answer.text}
+	if len(answer.calls) > 0 {
+		calls := make([]map[string]any, 0, len(answer.calls))
+		for _, tool := range answer.calls {
 			if tool.Name == "" || tool.ID == "" {
 				return ChatResult{}, ErrIncomplete
 			}
-			fn := map[string]any{"name": tool.Name, "arguments": tool.Arguments}
-			calls = append(calls, map[string]any{"id": tool.ID, "type": "function", "function": fn})
+			function := map[string]any{"name": tool.Name, "arguments": tool.Arguments}
+			calls = append(calls, map[string]any{"id": tool.ID, "type": "function", "function": function})
 		}
-		msg["tool_calls"] = calls
-		if m.ReplayReasoningContent && a.reasoning != "" {
-			msg["reasoning_content"] = a.reasoning
+		message["tool_calls"] = calls
+		if model.ReplayReasoningContent && answer.reasoning != "" {
+			message["reasoning_content"] = answer.reasoning
 		}
-		if m.ReplayReasoningItems && len(a.items) > 0 {
-			msg["provider_items"] = a.items
+		if model.ReplayReasoningItems && len(answer.items) > 0 {
+			message["provider_items"] = answer.items
 		}
 	}
-	return ChatResult{Message: msg, Calls: a.calls, Text: a.text, FinishReason: a.finish, Logprobs: visibleLogprobs(a.logprobs, a.text)}, nil
+	return ChatResult{Message: message, Calls: answer.calls, Text: answer.text, FinishReason: answer.finish, Logprobs: answerLogprobs(answer.logprobs, answer.text)}, nil
 }

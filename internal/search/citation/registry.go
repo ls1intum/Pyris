@@ -13,9 +13,14 @@ import (
 var sourceLine = regexp.MustCompile(`Source id: \[src:(\d+)\]\n`)
 
 type Source struct {
-	ID                                        int
-	Type, EntityID, Page, Start, End, Content string
-	deliveryText                              string
+	ID           int
+	Type         string
+	EntityID     string
+	Page         string
+	Start        string
+	End          string
+	Content      string
+	deliveryText string
 }
 
 func (s Source) citeBlock(label Label) string {
@@ -45,37 +50,37 @@ func NewRegistry(requireDelivery bool) *Registry {
 	}
 }
 
-func (r *Registry) register(kind, key string, source Source) int {
+func (r *Registry) register(kind, identity string, source Source) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	identifier := sourceKey{kind, key}
-	if id := r.byKey[identifier]; id != 0 {
+	key := sourceKey{kind, identity}
+	if id := r.byKey[key]; id != 0 {
 		return id
 	}
 	source.ID = len(r.sources) + 1
-	r.byKey[identifier] = source.ID
+	r.byKey[key] = source.ID
 	r.sources = append(r.sources, source)
 	return source.ID
 }
 
-func (r *Registry) RegisterPageChunk(p material.Passage) int {
-	if p.Text == "" || p.PageNumber == nil {
+func (r *Registry) RegisterPageChunk(chunk material.Passage) int {
+	if chunk.Text == "" || chunk.PageNumber == nil {
 		return 0
 	}
-	return r.register("slide", p.UUID, Source{
-		Type: "L", EntityID: strconv.Itoa(p.LectureUnitID), Page: strconv.Itoa(*p.PageNumber),
-		Content: p.Text, deliveryText: Frame(p.Text),
+	return r.register("slide", chunk.UUID, Source{
+		Type: "L", EntityID: strconv.Itoa(chunk.LectureUnitID), Page: strconv.Itoa(*chunk.PageNumber),
+		Content: chunk.Text, deliveryText: Frame(chunk.Text),
 	})
 }
 
-func (r *Registry) RegisterTranscription(p material.Passage) int {
-	if p.Text == "" {
+func (r *Registry) RegisterTranscription(segment material.Passage) int {
+	if segment.Text == "" {
 		return 0
 	}
-	return r.register("transcription", p.UUID, Source{
-		Type: "L", EntityID: strconv.Itoa(p.LectureUnitID),
-		Start: strconv.Itoa(int(p.SegmentStartTime)), End: strconv.Itoa(int(p.SegmentEndTime)),
-		Content: p.Text, deliveryText: Frame(p.Text),
+	return r.register("transcription", segment.UUID, Source{
+		Type: "L", EntityID: strconv.Itoa(segment.LectureUnitID),
+		Start: strconv.Itoa(int(segment.SegmentStartTime)), End: strconv.Itoa(int(segment.SegmentEndTime)),
+		Content: segment.Text, deliveryText: Frame(segment.Text),
 	})
 }
 

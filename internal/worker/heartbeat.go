@@ -11,53 +11,53 @@ import (
 
 // Cancel stops an older ingestion before deletion, so a slow vision request
 // cannot finish later and recreate the material.
-func (w *Worker) Cancel(base string, units []api.LectureUnitPageDTO) {
+func (w *Worker) CancelUnits(baseURL string, units []api.LectureUnitPageDTO) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for _, dto := range units {
-		key := identity(base, dto)
-		for _, j := range w.active {
-			if j.unit == key {
-				j.cancel()
+	for _, unit := range units {
+		key := keyOf(baseURL, unit)
+		for _, running := range w.activeJobs {
+			if running.unit == key {
+				running.cancel()
 			}
 		}
 	}
 }
 
-func (w *Worker) heartbeat(ctx context.Context) {
+func (w *Worker) sendHeartbeats(ctx context.Context) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for base, up := range w.upstreams {
-		if w.beating[base] {
+	for baseURL, artemis := range w.installations {
+		if w.pendingHeartbeats[baseURL] {
 			continue
 		}
-		ids := []string{}
-		for key := range w.active {
-			if key.upstream == base {
-				ids = append(ids, key.id)
+		runIDs := []string{}
+		for key := range w.activeJobs {
+			if key.installation == baseURL {
+				runIDs = append(runIDs, key.id)
 			}
 		}
-		if len(ids) == 0 && time.Since(up.seen) > expiry {
-			delete(w.upstreams, base)
-			maps.DeleteFunc(w.failing, func(k [2]string, _ bool) bool { return k[1] == base })
+		if len(runIDs) == 0 && time.Since(artemis.lastSeen) > installationExpiry {
+			delete(w.installations, baseURL)
+			maps.DeleteFunc(w.outages, func(outage [2]string, _ bool) bool { return outage[1] == baseURL })
 			continue
 		}
-		slices.Sort(ids)
-		w.beating[base] = true
+		slices.Sort(runIDs)
+		w.pendingHeartbeats[baseURL] = true
 		w.tasks.Go(ctx, func() {
 			// Older Artemis versions read only activeJobTokens. In both
 			// fields send run IDs, never callback credentials of new jobs.
-			body := map[string]any{"bootId": w.boot, "activeRunIds": ids, "activeJobTokens": ids}
+			body := map[string]any{"bootId": w.bootID, "activeRunIds": runIDs, "activeJobTokens": runIDs}
 			var reply struct {
 				RevokedRunIDs []string `json:"revokedRunIds"`
 				Legacy        []string `json:"revokedJobTokens"`
 			}
-			err := w.post(ctx, up, "heartbeat", body, &reply, time.Duration(w.cfg.HeartbeatTimeoutSeconds*float64(time.Second)))
+			err := w.post(ctx, artemis, "heartbeat", body, &reply, time.Duration(w.cfg.HeartbeatTimeoutSeconds*float64(time.Second)))
 			w.mu.Lock()
 			defer w.mu.Unlock()
-			delete(w.beating, base)
+			delete(w.pendingHeartbeats, baseURL)
 			if ctx.Err() == nil {
-				w.outage(up, "Artemis worker heartbeat failed", err)
+				w.recordOutcome(artemis, "Artemis worker heartbeat failed", err)
 			}
 			if err != nil {
 				return
@@ -65,9 +65,9 @@ func (w *Worker) heartbeat(ctx context.Context) {
 			if len(reply.RevokedRunIDs) == 0 {
 				reply.RevokedRunIDs = reply.Legacy
 			}
-			for _, id := range reply.RevokedRunIDs {
-				if j := w.active[run{base, id}]; j != nil {
-					j.cancel()
+			for _, runID := range reply.RevokedRunIDs {
+				if running := w.activeJobs[runKey{baseURL, runID}]; running != nil {
+					running.cancel()
 				}
 			}
 		})

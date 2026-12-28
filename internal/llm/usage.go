@@ -15,8 +15,8 @@ type Usage struct {
 	NumCacheWriteInputTokens int      `json:"numCacheWriteInputTokens"`
 	InputRate                float64  `json:"costPerMillionInputToken"`
 	OutputRate               float64  `json:"costPerMillionOutputToken"`
-	CachedRate               float64  `json:"costPerMillionCachedInputToken"`
-	WriteRate                float64  `json:"costPerMillionCacheWriteInputToken"`
+	CachedInputRate          float64  `json:"costPerMillionCachedInputToken"`
+	CacheWriteRate           float64  `json:"costPerMillionCacheWriteInputToken"`
 	TotalCostUSD             *float64 `json:"totalCostUsd"`
 	PipelineID               string   `json:"pipelineId"`
 }
@@ -39,18 +39,18 @@ type cacheDetails struct {
 	Write json.RawMessage `json:"cache_write_tokens"`
 }
 
-func counter(raw json.RawMessage, optional bool) (int, bool) {
+func readCounter(raw json.RawMessage, optional bool) (int, bool) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return 0, optional
 	}
-	var n int
-	if json.Unmarshal(raw, &n) != nil || n < 0 {
+	var count int
+	if json.Unmarshal(raw, &count) != nil || count < 0 {
 		return 0, false
 	}
-	return n, true
+	return count, true
 }
 
-func (p providerUsage) usage(m Model, pipelineID string) Usage {
+func (p providerUsage) usage(model Model, pipelineID string) Usage {
 	if pipelineID == "" {
 		pipelineID = "NOT_SET"
 	}
@@ -58,31 +58,31 @@ func (p providerUsage) usage(m Model, pipelineID string) Usage {
 	if len(p.Input) > 0 {
 		p.Prompt, p.Completion, details = p.Input, p.Output, p.InputDetails
 	}
-	input, ok1 := counter(p.Prompt, false)
-	output, ok2 := counter(p.Completion, false)
-	read, ok3 := counter(details.Read, true)
-	write, ok4 := counter(details.Write, true)
-	inFactor, outFactor := 1.0, 1.0
-	if m.LongContextThresholdTokens > 0 && input > m.LongContextThresholdTokens {
-		inFactor, outFactor = m.LongContextInputCostMultiplier, m.LongContextOutputCostMultiplier
+	input, inputKnown := readCounter(p.Prompt, false)
+	output, outputKnown := readCounter(p.Completion, false)
+	read, readKnown := readCounter(details.Read, true)
+	write, writeKnown := readCounter(details.Write, true)
+	inputFactor, outputFactor := 1.0, 1.0
+	if model.LongContextThresholdTokens > 0 && input > model.LongContextThresholdTokens {
+		inputFactor, outputFactor = model.LongContextInputCostMultiplier, model.LongContextOutputCostMultiplier
 	}
-	u := Usage{Model: m.Model, PipelineID: pipelineID, NumInputTokens: input, NumOutputTokens: output,
+	record := Usage{Model: model.Model, PipelineID: pipelineID, NumInputTokens: input, NumOutputTokens: output,
 		NumCachedInputTokens: read, NumCacheWriteInputTokens: write,
-		InputRate: m.InputRate * inFactor, OutputRate: m.OutputRate * outFactor,
-		CachedRate: m.InputRate * inFactor, WriteRate: m.InputRate * inFactor}
-	if m.CachedRate != nil {
-		u.CachedRate = *m.CachedRate * inFactor
+		InputRate: model.InputRate * inputFactor, OutputRate: model.OutputRate * outputFactor,
+		CachedInputRate: model.InputRate * inputFactor, CacheWriteRate: model.InputRate * inputFactor}
+	if model.CachedInputRate != nil {
+		record.CachedInputRate = *model.CachedInputRate * inputFactor
 	}
-	if m.WriteRate != nil {
-		u.WriteRate = *m.WriteRate * inFactor
+	if model.CacheWriteRate != nil {
+		record.CacheWriteRate = *model.CacheWriteRate * inputFactor
 	}
 	var reported *float64
 	if p.Currency == "USD" && json.Unmarshal(p.Cost, &reported) == nil && reported != nil && *reported >= 0 {
-		u.TotalCostUSD = reported
-		return u
+		record.TotalCostUSD = reported
+		return record
 	}
-	if !ok1 || !ok2 || !ok3 || !ok4 || read > input || write > input-read {
-		return u
+	if !inputKnown || !outputKnown || !readKnown || !writeKnown || read > input || write > input-read {
+		return record
 	}
 	var total float64
 	configured := false
@@ -91,7 +91,7 @@ func (p providerUsage) usage(m Model, pipelineID string) Usage {
 		rate       *float64
 		multiplier float64
 	}{
-		{input - read - write, m.InputUSD, inFactor}, {read, m.CachedUSD, inFactor}, {write, m.WriteUSD, inFactor}, {output, m.OutputUSD, outFactor},
+		{input - read - write, model.InputRateUSD, inputFactor}, {read, model.CachedInputRateUSD, inputFactor}, {write, model.CacheWriteRateUSD, inputFactor}, {output, model.OutputRateUSD, outputFactor},
 	} {
 		if charge.rate != nil {
 			configured = true
@@ -100,12 +100,12 @@ func (p providerUsage) usage(m Model, pipelineID string) Usage {
 			continue
 		}
 		if charge.rate == nil || *charge.rate < 0 {
-			return u
+			return record
 		}
 		total += float64(charge.count) * *charge.rate * charge.multiplier / 1e6
 	}
 	if configured && total >= 0 && !math.IsInf(total, 0) {
-		u.TotalCostUSD = &total
+		record.TotalCostUSD = &total
 	}
-	return u
+	return record
 }

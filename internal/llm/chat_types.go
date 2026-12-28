@@ -29,7 +29,11 @@ type ChatResult struct {
 	FinishReason string
 }
 
-type ToolCall struct{ ID, Name, Arguments string }
+type ToolCall struct {
+	ID        string
+	Name      string
+	Arguments string
+}
 
 type Logprob struct {
 	Bytes       []byte    `json:"bytes,omitempty"`

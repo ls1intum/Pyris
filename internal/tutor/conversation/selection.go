@@ -10,25 +10,25 @@ import (
 const recentHistoryLimit = 15
 
 func WithoutSummaries(history []api.PyrisMessage) []api.PyrisMessage {
-	out := make([]api.PyrisMessage, 0, len(history))
+	kept := make([]api.PyrisMessage, 0, len(history))
 	for _, message := range history {
 		if message.Sender != api.SUMMARY {
-			out = append(out, message)
+			kept = append(kept, message)
 		}
 	}
-	return out
+	return kept
 }
 
 func WithContent(history []api.PyrisMessage) []api.PyrisMessage {
-	out := make([]api.PyrisMessage, 0, len(history))
+	kept := make([]api.PyrisMessage, 0, len(history))
 	for _, message := range history {
 		content := FirstContent(message)
 		if content.Text != nil && strings.TrimSpace(*content.Text) != "" ||
 			len(content.JSON) != 0 || content.Image != "" || content.ToolText != nil {
-			out = append(out, message)
+			kept = append(kept, message)
 		}
 	}
-	return out
+	return kept
 }
 
 func Recent(history []api.PyrisMessage) []api.PyrisMessage {

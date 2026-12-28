@@ -12,121 +12,121 @@ import (
 )
 
 func (s *Server) IngestFaq(w http.ResponseWriter, r *http.Request) {
-	dto, ok := decode[api.IngestFaqJSONRequestBody](w, r)
+	request, ok := decode[api.IngestFaqJSONRequestBody](w, r)
 	if !ok {
 		return
 	}
-	s.accept(w, r, config.FAQ, callback.FAQ, dto.Settings, &dto.PyrisFaqWebhookDTO.FaqId, func(ctx context.Context, cb callback.Reporter) (callback.Fields, error) {
-		return s.ingestion.IngestFAQ(ctx, dto, cb)
+	s.startRun(w, r, config.FeatureFAQIngestion, callback.PipelineFAQ, request.Settings, &request.PyrisFaqWebhookDTO.FaqId, func(ctx context.Context, reporter callback.Reporter) (callback.Fields, error) {
+		return s.ingestion.IngestFAQ(ctx, request, reporter)
 	})
 }
 
 func (s *Server) DeleteFaqs(w http.ResponseWriter, r *http.Request) {
-	dto, ok := decode[api.DeleteFaqsJSONRequestBody](w, r)
+	request, ok := decode[api.DeleteFaqsJSONRequestBody](w, r)
 	if !ok {
 		return
 	}
-	s.accept(w, r, config.FAQ, callback.FAQ, dto.Settings, &dto.PyrisFaqWebhookDTO.FaqId, func(ctx context.Context, cb callback.Reporter) (callback.Fields, error) {
-		return s.ingestion.DeleteFAQ(ctx, dto, cb)
+	s.startRun(w, r, config.FeatureFAQIngestion, callback.PipelineFAQ, request.Settings, &request.PyrisFaqWebhookDTO.FaqId, func(ctx context.Context, reporter callback.Reporter) (callback.Fields, error) {
+		return s.ingestion.DeleteFAQ(ctx, request, reporter)
 	})
 }
 
 func (s *Server) DeleteLectures(w http.ResponseWriter, r *http.Request) {
-	dto, ok := decode[api.DeleteLecturesJSONRequestBody](w, r)
+	request, ok := decode[api.DeleteLecturesJSONRequestBody](w, r)
 	if !ok {
 		return
 	}
-	s.accept(w, r, config.DeleteLectures, callback.Ingestion, dto.Settings, nil, func(ctx context.Context, cb callback.Reporter) (callback.Fields, error) {
-		s.worker.Cancel(dto.Settings.ArtemisBaseUrl, dto.PyrisLectureUnits)
-		return s.ingestion.DeleteLectures(ctx, dto, cb)
+	s.startRun(w, r, config.FeatureLectureDeletion, callback.PipelineIngestion, request.Settings, nil, func(ctx context.Context, reporter callback.Reporter) (callback.Fields, error) {
+		s.worker.CancelUnits(request.Settings.ArtemisBaseUrl, request.PyrisLectureUnits)
+		return s.ingestion.DeleteLectures(ctx, request, reporter)
 	})
 }
 
-func updateResult(w http.ResponseWriter, updated bool, err error) {
+func respondUpdated(w http.ResponseWriter, updated bool, err error) {
 	switch {
 	case err != nil:
-		unavailable(w, err)
+		rejectFailure(w, err)
 	case !updated:
 		reject(w, 404, "Lecture unit has not been ingested")
 	default:
-		respond(w, 202, nil)
+		respondJSON(w, 202, nil)
 	}
 }
 
 func (s *Server) UpdateLectureMetadata(w http.ResponseWriter, r *http.Request) {
-	dto, ok := decode[api.UpdateLectureMetadataJSONRequestBody](w, r)
-	if !ok || !authorized(w, r, dto.BaseUrl) {
+	request, ok := decode[api.UpdateLectureMetadataJSONRequestBody](w, r)
+	if !ok || !permitsInstallation(w, r, request.BaseUrl) {
 		return
 	}
-	updated, err := s.ingestion.Metadata(r.Context(), dto)
-	updateResult(w, updated, err)
+	updated, err := s.ingestion.UpdateMetadata(r.Context(), request)
+	respondUpdated(w, updated, err)
 }
 
 func (s *Server) UpdateLectureVisibility(w http.ResponseWriter, r *http.Request) {
-	dto, ok := decode[api.UpdateLectureVisibilityJSONRequestBody](w, r)
-	if !ok || !authorized(w, r, dto.BaseUrl) {
+	request, ok := decode[api.UpdateLectureVisibilityJSONRequestBody](w, r)
+	if !ok || !permitsInstallation(w, r, request.BaseUrl) {
 		return
 	}
-	updated, err := s.ingestion.Visibility(r.Context(), dto)
-	updateResult(w, updated, err)
+	updated, err := s.ingestion.UpdateVisibility(r.Context(), request)
+	respondUpdated(w, updated, err)
 }
 
-func (s *Server) FaqCensus(w http.ResponseWriter, r *http.Request, p api.FaqCensusParams) {
-	if !authorized(w, r, p.BaseUrl) {
+func (s *Server) FaqCensus(w http.ResponseWriter, r *http.Request, parameters api.FaqCensusParams) {
+	if !permitsInstallation(w, r, parameters.BaseUrl) {
 		return
 	}
-	result, err := s.ingestion.FAQCensus(r.Context(), p.BaseUrl)
+	result, err := s.ingestion.FAQCensus(r.Context(), parameters.BaseUrl)
 	if err != nil {
-		unavailable(w, err)
+		rejectFailure(w, err)
 		return
 	}
-	respond(w, 200, result)
+	respondJSON(w, 200, result)
 }
 
-func (s *Server) IngestionCensus(w http.ResponseWriter, r *http.Request, course int, p api.IngestionCensusParams) {
-	if !authorized(w, r, p.BaseUrl) {
+func (s *Server) IngestionCensus(w http.ResponseWriter, r *http.Request, courseID int, parameters api.IngestionCensusParams) {
+	if !permitsInstallation(w, r, parameters.BaseUrl) {
 		return
 	}
-	result, err := s.ingestion.Census(r.Context(), p.BaseUrl, course)
+	result, err := s.ingestion.LectureCensus(r.Context(), parameters.BaseUrl, courseID)
 	if err != nil {
-		unavailable(w, err)
+		rejectFailure(w, err)
 		return
 	}
-	respond(w, 200, result)
+	respondJSON(w, 200, result)
 }
 
-func stateResult(w http.ResponseWriter, found bool, err error) {
+func respondState(w http.ResponseWriter, found bool, err error) {
 	if err != nil {
-		unavailable(w, err)
+		rejectFailure(w, err)
 		return
 	}
 	result := api.IngestionStateResponseDTO{State: "NOT_STARTED"}
 	if found {
 		result.State = "DONE"
 	}
-	respond(w, 200, result)
+	respondJSON(w, 200, result)
 }
 
-func (s *Server) FaqIngestionState(w http.ResponseWriter, r *http.Request, course, faq int, p api.FaqIngestionStateParams) {
+func (s *Server) FaqIngestionState(w http.ResponseWriter, r *http.Request, courseID, faqID int, parameters api.FaqIngestionStateParams) {
 	// Older Artemis clients ran URLEncoder before RestClient encoded this
 	// query a second time. Only unwrap a fully encoded URL and then check
 	// the installation key. Never unescape a path inside a regular URL.
-	if !strings.Contains(p.BaseUrl, "://") {
-		if raw, err := url.QueryUnescape(p.BaseUrl); err == nil {
-			p.BaseUrl = raw
+	if !strings.Contains(parameters.BaseUrl, "://") {
+		if decoded, err := url.QueryUnescape(parameters.BaseUrl); err == nil {
+			parameters.BaseUrl = decoded
 		}
 	}
-	if !authorized(w, r, p.BaseUrl) {
+	if !permitsInstallation(w, r, parameters.BaseUrl) {
 		return
 	}
-	found, err := s.ingestion.FAQExists(r.Context(), p.BaseUrl, course, faq)
-	stateResult(w, found, err)
+	found, err := s.ingestion.FAQExists(r.Context(), parameters.BaseUrl, courseID, faqID)
+	respondState(w, found, err)
 }
 
-func (s *Server) LectureIngestionState(w http.ResponseWriter, r *http.Request, course, lecture, unit int, p api.LectureIngestionStateParams) {
-	if !authorized(w, r, p.BaseUrl) {
+func (s *Server) LectureIngestionState(w http.ResponseWriter, r *http.Request, courseID, lectureID, unitID int, parameters api.LectureIngestionStateParams) {
+	if !permitsInstallation(w, r, parameters.BaseUrl) {
 		return
 	}
-	found, err := s.ingestion.LectureExists(r.Context(), p.BaseUrl, course, lecture, unit)
-	stateResult(w, found, err)
+	found, err := s.ingestion.LectureExists(r.Context(), parameters.BaseUrl, courseID, lectureID, unitID)
+	respondState(w, found, err)
 }

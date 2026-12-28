@@ -6,9 +6,11 @@ import (
 )
 
 type Owner struct {
-	BaseURL                     string
-	CourseID, LectureID, UnitID int
-	IsFAQ                       bool
+	BaseURL   string
+	CourseID  int
+	LectureID int
+	UnitID    int
+	IsFAQ     bool
 }
 
 func UnitOwner(baseURL string, unit api.LectureUnitPageDTO) Owner {
@@ -19,17 +21,17 @@ func FAQOwner(baseURL string, faq api.FaqDTO) Owner {
 	return Owner{BaseURL: baseURL, CourseID: faq.CourseId, UnitID: faq.FaqId, IsFAQ: true}
 }
 
-func (id Owner) Filter() vector.Filter {
-	course := vector.Equal("course_id", id.CourseID)
-	if id.IsFAQ {
-		return vector.And(course, vector.Equal("faq_id", id.UnitID))
+func (owner Owner) Filter() vector.Filter {
+	course := vector.Equal("course_id", owner.CourseID)
+	if owner.IsFAQ {
+		return vector.And(course, vector.Equal("faq_id", owner.UnitID))
 	}
-	return vector.And(course, vector.Equal("lecture_id", id.LectureID), vector.Equal("lecture_unit_id", id.UnitID))
+	return vector.And(course, vector.Equal("lecture_id", owner.LectureID), vector.Equal("lecture_unit_id", owner.UnitID))
 }
 
-func (id Owner) Properties() map[string]any {
+func (owner Owner) Properties() map[string]any {
 	return map[string]any{
-		"base_url": id.BaseURL, "base_url_exact": id.BaseURL,
-		"course_id": id.CourseID, "lecture_id": id.LectureID, "lecture_unit_id": id.UnitID,
+		"base_url": owner.BaseURL, "base_url_exact": owner.BaseURL,
+		"course_id": owner.CourseID, "lecture_id": owner.LectureID, "lecture_unit_id": owner.UnitID,
 	}
 }

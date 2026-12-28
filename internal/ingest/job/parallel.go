@@ -9,7 +9,7 @@ import (
 
 // parallel stores outputs in input order and cancels pending calls if one
 // fails. Stage progress follows completion order.
-func Parallel[T any](ctx context.Context, count, concurrency int, run func(context.Context, int) (T, error), done func(int)) ([]T, error) {
+func Parallel[T any](ctx context.Context, count, concurrency int, run func(context.Context, int) (T, error), onFinished func(int)) ([]T, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make([]T, count)
@@ -33,8 +33,8 @@ func Parallel[T any](ctx context.Context, count, concurrency int, run func(conte
 				}
 				results[i] = value
 				finished++
-				if done != nil && ctx.Err() == nil {
-					done(finished)
+				if onFinished != nil && ctx.Err() == nil {
+					onFinished(finished)
 				}
 				mu.Unlock()
 			}

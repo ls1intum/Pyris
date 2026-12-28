@@ -41,11 +41,11 @@ func TestStoredHistoryAcceptsLegacyJSONAndDropsMalformedContent(t *testing.T) {
 			 "contents":[{"toolName":"broken","toolContent":"missing call id","textContent":"Keep this text"}]}
 		]
 	}`
-	dto, err := api.Decode[api.ChatPipelineExecutionDTO](strings.NewReader(input))
+	request, err := api.Decode[api.ChatPipelineExecutionDTO](strings.NewReader(input))
 	if err != nil {
 		t.Fatal(err)
 	}
-	history := WithContent(api.Value(dto.ChatHistory))
+	history := WithContent(api.Value(request.ChatHistory))
 	if len(history) != 3 {
 		t.Fatalf("got %d entries, want both valid JSON messages and the text fallback", len(history))
 	}

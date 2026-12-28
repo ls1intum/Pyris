@@ -13,71 +13,71 @@ import (
 
 const MaxOutputTokens = 16000
 
-func (p *Progress) Chat(ctx context.Context, models Models, request llm.ChatRequest) (string, error) {
-	resp, err := models.Chat(ctx, request)
-	p.record(resp.Usage)
-	return strings.TrimSpace(resp.Text), err
+func (p *Progress) AskModel(ctx context.Context, models Models, request llm.ChatRequest) (string, error) {
+	result, err := models.Chat(ctx, request)
+	p.record(result.Usage)
+	return strings.TrimSpace(result.Text), err
 }
 
-func (p *Progress) Summarize(ctx context.Context, models Models, model llm.Role, pipelineID, prompt string) (string, error) {
-	text, err := p.Chat(ctx, models, llm.ChatRequest{
-		Role: model, PipelineID: pipelineID, MaxTokens: MaxOutputTokens, Temperature: api.Ptr(0.0),
+func (p *Progress) Summarize(ctx context.Context, models Models, role llm.Role, pipelineID, prompt string) (string, error) {
+	text, err := p.AskModel(ctx, models, llm.ChatRequest{
+		Role: role, PipelineID: pipelineID, MaxTokens: MaxOutputTokens, Temperature: api.Ptr(0.0),
 		Messages: []llm.Message{{"role": "system", "content": prompt}},
 	})
 	if err == nil && text == "" {
 		// A reasoning model can spend its whole output limit before it answers.
 		// The slide text itself stays searchable.
-		slog.WarnContext(ctx, "Model returned an empty summary", "pipeline_role", model.Pipeline)
+		slog.WarnContext(ctx, "Model returned an empty summary", "pipeline_role", role.Pipeline)
 	}
 	return text, err
 }
 
-func EmbedObjects(ctx context.Context, models Models, p *Progress, stage string, model llm.Role, objects []vector.Object, textField string) error {
+func EmbedObjects(ctx context.Context, models Models, progress *Progress, stage string, role llm.Role, objects []vector.Object, textField string) error {
 	// Keep provider requests bounded while amortizing the network round trip.
 	const batchSize = 32
-	for start := 0; start < len(objects); start += batchSize {
+	for batchStart := 0; batchStart < len(objects); batchStart += batchSize {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		end := min(start+batchSize, len(objects))
-		texts := make([]string, end-start)
-		for j := range texts {
-			texts[j], _ = objects[start+j].Properties[textField].(string)
+		batchEnd := min(batchStart+batchSize, len(objects))
+		texts := make([]string, batchEnd-batchStart)
+		for i := range texts {
+			texts[i], _ = objects[batchStart+i].Properties[textField].(string)
 		}
-		if p != nil {
-			p.Stage(stage, start, len(objects))
+		if progress != nil {
+			progress.ReportStageProgress(stage, batchStart, len(objects))
 		}
-		vectors, err := models.Embed(ctx, model, texts, false)
+		vectors, err := models.Embed(ctx, role, texts, false)
 		if err != nil {
 			return err
 		}
 		if len(vectors) != len(texts) {
 			return fmt.Errorf("model returned %d vectors for %d texts", len(vectors), len(texts))
 		}
-		for j, embedding := range vectors {
+		for i, embedding := range vectors {
 			if len(embedding) == 0 {
 				return fmt.Errorf("model returned an empty embedding")
 			}
-			objects[start+j].Vector = embedding
+			objects[batchStart+i].Vector = embedding
 		}
 	}
 	return nil
 }
 
 type Models interface {
-	Chat(context.Context, llm.ChatRequest) (llm.ChatResult, error)
-	Embed(context.Context, llm.Role, []string, bool) ([][]float32, error)
-	Transcribe(context.Context, string, string, string) (llm.Transcript, error)
+	Chat(ctx context.Context, request llm.ChatRequest) (llm.ChatResult, error)
+	Embed(ctx context.Context, role llm.Role, texts []string, isQuery bool) ([][]float32, error)
+	Transcribe(ctx context.Context, path, language, prompt string) (llm.Transcript, error)
 }
 
-func Role(settings api.PipelineExecutionSettingsDTO, pipeline, name string) llm.Role {
-	options := llm.Role{Pipeline: pipeline, Variant: "default", Name: name, Local: api.Value(settings.Selection) == "LOCAL_AI"}
+func ModelRole(settings api.PipelineExecutionSettingsDTO, pipeline, name string) llm.Role {
+	role := llm.Role{Pipeline: pipeline, Variant: "default", Name: name, Local: api.Value(settings.Selection) == "LOCAL_AI"}
 	if pipeline == "lecture_unit_page_ingestion_pipeline" || pipeline == "faq_ingestion_pipeline" {
 		if variant := api.Value(settings.Variant); variant != "" {
-			options.Variant = variant
+			role.Variant = variant
 		}
 	}
-	return options
+	return role
 }
 
 const SlidePipeline = "lecture_unit_page_ingestion_pipeline"

@@ -10,8 +10,10 @@ import (
 type Model = config.Model
 
 type Role struct {
-	Pipeline, Variant, Name string
-	Local                   bool
+	Pipeline string
+	Variant  string
+	Name     string
+	Local    bool
 }
 
 type Client struct {
@@ -24,5 +26,5 @@ func New(cfg *config.Config, httpClient *http.Client) *Client {
 }
 
 func (c *Client) Resolve(role Role) (Model, error) {
-	return c.cfg.Resolve(role.Pipeline, role.Variant, role.Name, role.Local)
+	return c.cfg.ResolveModel(role.Pipeline, role.Variant, role.Name, role.Local)
 }

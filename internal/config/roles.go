@@ -12,16 +12,16 @@ type RoleModels struct {
 	Local string `yaml:"local"`
 }
 
-func (m *RoleModels) UnmarshalYAML(n *yaml.Node) error {
-	if n.Kind == yaml.ScalarNode && n.Tag == "!!str" {
-		m.Local, m.Cloud = n.Value, n.Value
+func (m *RoleModels) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!str" {
+		m.Local, m.Cloud = node.Value, node.Value
 		return nil
 	}
 	type plain RoleModels
-	return n.Decode((*plain)(m))
+	return node.Decode((*plain)(m))
 }
 
-func (c *Config) Resolve(pipeline, variant, role string, local bool) (Model, error) {
+func (c *Config) ResolveModel(pipeline, variant, role string, local bool) (Model, error) {
 	if variant == "" {
 		variant = "default"
 	}

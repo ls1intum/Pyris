@@ -21,30 +21,30 @@ func New(models agent.ModelClient, retrieval agent.CourseRetrieval) *Service {
 	return &Service{clients: agent.Clients{Models: models, Retrieval: retrieval}}
 }
 
-func (s *Service) Chat(ctx context.Context, dto api.ChatPipelineExecutionDTO, event string, reporter callback.Reporter) (callback.Fields, error) {
-	return (*chat.Service)(&s.clients).Answer(ctx, dto, event, reporter)
+func (s *Service) AnswerChat(ctx context.Context, request api.ChatPipelineExecutionDTO, event string, reporter callback.Reporter) (callback.Fields, error) {
+	return (*chat.Service)(&s.clients).Answer(ctx, request, event, reporter)
 }
 
-func (s *Service) Suggest(ctx context.Context, dto api.CommunicationTutorSuggestionPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
-	return (*discussion.Service)(&s.clients).SuggestReply(ctx, dto, reporter)
+func (s *Service) SuggestReply(ctx context.Context, request api.CommunicationTutorSuggestionPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
+	return (*discussion.Service)(&s.clients).SuggestReply(ctx, request, reporter)
 }
 
-func (s *Service) Autonomous(ctx context.Context, dto api.AutonomousTutorPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
-	return (*discussion.Service)(&s.clients).AnswerPost(ctx, dto, reporter)
+func (s *Service) AnswerPost(ctx context.Context, request api.AutonomousTutorPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
+	return (*discussion.Service)(&s.clients).AnswerPost(ctx, request, reporter)
 }
 
-func (s *Service) Struggle(ctx context.Context, dto api.StruggleInterventionPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
-	return (*struggle.Service)(&s.clients).Intervene(ctx, dto, reporter)
+func (s *Service) Intervene(ctx context.Context, request api.StruggleInterventionPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
+	return (*struggle.Service)(&s.clients).Intervene(ctx, request, reporter)
 }
 
-func (s *Service) Rewrite(ctx context.Context, dto api.RewritingPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
-	return (*authoring.Service)(&s.clients).Rewrite(ctx, dto, reporter)
+func (s *Service) Rewrite(ctx context.Context, request api.RewritingPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
+	return (*authoring.Service)(&s.clients).Rewrite(ctx, request, reporter)
 }
 
-func (s *Service) Competencies(ctx context.Context, dto api.CompetencyExtractionPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
-	return (*authoring.Service)(&s.clients).ExtractCompetencies(ctx, dto, reporter)
+func (s *Service) ExtractCompetencies(ctx context.Context, request api.CompetencyExtractionPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
+	return (*authoring.Service)(&s.clients).ExtractCompetencies(ctx, request, reporter)
 }
 
-func (s *Service) Inconsistency(ctx context.Context, dto api.InconsistencyCheckPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
-	return (*authoring.Service)(&s.clients).FindInconsistencies(ctx, dto, reporter)
+func (s *Service) FindInconsistencies(ctx context.Context, request api.InconsistencyCheckPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
+	return (*authoring.Service)(&s.clients).FindInconsistencies(ctx, request, reporter)
 }

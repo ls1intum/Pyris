@@ -16,21 +16,21 @@ import (
 func liveDiffTool(submission *api.ProgrammingSubmissionDTO) agent.Tool {
 	const name = "local_vs_submitted_diff"
 	return agent.ToolWithoutArguments(name, prompts.ToolDescription(name), func() any {
-		return localVsSubmittedDiff(submission)
+		return diffToSubmission(submission)
 	})
 }
 
-func localVsSubmittedDiff(submission *api.ProgrammingSubmissionDTO) string {
+func diffToSubmission(submission *api.ProgrammingSubmissionDTO) string {
 	const noChanges = "No code changes since the last submission (current working copy == submitted code)."
 	const unavailable = "The last submitted code could not be read, so a diff of the working copy against it is unavailable (do not assume the live code equals the submitted code)."
 	if submission == nil || !api.Value(submission.SubmittedRepositoryAvailable) {
 		return unavailable
 	}
-	local := api.Value(submission.Repository)
+	working := api.Value(submission.Repository)
 	submitted := api.Value(submission.SubmittedRepository)
 	var parts []string
 	for _, path := range slices.Sorted(maps.Keys(submitted)) {
-		if before, after := submitted[path], local[path]; before != after {
+		if before, after := submitted[path], working[path]; before != after {
 			text, _ := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
 				A: diffLines(before), B: diffLines(after), FromFile: "submitted/" + path, ToFile: "local/" + path, Context: 3,
 			})

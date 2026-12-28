@@ -15,49 +15,49 @@ import (
 
 func TestAnswerStreamSentinelAndRetry(t *testing.T) {
 	reporter := &recordingReporter{}
-	stream := &answerStream{downstream: reporter}
+	stream := &answerStream{reporter: reporter}
 	for _, delta := range []string{" ", "!n", "on", "e!"} {
-		stream.delta(delta)
+		stream.appendText(delta)
 	}
 	if len(reporter.deltas) != 0 {
 		t.Fatalf("sentinel streamed to Artemis: %v", reporter.deltas)
 	}
 	stream.reset()
-	stream.delta("Stack.")
+	stream.appendText("Stack.")
 	stream.reset()
-	stream.delta("Queue.")
+	stream.appendText("Queue.")
 	if reporter.resets != 1 || !slices.Equal(reporter.deltas, []string{"Stack.", "Queue."}) {
 		t.Fatalf("retry sequence = %v, resets=%d", reporter.deltas, reporter.resets)
 	}
 }
 
-type searchModels struct {
+type scriptedModels struct {
 	calls      []llm.ChatRequest
 	outcomes   []llm.ChatResult
 	chatErrors []error
-	ranks      []llm.Rank
+	ranks      []llm.RankedDocument
 	rerankErr  error
 	model      llm.Model
 }
 
-func (s *searchModels) Resolve(llm.Role) (llm.Model, error) { return s.model, nil }
+func (s *scriptedModels) Resolve(llm.Role) (llm.Model, error) { return s.model, nil }
 
-func (s *searchModels) Embed(context.Context, llm.Role, []string, bool) ([][]float32, error) {
+func (s *scriptedModels) Embed(context.Context, llm.Role, []string, bool) ([][]float32, error) {
 	return nil, errors.New("unexpected embedding")
 }
 
-func (s *searchModels) Rerank(context.Context, llm.Role, string, []string, int) ([]llm.Rank, error) {
+func (s *scriptedModels) Rerank(context.Context, llm.Role, string, []string, int) ([]llm.RankedDocument, error) {
 	return s.ranks, s.rerankErr
 }
 
-func (s *searchModels) Chat(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
+func (s *scriptedModels) Chat(_ context.Context, request llm.ChatRequest) (llm.ChatResult, error) {
 	index := len(s.calls)
-	s.calls = append(s.calls, req)
+	s.calls = append(s.calls, request)
 	if index >= len(s.outcomes) {
 		return llm.ChatResult{}, errors.New("unexpected answer request")
 	}
-	if req.OnDelta != nil && s.outcomes[index].Text != "" {
-		req.OnDelta(s.outcomes[index].Text)
+	if request.OnDelta != nil && s.outcomes[index].Text != "" {
+		request.OnDelta(s.outcomes[index].Text)
 	}
 	if index < len(s.chatErrors) {
 		return s.outcomes[index], s.chatErrors[index]
@@ -67,7 +67,7 @@ func (s *searchModels) Chat(_ context.Context, req llm.ChatRequest) (llm.ChatRes
 
 func TestGlobalRefusalFallbackAndBudget(t *testing.T) {
 	candidate := api.EntityCandidateDTO{EntityType: "exam", Title: api.Ptr("Midterm"), EntityId: api.Ptr(1)}
-	usage := []llm.Usage{{NumOutputTokens: 25, PipelineID: globalBillingPipeline}}
+	usage := []llm.Usage{{NumOutputTokens: 25, PipelineID: globalAnswerBilling}}
 	request := api.GlobalSearchRequestDTO{
 		Query: "where can I find the midterm?", SearchesNothing: api.Ptr(true),
 		Settings:         api.PipelineExecutionSettingsDTO{ArtemisBaseUrl: "https://artemis.invalid", StreamResponse: api.Ptr(true)},
@@ -90,29 +90,29 @@ func TestGlobalRefusalFallbackAndBudget(t *testing.T) {
 		{"incomplete response retains sources", []llm.ChatResult{{Text: "Draft.", Usage: usage}}, []error{llm.ErrIncomplete}, .8, "", 1, 1},
 		{"empty text at output limit retains sources", []llm.ChatResult{{FinishReason: "length", Usage: usage}}, nil, .8, "", 1, 0},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.Defaults()
-			models := &searchModels{
-				outcomes: tt.outcomes, chatErrors: tt.errors,
-				model: llm.Model{RerankFloorCalibrated: true}, ranks: []llm.Rank{{Index: 0, Score: tt.score}},
+			models := &scriptedModels{
+				outcomes: tc.outcomes, chatErrors: tc.errors,
+				model: llm.Model{RerankFloorCalibrated: true}, ranks: []llm.RankedDocument{{Index: 0, Score: tc.score}},
 			}
-			s := Service{cfg: &cfg, models: models, intent: fixedIntent(intent.TriggerAI)}
+			service := Service{cfg: &cfg, models: models, intent: fixedIntent(intent.TriggerAI)}
 			reporter := &recordingReporter{}
-			fields, err := s.Global(t.Context(), request, reporter)
+			fields, err := service.AnswerGlobalSearch(t.Context(), request, reporter)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if api.Value(fields["answer"].(*string)) != tt.wantText || len(fields["entitySources"].([]entity.Source)) != tt.wantEntities ||
-				len(fields["tokens"].([]llm.Usage)) != len(tt.outcomes) || reporter.resets != tt.wantReset {
+			if api.Value(fields["answer"].(*string)) != tc.wantText || len(fields["entitySources"].([]entity.Source)) != tc.wantEntities ||
+				len(fields["tokens"].([]llm.Usage)) != len(tc.outcomes) || reporter.resets != tc.wantReset {
 				t.Fatalf("result = %#v; reporter=%#v", fields, reporter)
 			}
-			if len(models.calls) != len(tt.outcomes) {
+			if len(models.calls) != len(tc.outcomes) {
 				t.Fatalf("answer invoked %d times", len(models.calls))
 			}
 			for i, call := range models.calls {
-				wantNavigation := tt.score < cfg.GlobalSearchRerankFloor || i > 0
-				if call.PipelineID != globalBillingPipeline || call.MaxTokens != globalAnswerBudget ||
+				wantNavigation := tc.score < cfg.GlobalSearchRerankFloor || i > 0
+				if call.PipelineID != globalAnswerBilling || call.MaxTokens != maxAnswerTokens ||
 					(call.Messages[0]["content"] == navigatePrompt) != wantNavigation || (call.OnDelta != nil) != (i == 0) {
 					t.Fatalf("incorrect request %d: %#v", i, call)
 				}

@@ -6,22 +6,22 @@ import (
 	"strings"
 )
 
-func endpoint(m Model, route string) string {
+func endpoint(model Model, route string) string {
 	switch {
-	case m.Type == "ollama":
-		return strings.TrimRight(m.Host, "/") + "/api/" + route
-	case m.Type == "cohere_azure":
-		return strings.TrimRight(m.Endpoint, "/") + "/v2/rerank"
-	case m.Type == "vllm_rerank":
-		return strings.TrimRight(m.BaseURL, "/") + "/" + strings.TrimLeft(m.RerankPath, "/")
-	case strings.HasPrefix(m.Type, "azure_"):
-		base := strings.TrimRight(m.Endpoint, "/") + "/openai/"
-		if m.UseResponsesAPI {
+	case model.Type == "ollama":
+		return strings.TrimRight(model.Host, "/") + "/api/" + route
+	case model.Type == "cohere_azure":
+		return strings.TrimRight(model.Endpoint, "/") + "/v2/rerank"
+	case model.Type == "vllm_rerank":
+		return strings.TrimRight(model.BaseURL, "/") + "/" + strings.TrimLeft(model.RerankPath, "/")
+	case strings.HasPrefix(model.Type, "azure_"):
+		base := strings.TrimRight(model.Endpoint, "/") + "/openai/"
+		if model.UseResponsesAPI {
 			return base + "v1/" + route
 		}
-		return base + "deployments/" + url.PathEscape(m.AzureDeployment) + "/" + route + "?api-version=" + url.QueryEscape(m.APIVersion)
+		return base + "deployments/" + url.PathEscape(model.AzureDeployment) + "/" + route + "?api-version=" + url.QueryEscape(model.APIVersion)
 	default:
-		base := m.BaseURL
+		base := model.BaseURL
 		if base == "" {
 			base = os.Getenv("OPENAI_BASE_URL")
 		}

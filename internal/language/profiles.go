@@ -12,12 +12,12 @@ import (
 // 1.0.9. See NOTICE and LICENSE.
 //
 //go:embed profiles.json.gz
-var compressedLanguageProfiles []byte
+var compressedProfiles []byte
 
 // The detector state is read-only once loaded; each answer has its own trials.
-var languageProfiles = sync.OnceValue(loadLanguageProfiles)
+var sharedDetector = sync.OnceValue(loadDetector)
 
-func loadLanguageProfiles() *languageDetector {
+func loadDetector() *detector {
 	var bundle struct {
 		Profiles []struct {
 			Name   string
@@ -28,7 +28,7 @@ func loadLanguageProfiles() *languageDetector {
 		NormalizeCjk        map[string]string
 		NormalizeVietnamese map[string]string
 	}
-	reader, err := gzip.NewReader(bytes.NewReader(compressedLanguageProfiles))
+	reader, err := gzip.NewReader(bytes.NewReader(compressedProfiles))
 	if err != nil {
 		panic(err)
 	}
@@ -36,7 +36,7 @@ func loadLanguageProfiles() *languageDetector {
 	if err := json.NewDecoder(reader).Decode(&bundle); err != nil {
 		panic(err)
 	}
-	detector := languageDetector{
+	loaded := detector{
 		grams: make(map[uint64]int, 87598), weights: make([][languageCount]float64, 0, 87598),
 		latin1Excluded: bundle.Latin1Excluded,
 		languageIndex:  make(map[string]int, len(bundle.Profiles)),
@@ -44,8 +44,8 @@ func loadLanguageProfiles() *languageDetector {
 		vietnamese:     make(map[[2]rune]rune, len(bundle.NormalizeVietnamese)),
 	}
 	for i, profile := range bundle.Profiles {
-		detector.languages = append(detector.languages, profile.Name)
-		detector.languageIndex[profile.Name] = i
+		loaded.languages = append(loaded.languages, profile.Name)
+		loaded.languageIndex[profile.Name] = i
 		for gram, count := range profile.Freq {
 			var key uint64
 			var width int
@@ -56,21 +56,21 @@ func loadLanguageProfiles() *languageDetector {
 			if width < 1 || width > 3 {
 				continue
 			}
-			index, ok := detector.grams[key]
+			index, ok := loaded.grams[key]
 			if !ok {
-				index = len(detector.weights)
-				detector.grams[key] = index
-				detector.weights = append(detector.weights, [languageCount]float64{})
+				index = len(loaded.weights)
+				loaded.grams[key] = index
+				loaded.weights = append(loaded.weights, [languageCount]float64{})
 			}
-			detector.weights[index][i] = float64(count) / float64(profile.NWords[width-1])
+			loaded.weights[index][i] = float64(count) / float64(profile.NWords[width-1])
 		}
 	}
 	for from, to := range bundle.NormalizeCjk {
-		detector.cjk[[]rune(from)[0]] = []rune(to)[0]
+		loaded.cjk[[]rune(from)[0]] = []rune(to)[0]
 	}
 	for from, to := range bundle.NormalizeVietnamese {
 		parts := []rune(from)
-		detector.vietnamese[[2]rune{parts[0], parts[1]}] = []rune(to)[0]
+		loaded.vietnamese[[2]rune{parts[0], parts[1]}] = []rune(to)[0]
 	}
-	return &detector
+	return &loaded
 }

@@ -22,15 +22,15 @@ const (
 
 var client = &http.Client{Timeout: 20 * time.Second}
 
-func request(t *testing.T, server, route, token string, body object, expected int) any {
+func call(t *testing.T, server, route, token string, body object, expected int) any {
 	t.Helper()
 	method := "GET"
-	var data []byte
+	var payload []byte
 	if body != nil {
 		method = "POST"
-		data, _ = json.Marshal(body)
+		payload, _ = json.Marshal(body)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), method, server+route, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(t.Context(), method, server+route, bytes.NewReader(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,37 +43,37 @@ func request(t *testing.T, server, route, token string, body object, expected in
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
+	answer, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if resp.StatusCode != expected {
-		t.Fatalf("%s%s returned %d, want %d: %.300s", server, route, resp.StatusCode, expected, b)
+		t.Fatalf("%s%s returned %d, want %d: %.300s", server, route, resp.StatusCode, expected, answer)
 	}
 	var value any
-	if err := json.Unmarshal(b, &value); err != nil {
+	if err := json.Unmarshal(answer, &value); err != nil {
 		t.Fatalf("invalid JSON returned by %s%s: %v", server, route, err)
 	}
 	return value
 }
 
-func compare(t *testing.T, left, right any) {
+func requireEqual(t *testing.T, fromPython, fromGo any) {
 	t.Helper()
-	if !reflect.DeepEqual(left, right) {
-		a, _ := json.Marshal(left)
-		b, _ := json.Marshal(right)
-		t.Fatalf("Python and Go differ: %.1000s vs %.1000s", a, b)
+	if !reflect.DeepEqual(fromPython, fromGo) {
+		pythonJSON, _ := json.Marshal(fromPython)
+		goJSON, _ := json.Marshal(fromGo)
+		t.Fatalf("Python and Go differ: %.1000s vs %.1000s", pythonJSON, goJSON)
 	}
 }
 
-func health(t *testing.T, server string, announce bool) object {
+func waitUntilHealthy(t *testing.T, server string, announce bool) object {
 	t.Helper()
 	deadline := time.Now().Add(90 * time.Second)
 	for time.Now().Before(deadline) {
 		req, _ := http.NewRequestWithContext(t.Context(), "GET", server+"/health/", nil)
 		req.Header.Set("Authorization", "limited")
 		if announce {
-			req.Header.Set("X-Artemis-Base-Url", base)
+			req.Header.Set("X-Artemis-Base-Url", artemisURL)
 		}
 		resp, err := client.Do(req)
 		if err == nil {
@@ -81,8 +81,8 @@ func health(t *testing.T, server string, announce bool) object {
 			err = json.NewDecoder(resp.Body).Decode(&value)
 			_ = resp.Body.Close()
 			if err == nil && resp.StatusCode == 200 && value["isHealthy"] == true {
-				db := value["modules"].(object)["Weaviate Vector Database"].(object)
-				if db["status"] == "UP" {
+				database := value["modules"].(object)["Weaviate Vector Database"].(object)
+				if database["status"] == "UP" {
 					return value
 				}
 			}
@@ -93,17 +93,17 @@ func health(t *testing.T, server string, announce bool) object {
 	return nil
 }
 
-func settings(id string) object {
-	return object{"runId": id, "authenticationToken": id + "-token", "artemisBaseUrl": base}
+func settings(runID string) object {
+	return object{"runId": runID, "authenticationToken": runID + "-token", "artemisBaseUrl": artemisURL}
 }
 
-func waitForRun(t *testing.T, ch <-chan object, route string, wantState string) []object {
+func waitForRun(t *testing.T, received <-chan object, route string, wantState string) []object {
 	t.Helper()
 	deadline := time.After(45 * time.Second)
 	var frames []object
 	for {
 		select {
-		case frame := <-ch:
+		case frame := <-received:
 			if !strings.HasPrefix(frame["_path"].(string), "/api/iris/internal/"+route+"/runs/") {
 				t.Fatalf("wrong callback: %s", frame["_path"])
 			}
@@ -122,9 +122,9 @@ func waitForRun(t *testing.T, ch <-chan object, route string, wantState string) 
 	}
 }
 
-func submit(t *testing.T, f *fixture, server, route, id string, body object) []object {
+func runPipeline(t *testing.T, artemis *fakeArtemis, server, route, runID string, body object) []object {
 	t.Helper()
-	ch := f.register(id)
+	frames := artemis.expectRun(runID)
 	var endpoint string
 	switch route {
 	case "faqs/ingest", "faqs/delete", "lectures/delete":
@@ -132,14 +132,14 @@ func submit(t *testing.T, f *fixture, server, route, id string, body object) []o
 	default:
 		endpoint = "/pipelines/" + route + "/run"
 	}
-	result := request(t, server, endpoint, "limited", body, 202)
+	result := call(t, server, endpoint, "limited", body, 202)
 	if result != nil {
 		t.Fatal("202 must return JSON null")
 	}
-	return waitForRun(t, ch, callbackRoute(route), "FINISHED")
+	return waitForRun(t, frames, callbackPath(route), "FINISHED")
 }
 
-func callbackRoute(route string) string {
+func callbackPath(route string) string {
 	if strings.HasPrefix(route, "faqs/") {
 		return "webhooks/ingestion/faqs"
 	}
@@ -153,23 +153,23 @@ func TestParity(t *testing.T) {
 	if os.Getenv("PYRIS_PARITY") != "true" {
 		t.Skip("run with integration/compose.yml")
 	}
-	f := startFixture(t)
-	old, newer := health(t, reference, false), health(t, candidate, false)
-	if old["bootId"] == newer["bootId"] || newer["bootId"] != health(t, candidate, false)["bootId"] {
+	artemis := startFakeArtemis(t)
+	python, golang := waitUntilHealthy(t, reference, false), waitUntilHealthy(t, candidate, false)
+	if python["bootId"] == golang["bootId"] || golang["bootId"] != waitUntilHealthy(t, candidate, false)["bootId"] {
 		t.Fatal("boot id must be unique and stable")
 	}
-	delete(old, "bootId")
-	delete(newer, "bootId")
-	compare(t, old, newer)
+	delete(python, "bootId")
+	delete(golang, "bootId")
+	requireEqual(t, python, golang)
 
 	for _, feature := range []string{"CHAT", "COMPETENCY_GENERATION", "INCONSISTENCY_CHECK", "TUTOR_SUGGESTION", "REWRITING", "LECTURE_INGESTION", "FAQ_INGESTION", "AUTONOMOUS_TUTOR", "STRUGGLE_INTERVENTION"} {
 		t.Run("variants/"+feature, func(t *testing.T) {
 			path := "/pipelines/" + feature + "/variants"
-			ref := request(t, reference, path, "limited", nil, 200)
-			if len(ref.([]any)) == 0 {
+			expected := call(t, reference, path, "limited", nil, 200)
+			if len(expected.([]any)) == 0 {
 				t.Fatal("empty reference variants")
 			}
-			compare(t, ref, request(t, candidate, path, "limited", nil, 200))
+			requireEqual(t, expected, call(t, candidate, path, "limited", nil, 200))
 		})
 	}
 
@@ -182,43 +182,43 @@ func TestParity(t *testing.T) {
 		{"unknown-key", "/health/", "invalid", nil, 403},
 		{"instance-scope", "/faq-census?base_url=https%3A%2F%2Fother.test", "limited", nil, 403},
 		{"unknown-feature", "/pipelines/OTHER/variants", "limited", nil, 400},
-		{"missing-unit-metadata", "/webhooks/lectures/metadata", "limited", object{"courseId": 1, "lectureId": 2, "lectureUnitId": 3, "baseUrl": base}, 404},
-		{"missing-unit-visibility", "/webhooks/lectures/visibility", "limited", object{"courseId": 1, "lectureId": 2, "lectureUnitId": 3, "baseUrl": base}, 404},
-		{"empty-search", "/search/lectures", "limited", object{"query": "recursion", "artemisBaseUrl": base, "accessContext": object{"courseIds": []int{}}}, 200},
-		{"search-with-model-selection", "/search/lectures", "limited", object{"query": "recursion", "artemisBaseUrl": base, "selection": "LOCAL_AI", "accessContext": object{"courseIds": []int{}}}, 200},
-		{"unknown-variant", "/pipelines/chat/run", "limited", object{"settings": object{"authenticationToken": "only-for-validation", "artemisBaseUrl": base, "variant": "bad"}, "chatMode": "COURSE_CHAT", "user": object{"id": 10}, "course": object{"id": 1}}, 400},
-		{"legacy-alias", "/search/lectures", "limited", object{"query": "recursion", "artemis_base_url": base, "limit": "3", "unknown": true, "course_ids": []int{}}, 200},
+		{"missing-unit-metadata", "/webhooks/lectures/metadata", "limited", object{"courseId": 1, "lectureId": 2, "lectureUnitId": 3, "baseUrl": artemisURL}, 404},
+		{"missing-unit-visibility", "/webhooks/lectures/visibility", "limited", object{"courseId": 1, "lectureId": 2, "lectureUnitId": 3, "baseUrl": artemisURL}, 404},
+		{"empty-search", "/search/lectures", "limited", object{"query": "recursion", "artemisBaseUrl": artemisURL, "accessContext": object{"courseIds": []int{}}}, 200},
+		{"search-with-model-selection", "/search/lectures", "limited", object{"query": "recursion", "artemisBaseUrl": artemisURL, "selection": "LOCAL_AI", "accessContext": object{"courseIds": []int{}}}, 200},
+		{"unknown-variant", "/pipelines/chat/run", "limited", object{"settings": object{"authenticationToken": "only-for-validation", "artemisBaseUrl": artemisURL, "variant": "bad"}, "chatMode": "COURSE_CHAT", "user": object{"id": 10}, "course": object{"id": 1}}, 400},
+		{"legacy-alias", "/search/lectures", "limited", object{"query": "recursion", "artemis_base_url": artemisURL, "limit": "3", "unknown": true, "course_ids": []int{}}, 200},
 		{"missing-base", "/faq-census", "limited", nil, 422},
 		{"bad-id", "/courses/x/ingestion-census?base_url=http%3A%2F%2Fparity%3A19091", "limited", nil, 422},
-		{"blank-query", "/search/lectures", "limited", object{"artemisBaseUrl": base, "query": "   "}, 422},
-		{"null-limit", "/search/lectures", "limited", object{"artemisBaseUrl": base, "query": "recursion", "limit": nil}, 422},
-		{"legacy-name-disabled", "/pipelines/chat/run", "limited", object{"settings": object{"artemis_base_url": base, "authenticationToken": "only-for-validation"}, "user": object{"id": 7}, "course": object{"id": 1}, "chatMode": "COURSE_CHAT"}, 422},
-		{"invalid-query", "/search/lectures", "limited", object{"artemisBaseUrl": base, "limit": 21, "query": "recursion"}, 422},
-		{"secret-redaction", "/pipelines/chat/run", "limited", object{"settings": object{"authenticationToken": "only-for-validation", "artemisBaseUrl": base}}, 422},
+		{"blank-query", "/search/lectures", "limited", object{"artemisBaseUrl": artemisURL, "query": "   "}, 422},
+		{"null-limit", "/search/lectures", "limited", object{"artemisBaseUrl": artemisURL, "query": "recursion", "limit": nil}, 422},
+		{"legacy-name-disabled", "/pipelines/chat/run", "limited", object{"settings": object{"artemis_base_url": artemisURL, "authenticationToken": "only-for-validation"}, "user": object{"id": 7}, "course": object{"id": 1}, "chatMode": "COURSE_CHAT"}, 422},
+		{"invalid-query", "/search/lectures", "limited", object{"artemisBaseUrl": artemisURL, "limit": 21, "query": "recursion"}, 422},
+		{"secret-redaction", "/pipelines/chat/run", "limited", object{"settings": object{"authenticationToken": "only-for-validation", "artemisBaseUrl": artemisURL}}, 422},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a := request(t, reference, tc.route, tc.key, tc.body, tc.status)
-			b := request(t, candidate, tc.route, tc.key, tc.body, tc.status)
+			pythonAnswer := call(t, reference, tc.route, tc.key, tc.body, tc.status)
+			goAnswer := call(t, candidate, tc.route, tc.key, tc.body, tc.status)
 			if tc.status == 422 {
 				var locations [][]string
-				for _, v := range []any{a, b} {
-					m := v.(object)
-					if data, exists := m["data"]; !exists || m["status_code"] != float64(10422) || data != nil || !strings.Contains(m["message"].(string), ".") ||
-						strings.Contains(fmt.Sprint(v), "only-for-validation") {
-						t.Fatalf("wrong validation envelope %v", m)
+				for _, answer := range []any{pythonAnswer, goAnswer} {
+					envelope := answer.(object)
+					if data, exists := envelope["data"]; !exists || envelope["status_code"] != float64(10422) || data != nil || !strings.Contains(envelope["message"].(string), ".") ||
+						strings.Contains(fmt.Sprint(answer), "only-for-validation") {
+						t.Fatalf("wrong validation envelope %v", envelope)
 					}
 					var paths []string
-					for _, problem := range strings.Split(m["message"].(string), "; ") {
+					for _, problem := range strings.Split(envelope["message"].(string), "; ") {
 						field, _, _ := strings.Cut(problem, ":")
 						paths = append(paths, field)
 					}
 					slices.Sort(paths)
 					locations = append(locations, slices.Compact(paths))
 				}
-				compare(t, locations[0], locations[1])
+				requireEqual(t, locations[0], locations[1])
 				return
 			}
-			compare(t, a, b)
+			requireEqual(t, pythonAnswer, goAnswer)
 		})
 	}
 
@@ -252,16 +252,16 @@ func TestParity(t *testing.T) {
 				}
 				results = append(results, location.RequestURI()+"|"+res.Header.Get("Allow"))
 			}
-			compare(t, results[0], results[1])
+			requireEqual(t, results[0], results[1])
 		}
 	})
 	t.Run("api-surface", func(t *testing.T) {
 		spec := func(server string) object {
-			return request(t, strings.TrimSuffix(server, "/api/v1"), "/openapi.json", "", nil, 200).(object)["paths"].(object)
+			return call(t, strings.TrimSuffix(server, "/api/v1"), "/openapi.json", "", nil, 200).(object)["paths"].(object)
 		}
 		before, after := spec(reference), spec(candidate)
-		for path, def := range before {
-			for method := range def.(object) {
+		for path, operations := range before {
+			for method := range operations.(object) {
 				entry, ok := after[path].(object)
 				if !ok || entry[method] == nil {
 					t.Errorf("missing %s %s", method, path)
@@ -279,51 +279,51 @@ func TestParity(t *testing.T) {
 				var results []object
 				var requests [][]string
 				for _, server := range []string{reference, candidate} {
-					id := name + fmt.Sprint(len(results))
-					body := pipeline(name, id)
-					f.takeRequests()
-					frames := submit(t, f, server, name, id, body)
-					requests = append(requests, f.takeRequests())
-					results = append(results, transcript(t, frames, name))
+					runID := name + fmt.Sprint(len(results))
+					body := pipelineRequest(name, runID)
+					artemis.takeModelRequests()
+					frames := runPipeline(t, artemis, server, name, runID, body)
+					requests = append(requests, artemis.takeModelRequests())
+					results = append(results, summarizeRun(t, frames, name))
 				}
-				compare(t, results[0], results[1])
+				requireEqual(t, results[0], results[1])
 				if name != "global-search" { // It finds nothing and asks no model.
-					compareRequests(t, requests[0], requests[1])
+					requireSameModelRequests(t, requests[0], requests[1])
 				}
 			})
 		}
 	})
-	t.Run("follow-ups", func(t *testing.T) { followUps(t, f) })
+	t.Run("follow-ups", func(t *testing.T) { followUps(t, artemis) })
 	t.Run("legacy-callback-without-run-id", func(t *testing.T) {
 		var results []object
 		for i, server := range []string{reference, candidate} {
-			id := fmt.Sprintf("legacy-%d", i)
-			dto := pipeline("chat", id)
-			cfg := dto["settings"].(object)
-			delete(cfg, "runId")
-			cfg["authenticationToken"] = id
-			frames := submit(t, f, server, "chat", id, dto)
-			results = append(results, transcript(t, frames, "chat"))
+			runID := fmt.Sprintf("legacy-%d", i)
+			runRequest := pipelineRequest("chat", runID)
+			runSettings := runRequest["settings"].(object)
+			delete(runSettings, "runId")
+			runSettings["authenticationToken"] = runID
+			frames := runPipeline(t, artemis, server, "chat", runID, runRequest)
+			results = append(results, summarizeRun(t, frames, "chat"))
 		}
-		compare(t, results[0], results[1])
+		requireEqual(t, results[0], results[1])
 	})
 	t.Run("tutor-without-chat-mode", func(t *testing.T) {
-		id := "tutor-without-mode"
-		dto := pipeline("tutor-suggestion", id)
-		delete(dto, "chatMode")
-		request(t, reference, "/pipelines/tutor-suggestion/run", "limited", dto, 422)
-		frames := submit(t, f, candidate, "tutor-suggestion", id, dto)
+		runID := "tutor-without-mode"
+		runRequest := pipelineRequest("tutor-suggestion", runID)
+		delete(runRequest, "chatMode")
+		call(t, reference, "/pipelines/tutor-suggestion/run", "limited", runRequest, 422)
+		frames := runPipeline(t, artemis, candidate, "tutor-suggestion", runID, runRequest)
 		if frames[len(frames)-1]["artifact"] != "Ask for a base case." {
 			t.Fatal("missing tutor suggestion")
 		}
 	})
-	t.Run("faq-upgrade-rollback", func(t *testing.T) { faqRoundtrip(t, f) })
-	t.Run("lecture-upgrade-rollback", func(t *testing.T) { lectureRoundtrip(t, f) })
+	t.Run("faq-upgrade-rollback", func(t *testing.T) { faqRoundtrip(t, artemis) })
+	t.Run("lecture-upgrade-rollback", func(t *testing.T) { lectureRoundtrip(t, artemis) })
 }
 
-func pipeline(name, id string) object {
-	cfg := settings(id)
-	body := object{"settings": cfg}
+func pipelineRequest(name, runID string) object {
+	runSettings := settings(runID)
+	body := object{"settings": runSettings}
 	switch name {
 	case "chat", "tutor-suggestion", "autonomous-tutor":
 		body["user"] = object{"id": 7, "langKey": "en"}
@@ -335,16 +335,16 @@ func pipeline(name, id string) object {
 		if name != "chat" {
 			body["post"] = object{"id": 5, "userID": 8, "content": "What is recursion?"}
 		} else {
-			cfg["streamResponse"] = true
+			runSettings["streamResponse"] = true
 		}
 	case "competency-extraction", "rewriting", "inconsistency-check":
-		body = object{"execution": object{"settings": cfg}}
+		body = object{"execution": object{"settings": runSettings}}
 		switch name {
 		case "competency-extraction":
 			body["courseDescription"] = "Recursive functions and their base cases."
 			body["taxonomyOptions"] = []string{"UNDERSTAND"}
 		case "rewriting":
-			cfg["variant"] = "problem_statement"
+			runSettings["variant"] = "problem_statement"
 			body["toBeRewritten"] = "Explain recursion."
 			body["courseId"] = 42
 		case "inconsistency-check":
@@ -361,17 +361,17 @@ func pipeline(name, id string) object {
 
 // Compare persisted results and billed usage. The number of ephemeral
 // activity snapshots and the timing of partial updates can differ.
-func transcript(t *testing.T, frames []object, name string) object {
+func summarizeRun(t *testing.T, frames []object, name string) object {
 	t.Helper()
 	result := object{}
 	var billing []string
-	var seq float64
+	var lastSequence float64
 	for _, frame := range frames {
-		if n, ok := frame["partialSeq"].(float64); ok {
-			if n <= seq {
+		if sequence, ok := frame["partialSeq"].(float64); ok {
+			if sequence <= lastSequence {
 				t.Fatal("non-monotone stream sequence")
 			}
-			seq = n
+			lastSequence = sequence
 		}
 		for _, key := range []string{"result", "final", "sessionTitle", "suggestions", "action", "confidence", "rationale", "artifact", "answer", "sources", "entitySources", "citationSourceTypes"} {
 			value := frame[key]
@@ -381,13 +381,13 @@ func transcript(t *testing.T, frames []object, name string) object {
 		}
 		if tokens, ok := frame["tokens"].([]any); ok {
 			for _, token := range tokens {
-				b, _ := json.Marshal(token)
-				billing = append(billing, string(b))
+				encoded, _ := json.Marshal(token)
+				billing = append(billing, string(encoded))
 			}
 		}
 	}
-	if name == "chat" && (seq == 0 || result["final"] != true || result["result"] != "Recursion needs a base case." || result["sessionTitle"] != "Recursion basics") {
-		t.Fatalf("invalid chat transcript %+v, last partial %.0f", result, seq)
+	if name == "chat" && (lastSequence == 0 || result["final"] != true || result["result"] != "Recursion needs a base case." || result["sessionTitle"] != "Recursion basics") {
+		t.Fatalf("invalid chat transcript %+v, last partial %.0f", result, lastSequence)
 	}
 	if name == "competency-extraction" && result["result"] == nil {
 		t.Fatal("expected a competency")
@@ -400,46 +400,46 @@ func transcript(t *testing.T, frames []object, name string) object {
 	return result
 }
 
-func faqRoundtrip(t *testing.T, f *fixture) {
-	path := "/faq-census?base_url=" + url.QueryEscape(base)
-	state := "/courses/42/faqs/17/ingestion-state?base_url=" + url.QueryEscape(base)
+func faqRoundtrip(t *testing.T, artemis *fakeArtemis) {
+	censusPath := "/faq-census?base_url=" + url.QueryEscape(artemisURL)
+	statePath := "/courses/42/faqs/17/ingestion-state?base_url=" + url.QueryEscape(artemisURL)
 	faq := object{"faqId": 17, "courseId": 42, "questionTitle": "What is recursion?", "questionAnswer": "A self-call.", "contentFingerprint": "v1:old"}
-	request(t, reference, state, "limited", nil, 404)
+	call(t, reference, statePath, "limited", nil, 404)
 	for i, server := range []string{reference, candidate} {
-		id := fmt.Sprintf("faq-%d", i)
+		runID := fmt.Sprintf("faq-%d", i)
 		if i == 1 {
 			faq["contentFingerprint"] = "v1:new"
 		}
-		submit(t, f, server, "faqs/ingest", id, object{"settings": settings(id), "pyrisFaqWebhookDTO": faq})
-		a := request(t, reference, path, "limited", nil, 200)
-		b := request(t, candidate, path, "limited", nil, 200)
-		compare(t, a, b)
-		entries := a.(object)["faqs"].([]any)
+		runPipeline(t, artemis, server, "faqs/ingest", runID, object{"settings": settings(runID), "pyrisFaqWebhookDTO": faq})
+		pythonCensus := call(t, reference, censusPath, "limited", nil, 200)
+		goCensus := call(t, candidate, censusPath, "limited", nil, 200)
+		requireEqual(t, pythonCensus, goCensus)
+		entries := pythonCensus.(object)["faqs"].([]any)
 		if len(entries) != 1 || entries[0].(object)["ownedRowCount"] != float64(1) || entries[0].(object)["ownedFingerprint"] != faq["contentFingerprint"] {
-			t.Fatalf("invalid FAQ census %v", a)
+			t.Fatalf("invalid FAQ census %v", pythonCensus)
 		}
-		legacyState := strings.Replace(state, url.QueryEscape(base), url.QueryEscape(url.QueryEscape(base)), 1)
-		if request(t, candidate, legacyState, "limited", nil, 200).(object)["state"] != "DONE" {
+		legacyState := strings.Replace(statePath, url.QueryEscape(artemisURL), url.QueryEscape(url.QueryEscape(artemisURL)), 1)
+		if call(t, candidate, legacyState, "limited", nil, 200).(object)["state"] != "DONE" {
 			t.Fatal("previous Artemis encoding lost the FAQ owner")
 		}
-		if request(t, candidate, state, "limited", nil, 200).(object)["state"] != "DONE" {
+		if call(t, candidate, statePath, "limited", nil, 200).(object)["state"] != "DONE" {
 			t.Fatal("missing FAQ state")
 		}
 	}
 	// A provider rejection must not delete the previous good FAQ.
-	badID := "faq-reject"
-	ch := f.register(badID)
+	rejectedRunID := "faq-reject"
+	frames := artemis.expectRun(rejectedRunID)
 	faq["questionTitle"] = "EMBEDDING_REJECTED"
-	request(t, candidate, "/webhooks/faqs/ingest", "limited", object{"settings": settings(badID), "pyrisFaqWebhookDTO": faq}, 202)
-	waitForRun(t, ch, "webhooks/ingestion/faqs", "FAILED")
-	if request(t, candidate, state, "limited", nil, 200).(object)["state"] != "DONE" {
+	call(t, candidate, "/webhooks/faqs/ingest", "limited", object{"settings": settings(rejectedRunID), "pyrisFaqWebhookDTO": faq}, 202)
+	waitForRun(t, frames, "webhooks/ingestion/faqs", "FAILED")
+	if call(t, candidate, statePath, "limited", nil, 200).(object)["state"] != "DONE" {
 		t.Fatal("failed embedding discarded the previous FAQ")
 	}
-	if request(t, candidate, strings.Replace(state, url.QueryEscape(base), url.QueryEscape("http://other.test"), 1), "fixture", nil, 200).(object)["state"] != "NOT_STARTED" {
+	if call(t, candidate, strings.Replace(statePath, url.QueryEscape(artemisURL), url.QueryEscape("http://other.test"), 1), "fixture", nil, 200).(object)["state"] != "NOT_STARTED" {
 		t.Fatal("FAQ leaked across installations")
 	}
-	submit(t, f, candidate, "faqs/delete", "faq-delete", object{"settings": settings("faq-delete"), "pyrisFaqWebhookDTO": object{"courseId": 42, "faqId": 17}})
-	if len(request(t, reference, path, "limited", nil, 200).(object)["faqs"].([]any)) != 0 {
+	runPipeline(t, artemis, candidate, "faqs/delete", "faq-delete", object{"settings": settings("faq-delete"), "pyrisFaqWebhookDTO": object{"courseId": 42, "faqId": 17}})
+	if len(call(t, reference, censusPath, "limited", nil, 200).(object)["faqs"].([]any)) != 0 {
 		t.Fatal("FAQ survived deletion")
 	}
 }

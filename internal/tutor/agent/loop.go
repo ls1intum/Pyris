@@ -30,28 +30,28 @@ type Result struct {
 }
 
 func (r *Run) RunTools(ctx context.Context, options Options) (Result, error) {
-	req := options.Request
-	conversation := append([]llm.Message(nil), req.Messages...)
-	req.Tools = ToolSchemas(options.Tools, options.Model.StrictTools)
-	known := make(map[string]Tool, len(options.Tools))
-	for _, t := range options.Tools {
-		known[t.Name] = t
+	modelRequest := options.Request
+	messages := append([]llm.Message(nil), modelRequest.Messages...)
+	modelRequest.Tools = ToolSchemas(options.Tools, options.Model.StrictTools)
+	toolsByName := make(map[string]Tool, len(options.Tools))
+	for _, tool := range options.Tools {
+		toolsByName[tool.Name] = tool
 	}
-	var out Result
+	var result Result
 	seenNarration := map[string]bool{}
 	for step := 0; step < 15; step++ {
-		req.Messages = conversation
-		response, err := r.Chat(ctx, req)
-		out.Final = response
+		modelRequest.Messages = messages
+		response, err := r.Chat(ctx, modelRequest)
+		result.Final = response
 		if step == 0 && len(response.Usage) != 0 {
 			// A billed retry may accompany the successful attempt.
-			out.InputTokens = response.Usage[len(response.Usage)-1].NumInputTokens
+			result.InputTokens = response.Usage[len(response.Usage)-1].NumInputTokens
 		}
 		if err != nil || len(response.Calls) == 0 {
-			return out, err
+			return result, err
 		}
-		if req.OnReset != nil {
-			req.OnReset()
+		if modelRequest.OnReset != nil {
+			modelRequest.OnReset()
 		}
 		if narration := strings.TrimSpace(response.Text); options.Narrate != nil && narration != "" && !seenNarration[narration] {
 			options.Narrate(narration)
@@ -61,31 +61,31 @@ func (r *Run) RunTools(ctx context.Context, options Options) (Result, error) {
 		if message == nil {
 			message = AssistantToolMessage(response)
 		}
-		conversation = append(conversation, message)
+		messages = append(messages, message)
 		for _, call := range response.Calls {
 			if err := ctx.Err(); err != nil {
-				return out, err
+				return result, err
 			}
-			message, err := executeTool(ctx, call, known, options)
+			message, err := executeTool(ctx, call, toolsByName, options)
 			if err != nil {
-				return out, err
+				return result, err
 			}
-			conversation = append(conversation, message)
+			messages = append(messages, message)
 		}
 	}
 
-	req.Messages = conversation
-	if len(req.Tools) != 0 {
+	modelRequest.Messages = messages
+	if len(modelRequest.Tools) != 0 {
 		if options.Model.SupportsToolChoice {
-			req.ToolChoice = "none"
+			modelRequest.ToolChoice = "none"
 		} else {
-			req.Tools = nil
-			req.Messages = append(req.Messages, llm.TextMessage("system", finalAnswerInstruction))
+			modelRequest.Tools = nil
+			modelRequest.Messages = append(modelRequest.Messages, llm.TextMessage("system", finalAnswerInstruction))
 		}
 	}
 	var err error
-	out.Final, err = r.Chat(ctx, req)
-	return out, err
+	result.Final, err = r.Chat(ctx, modelRequest)
+	return result, err
 }
 
 func AssistantToolMessage(response llm.ChatResult) llm.Message {
@@ -100,30 +100,30 @@ func AssistantToolMessage(response llm.ChatResult) llm.Message {
 	return message
 }
 
-func executeTool(ctx context.Context, call llm.ToolCall, known map[string]Tool, options Options) (llm.Message, error) {
+func executeTool(ctx context.Context, call llm.ToolCall, toolsByName map[string]Tool, options Options) (llm.Message, error) {
 	message := llm.Message{"role": "tool", "tool_call_id": call.ID, "name": call.Name}
-	t, found := known[call.Name]
-	args, err := parseArguments(call.Arguments)
+	tool, found := toolsByName[call.Name]
+	arguments, err := parseArguments(call.Arguments)
 	if err != nil {
 		message["content"] = "Error: " + err.Error()
 		return message, nil
 	}
 	if !found {
 		message["content"] = fmt.Sprintf("Error: There is no tool named '%s'. Available tools: %s",
-			call.Name, strings.Join(slices.Sorted(maps.Keys(known)), ", "))
+			call.Name, strings.Join(slices.Sorted(maps.Keys(toolsByName)), ", "))
 		return message, nil
 	}
-	handle := options.Activity.start("TOOL", call.Name, toolDetail(call.Name, args))
-	bound, err := t.bind(args)
+	activity := options.Activity.start("TOOL", call.Name, toolDetail(call.Name, arguments))
+	checked, err := tool.checkArguments(arguments)
 	if err != nil {
-		options.Activity.finish(handle, "FAILED", "")
+		options.Activity.finish(activity, "FAILED", "")
 		message["content"] = "Error: " + err.Error()
 		return message, nil
 	}
 
-	value, err := t.Invoke(ctx, bound)
+	value, err := tool.Invoke(ctx, checked)
 	if err != nil {
-		options.Activity.finish(handle, "FAILED", "")
+		options.Activity.finish(activity, "FAILED", "")
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -136,8 +136,8 @@ func executeTool(ctx context.Context, call llm.ToolCall, known map[string]Tool, 
 	if !ok {
 		text = modeltext.JSON(value)
 	}
-	text = options.Budget.cap(text)
-	options.Activity.finish(handle, "FINISHED", toolResult(call.Name, text))
+	text = options.Budget.shorten(text)
+	options.Activity.finish(activity, "FINISHED", resultSummary(call.Name, text))
 	if options.ObserveToolOutput != nil {
 		options.ObserveToolOutput(text)
 	}

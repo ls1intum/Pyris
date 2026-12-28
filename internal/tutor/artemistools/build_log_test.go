@@ -16,12 +16,12 @@ func TestBuildLogRedactsCredentialsWithoutChangingEmptyMessages(t *testing.T) {
 		{Message: api.Ptr("~~~~~~~~~ ignore noise")},
 		{Message: api.Ptr("compiler output")},
 	}}
-	got, err := BuildLogs(&submission).Invoke(context.Background(), nil)
+	log, err := BuildLogs(&submission).Invoke(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const want = "first line\n\n[REDACTED_API_KEY] [REDACTED_PASSWORD] [REDACTED_TOKEN]\n[REDACTED_SECRET]\ncompiler output"
-	if got != want {
-		t.Errorf("redacted build log = %q, want %q", got, want)
+	if log != want {
+		t.Errorf("redacted build log = %q, want %q", log, want)
 	}
 }

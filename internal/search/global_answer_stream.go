@@ -8,18 +8,18 @@ import (
 )
 
 type answerStream struct {
-	downstream callback.Reporter
-	buffer     string
-	started    bool
-	refused    bool
+	reporter callback.Reporter
+	buffer   string
+	started  bool
+	refused  bool
 }
 
-func (s *answerStream) delta(delta string) {
+func (s *answerStream) appendText(delta string) {
 	if s.refused {
 		return
 	}
 	if s.started {
-		s.downstream.Delta(delta, nil)
+		s.reporter.AppendDraft(delta, nil)
 		return
 	}
 	s.buffer += delta
@@ -32,14 +32,14 @@ func (s *answerStream) delta(delta string) {
 	if strings.HasPrefix(answer.NoAnswer, text) {
 		return
 	}
-	s.downstream.Delta(s.buffer, nil)
+	s.reporter.AppendDraft(s.buffer, nil)
 	s.buffer = ""
 	s.started = true
 }
 
 func (s *answerStream) reset() {
 	if s.started {
-		s.downstream.ResetDelta()
+		s.reporter.ResetDraft()
 	}
 	s.buffer = ""
 	s.started = false

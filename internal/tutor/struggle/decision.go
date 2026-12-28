@@ -12,7 +12,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/modeltext"
 )
 
-func nonBlankJSON(raw json.RawMessage) *string {
+func nonBlankText(raw json.RawMessage) *string {
 	var text string
 	if err := json.Unmarshal(raw, &text); err != nil || strings.TrimSpace(text) == "" {
 		return nil
@@ -20,7 +20,7 @@ func nonBlankJSON(raw json.RawMessage) *string {
 	return &text
 }
 
-type struggleGate struct {
+type decision struct {
 	action      string
 	message     *string
 	confidence  float64
@@ -31,48 +31,48 @@ type struggleGate struct {
 	parseFailed bool
 }
 
-func validGateAction(action string) bool {
+func isValidAction(action string) bool {
 	return action == "active" || action == "ambient" || action == "silent"
 }
 
-func parseStruggleGate(raw string, repository map[string]string) struggleGate {
-	failed := func(rationale string) struggleGate {
-		return struggleGate{action: "silent", rationale: nonempty(rationale), parseFailed: true}
+func parseDecision(text string, repository map[string]string) decision {
+	failed := func(rationale string) decision {
+		return decision{action: "silent", rationale: nilIfEmpty(rationale), parseFailed: true}
 	}
-	if raw == "" {
+	if text == "" {
 		return failed("")
 	}
-	o := modeltext.OuterObject(raw)
-	if o == nil {
+	answer := modeltext.OuterObject(text)
+	if answer == nil {
 		return failed("unparseable model output")
 	}
-	action := api.Value(nonBlankJSON(o["action"]))
-	if !validGateAction(action) {
+	action := api.Value(nonBlankText(answer["action"]))
+	if !isValidAction(action) {
 		return failed("invalid action")
 	}
-	gate := struggleGate{action: action, rationale: nonBlankJSON(o["rationale"]), confidence: parseGateConfidence(o["confidence"])}
+	result := decision{action: action, rationale: nonBlankText(answer["rationale"]), confidence: parseConfidence(answer["confidence"])}
 	if action != "silent" {
-		gate.message = nonBlankJSON(o["message"])
-		if gate.message == nil {
+		result.message = nonBlankText(answer["message"])
+		if result.message == nil {
 			return failed("non-silent action without message")
 		}
-		if cue := cleanInlineHint(api.Value(nonBlankJSON(o["inlineHint"]))); cue != "" {
-			if file, line := validStruggleAnchor(o["anchor"], repository); file != "" {
-				gate.file, gate.line, gate.inlineHint = &file, &line, &cue
+		if hint := shortenHint(api.Value(nonBlankText(answer["inlineHint"]))); hint != "" {
+			if file, line := parseAnchor(answer["anchor"], repository); file != "" {
+				result.file, result.line, result.inlineHint = &file, &line, &hint
 			}
 		}
 	}
-	return gate
+	return result
 }
 
-func nonempty(text string) *string {
+func nilIfEmpty(text string) *string {
 	if text == "" {
 		return nil
 	}
 	return &text
 }
 
-func parseGateConfidence(raw json.RawMessage) float64 {
+func parseConfidence(raw json.RawMessage) float64 {
 	var number float64
 	if err := json.Unmarshal(raw, &number); err != nil {
 		var text string
@@ -84,22 +84,22 @@ func parseGateConfidence(raw json.RawMessage) float64 {
 	if math.IsInf(number, 0) || math.IsNaN(number) {
 		return 0
 	}
-	return confidence.UnitInterval(number)
+	return confidence.ClampProbability(number)
 }
 
-func cleanInlineHint(hint string) string {
-	cue := strings.Join(strings.Fields(strings.ReplaceAll(hint, "`", "")), " ")
-	head := pythontext.Prefix(cue, 60)
-	if len(head) == len(cue) {
-		return cue
+func shortenHint(hint string) string {
+	text := strings.Join(strings.Fields(strings.ReplaceAll(hint, "`", "")), " ")
+	shortened := pythontext.Prefix(text, 60)
+	if len(shortened) == len(text) {
+		return text
 	}
-	if cut := strings.LastIndexByte(head, ' '); cut > 0 {
-		return head[:cut] + "…"
+	if cut := strings.LastIndexByte(shortened, ' '); cut > 0 {
+		return shortened[:cut] + "…"
 	}
 	return ""
 }
 
-func validStruggleAnchor(raw json.RawMessage, repository map[string]string) (string, int) {
+func parseAnchor(raw json.RawMessage, repository map[string]string) (string, int) {
 	var anchor struct {
 		File string
 		Line int

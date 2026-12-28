@@ -34,22 +34,22 @@ func readEvent(reader *bufio.Reader) ([]byte, error) {
 	}
 }
 
-func readStream(body io.Reader, r ChatRequest, responses bool) (answer, error) {
+func readStream(body io.Reader, request ChatRequest, responses bool) (providerAnswer, error) {
 	reader := bufio.NewReader(body)
-	var a answer
+	var parsed providerAnswer
 	var text, reasoning strings.Builder
 	calls := make(map[int]ToolCall)
 	toolTurn := false
 	startTools := func() {
-		if !toolTurn && r.OnReset != nil {
-			r.OnReset()
+		if !toolTurn && request.OnReset != nil {
+			request.OnReset()
 		}
 		toolTurn = true
 	}
 	emit := func(delta string) {
 		if delta != "" && !toolTurn {
 			text.WriteString(delta)
-			r.OnDelta(delta)
+			request.OnDelta(delta)
 		}
 	}
 	for {
@@ -57,82 +57,82 @@ func readStream(body io.Reader, r ChatRequest, responses bool) (answer, error) {
 		if err != nil || string(raw) == "[DONE]" {
 			// After its finish reason the answer is complete, even if the
 			// connection breaks before the last event.
-			if !responses && a.finish != "" {
+			if !responses && parsed.finish != "" {
 				break
 			}
 			if err != nil && err != io.EOF {
-				return a, err
+				return parsed, err
 			}
-			return a, errors.New("model stream ended without a final event")
+			return parsed, errors.New("model stream ended without a final event")
 		}
 		if responses {
-			var ev struct {
+			var event struct {
 				Type     string
 				Delta    json.RawMessage
 				Item     struct{ Type string }
 				Response *responseOutput
 			}
-			if err := json.Unmarshal(raw, &ev); err != nil {
-				return a, err
+			if err := json.Unmarshal(raw, &event); err != nil {
+				return parsed, err
 			}
-			switch ev.Type {
+			switch event.Type {
 			case "response.output_text.delta":
 				var delta string
-				if err := json.Unmarshal(ev.Delta, &delta); err != nil {
-					return a, err
+				if err := json.Unmarshal(event.Delta, &delta); err != nil {
+					return parsed, err
 				}
 				emit(delta)
 			case "response.output_item.added":
-				if ev.Item.Type == "function_call" {
+				if event.Item.Type == "function_call" {
 					startTools()
 				}
 			case "response.completed", "response.incomplete", "response.failed":
-				if ev.Response == nil {
-					return a, ErrIncomplete
+				if event.Response == nil {
+					return parsed, ErrIncomplete
 				}
-				return ev.Response.answer(text.String())
+				return event.Response.answer(text.String())
 			case "error":
-				return a, failedResponse(raw)
+				return parsed, failedResponse(raw)
 			}
 			continue
 		}
 		var chunk completion
 		if err := json.Unmarshal(raw, &chunk); err != nil {
-			return a, err
+			return parsed, err
 		}
 		if len(chunk.Error) > 0 && string(chunk.Error) != "null" {
-			return a, failedResponse(chunk.Error)
+			return parsed, failedResponse(chunk.Error)
 		}
 		if chunk.Usage != nil {
-			a.usage = chunk.Usage
+			parsed.usage = chunk.Usage
 		}
 		if len(chunk.Choices) == 0 {
 			continue
 		}
 		choice := chunk.Choices[0]
-		a.logprobs = append(a.logprobs, choice.Logprobs.Content...)
+		parsed.logprobs = append(parsed.logprobs, choice.Logprobs.Content...)
 		if choice.Finish != "" {
-			a.finish = choice.Finish
+			parsed.finish = choice.Finish
 		}
-		if choice.Delta.Refusal != "" || a.finish == "content_filter" {
-			return a, ErrContentFiltered
+		if choice.Delta.Refusal != "" || parsed.finish == "content_filter" {
+			return parsed, ErrContentFiltered
 		}
-		for _, frag := range choice.Delta.Calls {
+		for _, fragment := range choice.Delta.Calls {
 			startTools()
-			call := calls[frag.Index]
-			if frag.ID != "" {
-				call.ID = frag.ID
+			call := calls[fragment.Index]
+			if fragment.ID != "" {
+				call.ID = fragment.ID
 			}
-			call.Name += frag.Function.Name
-			call.Arguments += argumentText(frag.Function.Arguments)
-			calls[frag.Index] = call
+			call.Name += fragment.Function.Name
+			call.Arguments += argumentText(fragment.Function.Arguments)
+			calls[fragment.Index] = call
 		}
 		reasoning.WriteString(choice.Delta.reasoning())
 		emit(choice.Delta.Content)
 	}
-	a.text, a.reasoning = text.String(), reasoning.String()
+	parsed.text, parsed.reasoning = text.String(), reasoning.String()
 	for _, i := range slices.Sorted(maps.Keys(calls)) {
-		a.calls = append(a.calls, calls[i])
+		parsed.calls = append(parsed.calls, calls[i])
 	}
-	return a, nil
+	return parsed, nil
 }

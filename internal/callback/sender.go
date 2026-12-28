@@ -19,53 +19,55 @@ import (
 // overtake a later answer, and a slow Artemis must not block reading model
 // tokens. A single worker owns delivery, retry and usage accounting.
 type Sender struct {
-	ctx                  context.Context
-	client               *http.Client
-	base, token, feature string
-	id                   *int
-	updates              chan delivery
-	done                 chan struct{}
-	mu                   sync.Mutex
-	closed               bool
-	draftTimer           *time.Timer
-	draftStarted         bool
-	text                 strings.Builder
-	clean                func(string) string
-	sticky               Fields
-	pending              Fields
-	billed               int
-	retryUnit            time.Duration
+	ctx               context.Context
+	client            *http.Client
+	runURL            string
+	token             string
+	pipeline          string
+	contentID         *int
+	deliveries        chan delivery
+	stopped           chan struct{}
+	mu                sync.Mutex
+	closed            bool
+	draftTimer        *time.Timer
+	draftStarted      bool
+	draft             strings.Builder
+	cleanDraft        func(string) string
+	stickyFields      Fields
+	undeliveredFields Fields
+	deliveredUsages   int
+	retryStep         time.Duration
 }
 
-func New(ctx context.Context, client *http.Client, feature string, settings api.PipelineExecutionSettingsDTO, id *int) *Sender {
-	path := "pipelines/" + feature
-	if feature == Ingestion {
+func NewSender(ctx context.Context, client *http.Client, pipeline string, settings api.PipelineExecutionSettingsDTO, contentID *int) *Sender {
+	path := "pipelines/" + pipeline
+	if pipeline == PipelineIngestion {
 		path = "webhooks/ingestion"
 	}
-	if feature == FAQ {
+	if pipeline == PipelineFAQ {
 		path = "webhooks/ingestion/faqs"
 	}
-	base := strings.TrimRight(settings.ArtemisBaseUrl, "/") + "/api/iris/internal/" + path + "/runs/" + url.PathEscape(RunID(settings))
-	s := &Sender{ctx: ctx, client: client, token: string(settings.AuthenticationToken), base: base, feature: feature, id: id,
-		updates: make(chan delivery, 16), done: make(chan struct{}), sticky: Fields{}, retryUnit: time.Second}
-	if api.Value(settings.StreamResponse) && (feature == Chat || feature == GlobalSearch) {
-		s.draftTimer = time.NewTimer(0)
-		s.draftTimer.Stop()
+	runURL := strings.TrimRight(settings.ArtemisBaseUrl, "/") + "/api/iris/internal/" + path + "/runs/" + url.PathEscape(RunID(settings))
+	sender := &Sender{ctx: ctx, client: client, token: string(settings.AuthenticationToken), runURL: runURL, pipeline: pipeline, contentID: contentID,
+		deliveries: make(chan delivery, 16), stopped: make(chan struct{}), stickyFields: Fields{}, retryStep: time.Second}
+	if api.Value(settings.StreamResponse) && (pipeline == PipelineChat || pipeline == PipelineGlobalSearch) {
+		sender.draftTimer = time.NewTimer(0)
+		sender.draftTimer.Stop()
 	}
-	if id != nil {
-		s.sticky["id"] = *id
+	if contentID != nil {
+		sender.stickyFields["id"] = *contentID
 	}
-	go guard.Do(ctx, s.loop)
-	return s
+	go guard.Do(ctx, sender.deliverUntilFinished)
+	return sender
 }
 
 func (s *Sender) Update(fields Fields) bool {
-	return s.queue(delivery{fields: fields, ack: make(chan bool, 1)})
+	return s.queue(delivery{fields: fields, delivered: make(chan bool, 1)})
 }
 
 func (s *Sender) Progress(fields Fields) { s.queue(delivery{fields: fields}) }
 
-func (s *Sender) Flush() { s.queue(delivery{barrier: true, ack: make(chan bool, 1)}) }
+func (s *Sender) Flush() { s.queue(delivery{isFlush: true, delivered: make(chan bool, 1)}) }
 
 func (s *Sender) Finish(fields Fields, err error) bool {
 	final := Fields{}
@@ -75,44 +77,44 @@ func (s *Sender) Finish(fields Fields, err error) bool {
 		final["runState"] = "FAILED"
 		message := "Fatal error."
 		var code any
-		var f *failure
-		if errors.As(err, &f) {
-			message = f.message
-			if f.code != "" {
-				code = f.code
+		var known *failure
+		if errors.As(err, &known) {
+			message = known.message
+			if known.code != "" {
+				code = known.code
 			}
 		}
 		final["error"] = Fields{"message": message, "code": code}
 	}
-	return s.queue(delivery{fields: final, terminal: true, ack: make(chan bool, 1)})
+	return s.queue(delivery{fields: final, isTerminal: true, delivered: make(chan bool, 1)})
 }
 
-func (s *Sender) queue(d delivery) bool {
+func (s *Sender) queue(update delivery) bool {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return false
 	}
-	if d.terminal {
+	if update.isTerminal {
 		s.closed = true
 	}
 	s.mu.Unlock()
 	select {
-	case s.updates <- d:
-	case <-s.done:
+	case s.deliveries <- update:
+	case <-s.stopped:
 		return false
 	case <-s.ctx.Done():
 		return false
 	}
-	if d.ack == nil {
+	if update.delivered == nil {
 		return true
 	}
 	select {
-	case ok := <-d.ack:
+	case ok := <-update.delivered:
 		return ok
-	case <-s.done:
+	case <-s.stopped:
 		select {
-		case ok := <-d.ack:
+		case ok := <-update.delivered:
 			return ok
 		default:
 			return false
@@ -122,14 +124,14 @@ func (s *Sender) queue(d delivery) bool {
 	}
 }
 
-func (s *Sender) Delta(text string, clean func(string) string) {
+func (s *Sender) AppendDraft(text string, clean func(string) string) {
 	if s.draftTimer == nil || text == "" {
 		return
 	}
 	s.mu.Lock()
 	if !s.closed {
-		s.text.WriteString(text)
-		s.clean = clean
+		s.draft.WriteString(text)
+		s.cleanDraft = clean
 		if !s.draftStarted {
 			// Coalesce the first burst of tokens without waiting a full update interval.
 			s.draftStarted = true
@@ -139,43 +141,43 @@ func (s *Sender) Delta(text string, clean func(string) string) {
 	s.mu.Unlock()
 }
 
-func (s *Sender) ResetDelta() {
+func (s *Sender) ResetDraft() {
 	s.mu.Lock()
-	s.text.Reset()
+	s.draft.Reset()
 	s.mu.Unlock()
 }
 
-func (s *Sender) loop() {
-	defer close(s.done)
+func (s *Sender) deliverUntilFinished() {
+	defer close(s.stopped)
 	var tick <-chan time.Time
 	if s.draftTimer != nil {
 		defer s.draftTimer.Stop()
 		tick = s.draftTimer.C
 	}
-	var seq, failures int
-	last := ""
+	var sequence, failures int
+	lastDraft := ""
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
-		case d := <-s.updates:
+		case update := <-s.deliveries:
 			ok := true
-			if !d.barrier {
-				if d.fields["final"] == true {
+			if !update.isFlush {
+				if update.fields["final"] == true {
 					tick = nil
 				}
-				ok = s.deliver(d)
+				ok = s.deliver(update)
 			}
-			if d.ack != nil {
-				d.ack <- ok
+			if update.delivered != nil {
+				update.delivered <- ok
 			}
-			if d.terminal {
+			if update.isTerminal {
 				return
 			}
 		case <-tick:
 			s.draftTimer.Reset(350 * time.Millisecond)
 			s.mu.Lock()
-			text, clean := s.text.String(), s.clean
+			text, clean := s.draft.String(), s.cleanDraft
 			s.mu.Unlock()
 			if clean != nil {
 				cleaned, err := guard.Call(s.ctx, func() (string, error) { return clean(text), nil })
@@ -185,15 +187,15 @@ func (s *Sender) loop() {
 				}
 				text = cleaned
 			}
-			if text == last {
+			if text == lastDraft {
 				continue
 			}
-			seq++
-			fields := s.frame(Fields{"partialSeq": seq, "partialResult": text})
-			maps.DeleteFunc(fields, func(_ string, v any) bool { return v == nil })
+			sequence++
+			fields := s.frame(Fields{"partialSeq": sequence, "partialResult": text})
+			maps.DeleteFunc(fields, func(_ string, value any) bool { return value == nil })
 			status, err := s.post("status", fields, 2*time.Second, nil)
 			if err == nil {
-				last = text
+				lastDraft = text
 				failures = 0
 				continue
 			}
@@ -206,7 +208,7 @@ func (s *Sender) loop() {
 	}
 }
 
-func (s *Sender) Command(command Fields) (bool, error) {
+func (s *Sender) SendCommand(command Fields) (bool, error) {
 	var reply struct{ Applied bool }
 	_, err := s.post("command", command, 10*time.Second, &reply)
 	return err == nil && reply.Applied, err

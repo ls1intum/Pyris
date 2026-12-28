@@ -21,70 +21,70 @@ import (
 )
 
 type Tutor interface {
-	Chat(context.Context, api.ChatPipelineExecutionDTO, string, callback.Reporter) (callback.Fields, error)
-	Suggest(context.Context, api.CommunicationTutorSuggestionPipelineExecutionDTO, callback.Reporter) (callback.Fields, error)
-	Autonomous(context.Context, api.AutonomousTutorPipelineExecutionDTO, callback.Reporter) (callback.Fields, error)
-	Struggle(context.Context, api.StruggleInterventionPipelineExecutionDTO, callback.Reporter) (callback.Fields, error)
-	Competencies(context.Context, api.CompetencyExtractionPipelineExecutionDTO, callback.Reporter) (callback.Fields, error)
-	Rewrite(context.Context, api.RewritingPipelineExecutionDTO, callback.Reporter) (callback.Fields, error)
-	Inconsistency(context.Context, api.InconsistencyCheckPipelineExecutionDTO, callback.Reporter) (callback.Fields, error)
+	AnswerChat(ctx context.Context, request api.ChatPipelineExecutionDTO, event string, reporter callback.Reporter) (callback.Fields, error)
+	SuggestReply(ctx context.Context, request api.CommunicationTutorSuggestionPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error)
+	AnswerPost(ctx context.Context, request api.AutonomousTutorPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error)
+	Intervene(ctx context.Context, request api.StruggleInterventionPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error)
+	ExtractCompetencies(ctx context.Context, request api.CompetencyExtractionPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error)
+	Rewrite(ctx context.Context, request api.RewritingPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error)
+	FindInconsistencies(ctx context.Context, request api.InconsistencyCheckPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error)
 }
 
 type Ingestion interface {
 	worker.Processor
-	IngestFAQ(context.Context, api.FaqIngestionPipelineExecutionDto, callback.Reporter) (callback.Fields, error)
-	DeleteFAQ(context.Context, api.FaqDeletionExecutionDto, callback.Reporter) (callback.Fields, error)
-	DeleteLectures(context.Context, api.LecturesDeletionExecutionDto, callback.Reporter) (callback.Fields, error)
-	Metadata(context.Context, api.LectureUnitMetadataUpdateDTO) (bool, error)
-	Visibility(context.Context, api.LectureUnitVisibilityUpdateDTO) (bool, error)
-	FAQCensus(context.Context, string) (api.FaqCensusDTO, error)
-	Census(context.Context, string, int) (api.IngestionCensusDTO, error)
-	FAQExists(context.Context, string, int, int) (bool, error)
-	LectureExists(context.Context, string, int, int, int) (bool, error)
+	IngestFAQ(ctx context.Context, request api.FaqIngestionPipelineExecutionDto, reporter callback.Reporter) (callback.Fields, error)
+	DeleteFAQ(ctx context.Context, request api.FaqDeletionExecutionDto, reporter callback.Reporter) (callback.Fields, error)
+	DeleteLectures(ctx context.Context, request api.LecturesDeletionExecutionDto, reporter callback.Reporter) (callback.Fields, error)
+	UpdateMetadata(ctx context.Context, update api.LectureUnitMetadataUpdateDTO) (found bool, err error)
+	UpdateVisibility(ctx context.Context, update api.LectureUnitVisibilityUpdateDTO) (found bool, err error)
+	FAQCensus(ctx context.Context, baseURL string) (api.FaqCensusDTO, error)
+	LectureCensus(ctx context.Context, baseURL string, courseID int) (api.IngestionCensusDTO, error)
+	FAQExists(ctx context.Context, baseURL string, courseID, faqID int) (bool, error)
+	LectureExists(ctx context.Context, baseURL string, courseID, lectureID, unitID int) (bool, error)
 }
 
 type Search interface {
-	Lectures(context.Context, api.LectureSearchRequestDTO) ([]api.LectureSearchResultDTO, error)
-	Global(context.Context, api.GlobalSearchRequestDTO, callback.Reporter) (callback.Fields, error)
+	SearchLectures(ctx context.Context, request api.LectureSearchRequestDTO) ([]api.LectureSearchResultDTO, error)
+	AnswerGlobalSearch(ctx context.Context, request api.GlobalSearchRequestDTO, reporter callback.Reporter) (callback.Fields, error)
 }
 
 type Server struct {
-	ctx         context.Context
-	cfg         *config.Config
-	boot        string
-	version     *string
-	registry    *config.Registry
-	http        *http.Client
-	tutor       Tutor
-	ingestion   Ingestion
-	search      Search
-	ready       func(context.Context) error
-	worker      *worker.Worker
-	globalSlots chan struct{}
-	jobs        guard.WaitGroup
+	ctx               context.Context
+	cfg               *config.Config
+	bootID            string
+	version           *string
+	registry          *config.FeatureRegistry
+	httpClient        *http.Client
+	tutor             Tutor
+	ingestion         Ingestion
+	search            Search
+	databaseReady     func(context.Context) error
+	worker            *worker.Worker
+	globalSearchSlots chan struct{}
+	runs              guard.WaitGroup
 }
 
-func New(ctx context.Context, cfg *config.Config, client *http.Client, tutor Tutor, ingest Ingestion, search Search, ready func(context.Context) error) *Server {
-	registry := cfg.Registry()
-	boot := uuid.NewString()
+func New(ctx context.Context, cfg *config.Config, httpClient *http.Client, tutor Tutor, ingestion Ingestion, search Search, databaseReady func(context.Context) error) *Server {
+	registry := cfg.CheckFeatures()
+	bootID := uuid.NewString()
 	// Set by the image build. A local build has no version and leaves the field out.
 	var version *string
-	if v := os.Getenv("PYRIS_VERSION"); v != "" {
-		version = &v
+	if value := os.Getenv("PYRIS_VERSION"); value != "" {
+		version = &value
 	}
-	return &Server{ctx: ctx, cfg: cfg, http: client, tutor: tutor, ingestion: ingest, search: search, ready: ready, boot: boot, version: version,
-		registry: registry, worker: worker.New(cfg.IngestionWorker, boot, registry, client, ingest), globalSlots: make(chan struct{}, 100)}
+	return &Server{ctx: ctx, cfg: cfg, httpClient: httpClient, tutor: tutor, ingestion: ingestion, search: search, databaseReady: databaseReady, bootID: bootID, version: version,
+		registry: registry, worker: worker.New(cfg.IngestionWorker, bootID, registry, httpClient, ingestion), globalSearchSlots: make(chan struct{}, 100)}
 }
 
 // RunWorker stops claiming lectures when accept ends and keeps the running
 // ones alive until ctx ends.
-func (s *Server) RunWorker(ctx, accept context.Context) { s.worker.Run(ctx, accept) }
+func (s *Server) RunWorker(ctx, accepting context.Context) { s.worker.Run(ctx, accepting) }
 
-func (s *Server) Drain() { s.jobs.Wait() }
+func (s *Server) Drain() { s.runs.Wait() }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	api.HandlerWithOptions(s, api.StdHTTPServerOptions{BaseRouter: mux, ErrorHandlerFunc: bindingError})
+	api.HandlerWithOptions(s, api.StdHTTPServerOptions{BaseRouter: mux, ErrorHandlerFunc: rejectParameters})
 	if s.cfg.APIDocsEnabled {
 		mux.HandleFunc("GET /openapi.json", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -100,10 +100,10 @@ func (s *Server) Handler() http.Handler {
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		out := &recorder{ResponseWriter: w, status: http.StatusOK}
+		recorder := &responseRecorder{ResponseWriter: w, status: http.StatusOK}
 		start := time.Now()
-		defer func() { out.log(r, time.Since(start)) }()
-		w = out
+		defer func() { recorder.log(r, time.Since(start)) }()
+		w = recorder
 		// ServeMux normally redirects a path with a missing slash with a
 		// 301 (which can turn POST into GET) and lets HEAD reach GET handlers.
 		// Match the original service's 307 and exact methods instead.
@@ -112,7 +112,7 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		if r.URL.Path == "/api/v1/health" {
-			redirectPath(w, r, r.URL.Path+"/")
+			redirectTo(w, r, r.URL.Path+"/")
 			return
 		}
 		_, pattern := mux.Handler(r)
@@ -126,7 +126,7 @@ func (s *Server) Handler() http.Handler {
 				target := r.Clone(r.Context())
 				target.URL.Path = strings.TrimSuffix(target.URL.Path, "/")
 				if target.URL.Path != "" && allowedMethod(mux, target) != "" {
-					redirectPath(w, r, target.URL.Path)
+					redirectTo(w, r, target.URL.Path)
 					return
 				}
 			}
@@ -144,15 +144,15 @@ func (s *Server) Handler() http.Handler {
 		}
 		key := s.cfg.Authenticate(token)
 		if key == nil {
-			forbidden(w)
+			rejectForbidden(w)
 			return
 		}
-		ctx := context.WithValue(r.Context(), keyContext{}, key)
+		ctx := context.WithValue(r.Context(), apiKeyContextKey{}, key)
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-func redirectPath(w http.ResponseWriter, r *http.Request, path string) {
+func redirectTo(w http.ResponseWriter, r *http.Request, path string) {
 	// Relative redirects also work behind a TLS-terminating reverse proxy.
 	target := url.URL{Path: path, RawQuery: r.URL.RawQuery}
 	w.Header().Set("Location", target.RequestURI())

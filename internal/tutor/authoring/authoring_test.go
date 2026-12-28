@@ -16,25 +16,25 @@ import (
 )
 
 func TestFAQRewriteRetrievesCourseMaterialAndBillsConsistency(t *testing.T) {
-	model := tutortest.Models{OnChat: func(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
-		if req.Role.Variant != "faq" || !req.Role.Local || req.PipelineID != rewritingBilling {
-			t.Errorf("unexpected model request: %+v", req.Role)
+	model := tutortest.Models{OnChat: func(_ context.Context, modelRequest llm.ChatRequest) (llm.ChatResult, error) {
+		if modelRequest.Role.Variant != "faq" || !modelRequest.Role.Local || modelRequest.PipelineID != rewritingBilling {
+			t.Errorf("unexpected model request: %+v", modelRequest.Role)
 		}
-		switch req.Role.Name {
+		switch modelRequest.Role.Name {
 		case "rewriting":
-			tutortest.AssertContains(t, modeltext.JSON(req.Messages), "The exam is on Tuseday.")
-			return tutortest.Reply(req, "```markdown\nThe exam is on Tuesday.\n```"), nil
+			tutortest.AssertContains(t, modeltext.JSON(modelRequest.Messages), "The exam is on Tuseday.")
+			return tutortest.Reply(modelRequest, "```markdown\nThe exam is on Tuesday.\n```"), nil
 		case "consistency":
-			tutortest.AssertContains(t, modeltext.JSON(req.Messages), "The exam is on Wednesday.")
-			return tutortest.Reply(req, "```json\n"+`{
+			tutortest.AssertContains(t, modeltext.JSON(modelRequest.Messages), "The exam is on Wednesday.")
+			return tutortest.Reply(modelRequest, "```json\n"+`{
 				"type":"inconsistent","faqs":[{"faq_id":9,"faq_question_title":"When is the exam?","faq_question_answer":"The exam is on Wednesday."}],
 				"improved version":"The exam is on Wednesday.","suggestion":["Use Wednesday as the exam day."]
 			}`+"\n```"), nil
 		default:
-			return llm.ChatResult{}, fmt.Errorf("unexpected role %v", req.Role)
+			return llm.ChatResult{}, fmt.Errorf("unexpected role %v", modelRequest.Role)
 		}
 	}}
-	material := tutortest.Retrieval{OnRetrieveFAQs: func(scope material.Scope, query string, limit int, alpha float64, local bool) []material.FAQ {
+	retrieval := tutortest.Retrieval{OnRetrieveFAQs: func(scope material.Scope, query string, limit int, alpha float64, local bool) []material.FAQ {
 		if scope.BaseURL != "https://artemis.invalid" || scope.CourseID != 3 || query != "The exam is on Tuesday." || limit != 10 || alpha != 0.75 || !local {
 			t.Errorf("bad FAQ lookup scope=%+v query=%s limit=%d alpha=%f local=%v", scope, query, limit, alpha, local)
 		}
@@ -43,12 +43,12 @@ func TestFAQRewriteRetrievesCourseMaterialAndBillsConsistency(t *testing.T) {
 			CourseID: 3, BaseURL: scope.BaseURL,
 		}}
 	}}
-	dto := tutortest.Decode[api.RewritingPipelineExecutionDTO](t, `{
+	request := tutortest.Decode[api.RewritingPipelineExecutionDTO](t, `{
 		"execution":{"settings":{"artemisBaseUrl":"https://artemis.invalid","variant":"faq","selection":"LOCAL_AI"}},
 		"courseId":3,"toBeRewritten":"The exam is on Tuseday."
 	}`)
-	service := Service{Models: model, Retrieval: material}
-	fields, err := service.Rewrite(context.Background(), dto, &tutortest.Reporter{})
+	service := Service{Models: model, Retrieval: retrieval}
+	fields, err := service.Rewrite(context.Background(), request, &tutortest.Reporter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,17 +68,17 @@ func TestConsistentFAQIgnoresUnusedFields(t *testing.T) {
 		`{"type":"consistent","suggestion":"","faqs":"none","improved version":null}`,
 		"```json\n{\"type\":\"consistent\",\"message\":\"ok\"}",
 	} {
-		model := tutortest.Models{OnChat: func(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
-			if req.Role.Name == "consistency" {
-				return tutortest.Reply(req, check), nil
+		model := tutortest.Models{OnChat: func(_ context.Context, modelRequest llm.ChatRequest) (llm.ChatResult, error) {
+			if modelRequest.Role.Name == "consistency" {
+				return tutortest.Reply(modelRequest, check), nil
 			}
-			return tutortest.Reply(req, "Rewritten."), nil
+			return tutortest.Reply(modelRequest, "Rewritten."), nil
 		}}
 		service := Service{Models: model, Retrieval: tutortest.Retrieval{OnRetrieveFAQs: func(material.Scope, string, int, float64, bool) []material.FAQ {
 			return []material.FAQ{{FAQID: 9, CourseID: 3}}
 		}}}
-		dto := tutortest.Decode[api.RewritingPipelineExecutionDTO](t, `{"execution":{"settings":{"variant":"faq"}},"courseId":3,"toBeRewritten":"Text"}`)
-		fields, err := service.Rewrite(t.Context(), dto, &tutortest.Reporter{})
+		request := tutortest.Decode[api.RewritingPipelineExecutionDTO](t, `{"execution":{"settings":{"variant":"faq"}},"courseId":3,"toBeRewritten":"Text"}`)
+		fields, err := service.Rewrite(t.Context(), request, &tutortest.Reporter{})
 		if err != nil || fields["result"] != "Rewritten." || modeltext.JSON(fields["inconsistencies"]) != "[]" {
 			t.Errorf("%s: %v, %v", check, fields, err)
 		}
@@ -86,28 +86,28 @@ func TestConsistentFAQIgnoresUnusedFields(t *testing.T) {
 }
 
 func TestProblemStatementRewriteMaintainsMarkdown(t *testing.T) {
-	model := tutortest.Models{OnChat: func(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
-		if req.Role.Name != "rewriting" || req.Role.Variant != "problem_statement" {
-			t.Errorf("incorrect rewrite model %+v", req.Role)
+	model := tutortest.Models{OnChat: func(_ context.Context, modelRequest llm.ChatRequest) (llm.ChatResult, error) {
+		if modelRequest.Role.Name != "rewriting" || modelRequest.Role.Variant != "problem_statement" {
+			t.Errorf("incorrect rewrite model %+v", modelRequest.Role)
 		}
-		tutortest.AssertContains(t, modeltext.JSON(req.Messages), "List<T>")
-		return tutortest.Reply(req, "```markdown\n[task][Sort a list](sortList)\n```"), nil
+		tutortest.AssertContains(t, modeltext.JSON(modelRequest.Messages), "List<T>")
+		return tutortest.Reply(modelRequest, "```markdown\n[task][Sort a list](sortList)\n```"), nil
 	}}
 	service := Service{Models: model}
-	dto := api.RewritingPipelineExecutionDTO{ToBeRewritten: "Sort a List<T>", Execution: api.PipelineExecutionDTO{
+	request := api.RewritingPipelineExecutionDTO{ToBeRewritten: "Sort a List<T>", Execution: api.PipelineExecutionDTO{
 		Settings: api.PipelineExecutionSettingsDTO{Variant: api.Ptr("problem_statement")},
 	}}
-	fields, err := service.Rewrite(context.Background(), dto, &tutortest.Reporter{})
+	fields, err := service.Rewrite(context.Background(), request, &tutortest.Reporter{})
 	if err != nil || fields["result"] != "[task][Sort a list](sortList)" {
 		t.Errorf("rewrite fields %+v, error %v", fields, err)
 	}
 }
 
 func TestCompetencyExtractionKeepsValidObjectsAfterProse(t *testing.T) {
-	model := tutortest.Models{OnChat: func(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
-		tutortest.AssertContains(t, modeltext.JSON(req.Messages), "Do not repeat these competencies.")
-		tutortest.AssertContains(t, modeltext.JSON(req.Messages), "APPLY, ANALYZE")
-		return tutortest.Reply(req, `You could use these competencies:
+	model := tutortest.Models{OnChat: func(_ context.Context, modelRequest llm.ChatRequest) (llm.ChatResult, error) {
+		tutortest.AssertContains(t, modeltext.JSON(modelRequest.Messages), "Do not repeat these competencies.")
+		tutortest.AssertContains(t, modeltext.JSON(modelRequest.Messages), "APPLY, ANALYZE")
+		return tutortest.Reply(modelRequest, `You could use these competencies:
 {"title":"Another taxonomy","description":"Understand code.","taxonomy":"REMEMBER"}
 {"title":"A title has over four words","description":"Describe the task.","taxonomy":"ANALYZE"}
 {"title":"Analyze loops","description":"- Trace a for-loop {i}.","taxonomy":"ANALYZE"}
@@ -115,11 +115,11 @@ func TestCompetencyExtractionKeepsValidObjectsAfterProse(t *testing.T) {
 {"title":"Additional skill","description":"- Exceed the cap.","taxonomy":"APPLY"}`), nil
 	}}
 	service := Service{Models: model}
-	dto := tutortest.Decode[api.CompetencyExtractionPipelineExecutionDTO](t, `{
+	request := tutortest.Decode[api.CompetencyExtractionPipelineExecutionDTO](t, `{
 		"execution":{"settings":{}},"courseDescription":"Algorithm design","maxN":4,"taxonomyOptions":["APPLY","ANALYZE"],
 		"currentCompetencies":[{"title":"Lists","description":"- Implement an array.","taxonomy":"APPLY"}]
 	}`)
-	fields, err := service.ExtractCompetencies(context.Background(), dto, &tutortest.Reporter{})
+	fields, err := service.ExtractCompetencies(context.Background(), request, &tutortest.Reporter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestCompetencyExtractionKeepsValidObjectsAfterProse(t *testing.T) {
 }
 
 func TestInconsistencyReviewsEachUnionPathAndBillsPartialFailures(t *testing.T) {
-	dto := tutortest.Decode[api.InconsistencyCheckPipelineExecutionDTO](t, `{
+	request := tutortest.Decode[api.InconsistencyCheckPipelineExecutionDTO](t, `{
 		"execution":{"settings":{}}, "exercise":{"id":8,"problemStatement":"Sort a list",
 			"templateRepository":{"one":"template","both":"starter"},
 			"solutionRepository":{"two":"solution","both":"completed"}}
@@ -139,28 +139,28 @@ func TestInconsistencyReviewsEachUnionPathAndBillsPartialFailures(t *testing.T) 
 		t.Run(fmt.Sprint("solver failure=", failure), func(t *testing.T) {
 			var calls atomic.Int32
 			var summarize atomic.Bool
-			model := tutortest.Models{OnChat: func(_ context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
-				prompt := modeltext.JSON(req.Messages)
-				if req.Role.Name == "prettify" {
+			model := tutortest.Models{OnChat: func(_ context.Context, modelRequest llm.ChatRequest) (llm.ChatResult, error) {
+				prompt := modeltext.JSON(modelRequest.Messages)
+				if modelRequest.Role.Name == "prettify" {
 					summarize.Store(true)
 					tutortest.AssertContains(t, prompt, "PotentialFileIssues")
-					if stringIndex, two := strings.Index(prompt, "filePath="+string(rune(96))+"both"), strings.Index(prompt, "filePath="+string(rune(96))+"two"); stringIndex < 0 || two <= stringIndex {
+					if firstIndex, secondIndex := strings.Index(prompt, "filePath="+string(rune(96))+"both"), strings.Index(prompt, "filePath="+string(rune(96))+"two"); firstIndex < 0 || secondIndex <= firstIndex {
 						t.Errorf("unstable solver ordering: %q", prompt)
 					}
-					return tutortest.Reply(req, "# Summary of Consistency Issues\n- Check the empty list."), nil
+					return tutortest.Reply(modelRequest, "# Summary of Consistency Issues\n- Check the empty list."), nil
 				}
 				calls.Add(1)
 				if strings.Contains(prompt, "path='one'") {
 					tutortest.AssertContains(t, prompt, "no file found")
 					if failure {
-						return tutortest.Reply(req, ""), llm.ErrIncomplete
+						return tutortest.Reply(modelRequest, ""), llm.ErrIncomplete
 					}
 				}
-				return tutortest.Reply(req, "Check the empty list."), nil
+				return tutortest.Reply(modelRequest, "Check the empty list."), nil
 			}}
 			reporter := &tutortest.Reporter{}
 			service := Service{Models: model}
-			fields, err := service.FindInconsistencies(context.Background(), dto, reporter)
+			fields, err := service.FindInconsistencies(context.Background(), request, reporter)
 			if calls.Load() != 3 || summarize.Load() == failure {
 				t.Errorf("solver calls %d, summary %v, failure %v", calls.Load(), summarize.Load(), failure)
 			}

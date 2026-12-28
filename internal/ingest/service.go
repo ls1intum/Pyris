@@ -15,8 +15,8 @@ type Service struct {
 	locks  keyedLocks
 }
 
-func New(cfg *config.Config, db *vector.Client, models *llm.Client) *Service {
-	return &Service{cfg: cfg, db: db, models: models}
+func New(configuration *config.Config, database *vector.Client, models *llm.Client) *Service {
+	return &Service{cfg: configuration, db: database, models: models}
 }
 
 func (s *Service) index() courseindex.Store { return courseindex.Store{DB: s.db, Config: s.cfg} }

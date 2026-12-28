@@ -11,7 +11,7 @@ import (
 
 // Load applies environment overrides before resolving the model file.
 func Load() (*Config, error) {
-	cfg, err := Application()
+	cfg, err := LoadSettings()
 	if err != nil {
 		return nil, err
 	}
@@ -21,7 +21,7 @@ func Load() (*Config, error) {
 		}
 	}
 	var entries []Model
-	if err := read("LLM_CONFIG_PATH", &entries); err != nil {
+	if err := readFile("LLM_CONFIG_PATH", &entries); err != nil {
 		return nil, err
 	}
 	assigned := cfg.assignedModels()
@@ -45,17 +45,17 @@ func Load() (*Config, error) {
 	return cfg, nil
 }
 
-func read(name string, target any) error {
-	file := os.Getenv(name)
+func readFile(pathVariable string, target any) error {
+	file := os.Getenv(pathVariable)
 	if file == "" {
-		return fmt.Errorf("%s is not set", name)
+		return fmt.Errorf("%s is not set", pathVariable)
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return fmt.Errorf("cannot read %s: %w", name, err)
+		return fmt.Errorf("cannot read %s: %w", pathVariable, err)
 	}
 	if err := decode(data, target); err != nil {
-		return fmt.Errorf("%s: %w", name, err)
+		return fmt.Errorf("%s: %w", pathVariable, err)
 	}
 	return nil
 }
@@ -76,57 +76,57 @@ func (c *Config) assignedModels() map[string]bool {
 	return ids
 }
 
-func validSeconds(v float64) bool {
-	return v >= 1e-9 && v < float64(math.MaxInt64)/1e9
+func isPositiveDuration(seconds float64) bool {
+	return seconds >= 1e-9 && seconds < float64(math.MaxInt64)/1e9
 }
 
 func (c *Config) validate() error {
 	if len(c.APIKeys) == 0 {
 		return errors.New("api_keys must contain an installation key")
 	}
-	for i, k := range c.APIKeys {
-		if strings.TrimSpace(k.Token) == "" {
+	for i, key := range c.APIKeys {
+		if strings.TrimSpace(key.Token) == "" {
 			return fmt.Errorf("api_keys[%d] requires a token", i)
 		}
-		for j, base := range k.AllowedBaseURLs {
+		for j, base := range key.AllowedBaseURLs {
 			if _, valid := NormalizeBaseURL(base); !valid {
 				return fmt.Errorf("api_keys[%d].allowed_base_urls[%d] must be an HTTP(S) base URL", i, j)
 			}
 		}
 		for _, previous := range c.APIKeys[:i] {
-			if k.Token == previous.Token {
+			if key.Token == previous.Token {
 				slog.Warn("An installation key is configured twice, the first entry applies", "entry", i)
 			}
 		}
 	}
-	w := c.Weaviate
-	if w.Host == "" || w.Port < 1 || w.Port > 65535 || w.GRPCPort < 1 || w.GRPCPort > 65535 {
+	weaviate := c.Weaviate
+	if weaviate.Host == "" || weaviate.Port < 1 || weaviate.Port > 65535 || weaviate.GRPCPort < 1 || weaviate.GRPCPort > 65535 {
 		return errors.New("weaviate requires host, port and grpc_port")
 	}
 	if c.Langfuse.Enabled && (c.Langfuse.SecretKey == "" || c.Langfuse.PublicKey == "" || c.Langfuse.Host == "") {
 		return errors.New("langfuse requires host, public_key and secret_key")
 	}
 	worker := c.IngestionWorker
-	if worker.Capacity < 1 || !validSeconds(worker.PollIntervalSeconds) || !validSeconds(worker.HeartbeatIntervalSeconds) || !validSeconds(worker.HeartbeatTimeoutSeconds) || worker.HeartbeatTimeoutSeconds > 30 {
+	if worker.Capacity < 1 || !isPositiveDuration(worker.PollIntervalSeconds) || !isPositiveDuration(worker.HeartbeatIntervalSeconds) || !isPositiveDuration(worker.HeartbeatTimeoutSeconds) || worker.HeartbeatTimeoutSeconds > 30 {
 		return errors.New("ingestion_worker requires positive capacity and intervals and a heartbeat timeout of at most 30 seconds")
 	}
-	l := c.LectureIngestion
-	if l.VisionMaxAttempts < 1 || l.VisionConcurrency < 1 || l.SegmentSummaryConcurrency < 1 || l.SkipCheckFetchLimit < 1 || l.ConvergenceMaxEscalations < 0 || l.CensusConfirmConcurrency < 1 ||
-		l.LanguageDetectionMinChars < 1 || l.LanguageDetectionMaxChars < l.LanguageDetectionMinChars {
+	ingestion := c.LectureIngestion
+	if ingestion.VisionMaxAttempts < 1 || ingestion.VisionConcurrency < 1 || ingestion.SegmentSummaryConcurrency < 1 || ingestion.SkipCheckFetchLimit < 1 || ingestion.ConvergenceMaxEscalations < 0 || ingestion.CensusConfirmConcurrency < 1 ||
+		ingestion.LanguageDetectionMinChars < 1 || ingestion.LanguageDetectionMaxChars < ingestion.LanguageDetectionMinChars {
 		return errors.New("invalid lecture_ingestion bounds or concurrency")
 	}
-	t := c.Transcription
-	if t.Enabled && (t.ChunkDurationSeconds <= 0 || t.WhisperMaxWorkers < 1 || t.WhisperMaxRetries < 0 || t.WhisperRequestTimeoutSeconds <= 0 || t.DownloadTimeoutSeconds <= 0 || t.ExtractAudioTimeoutSeconds <= 0 || t.YoutubeDownloadTimeoutSeconds <= 0 || t.YoutubeMaxDurationSeconds <= 0) {
+	transcription := c.Transcription
+	if transcription.Enabled && (transcription.ChunkDurationSeconds <= 0 || transcription.WhisperMaxWorkers < 1 || transcription.WhisperMaxRetries < 0 || transcription.WhisperRequestTimeoutSeconds <= 0 || transcription.DownloadTimeoutSeconds <= 0 || transcription.ExtractAudioTimeoutSeconds <= 0 || transcription.YoutubeDownloadTimeoutSeconds <= 0 || transcription.YoutubeMaxDurationSeconds <= 0) {
 		return errors.New("invalid transcription limits or concurrency")
 	}
-	if !validSeconds(c.GlobalSearchRerankListTimeoutS) || c.GlobalSearchLaneDepthMax < 1 || c.GlobalSearchExpandMaxUnits < 0 || c.GlobalSearchExpandPerUnit < 0 || c.GlobalSearchExpandFetchLimit < 1 {
+	if !isPositiveDuration(c.GlobalSearchRerankListTimeoutSeconds) || c.GlobalSearchLaneDepthMax < 1 || c.GlobalSearchExpandMaxUnits < 0 || c.GlobalSearchExpandPerUnit < 0 || c.GlobalSearchExpandFetchLimit < 1 {
 		return errors.New("invalid global search time or result limits")
 	}
 	for pipeline, variants := range c.LLMConfiguration {
 		for variant, roles := range variants {
-			for name := range roles {
+			for role := range roles {
 				for _, local := range []bool{false, true} {
-					if _, err := c.Resolve(pipeline, variant, name, local); err != nil {
+					if _, err := c.ResolveModel(pipeline, variant, role, local); err != nil {
 						return err
 					}
 				}

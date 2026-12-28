@@ -19,23 +19,23 @@ func RunID(settings api.PipelineExecutionSettingsDTO) string {
 
 // Execute closes the delivery stream exactly once, including when a
 // provider panics. A revoked job no longer owns its callback lease.
-func Execute(ctx context.Context, s *Sender, run func() (Fields, error)) error {
+func Execute(ctx context.Context, sender *Sender, run func() (Fields, error)) error {
 	start := time.Now()
 	fields, err := guard.Call(ctx, run)
-	attrs := []any{"duration", time.Since(start).Round(time.Millisecond)}
-	if s.id != nil {
-		attrs = append(attrs, "id", *s.id)
+	attributes := []any{"duration", time.Since(start).Round(time.Millisecond)}
+	if sender.contentID != nil {
+		attributes = append(attributes, "id", *sender.contentID)
 	}
 	switch {
 	case ctx.Err() != nil:
-		slog.InfoContext(ctx, "Run canceled", attrs...)
+		slog.InfoContext(ctx, "Run canceled", attributes...)
 		return ctx.Err()
 	case err != nil:
-		slog.ErrorContext(ctx, "Run failed", append(attrs, "error", describe(err))...)
+		slog.ErrorContext(ctx, "Run failed", append(attributes, "error", logText(err))...)
 	default:
-		slog.InfoContext(ctx, "Run finished", attrs...)
+		slog.InfoContext(ctx, "Run finished", attributes...)
 	}
-	if !s.Finish(fields, err) && err == nil {
+	if !sender.Finish(fields, err) && err == nil {
 		err = errors.New("terminal callback failed")
 	}
 	return err

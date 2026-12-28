@@ -7,19 +7,19 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-func visibleAt(raw any, now time.Time) bool {
-	if raw == nil {
+func visibleAt(date any, now time.Time) bool {
+	if date == nil {
 		return true
 	}
-	switch value := raw.(type) {
+	switch value := date.(type) {
 	case time.Time:
 		return !value.After(now)
 	case string:
 		for _, format := range []string{
 			time.RFC3339Nano, "2006-01-02T15:04:05.999999999", "2006-01-02 15:04:05.999999999", time.DateOnly,
 		} {
-			if when, err := time.Parse(format, value); err == nil {
-				return !when.After(now)
+			if parsed, err := time.Parse(format, value); err == nil {
+				return !parsed.After(now)
 			}
 		}
 	}

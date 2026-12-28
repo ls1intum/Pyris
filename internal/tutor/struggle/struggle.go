@@ -17,77 +17,77 @@ import (
 
 type Service agent.Clients
 
-func (s *Service) Intervene(ctx context.Context, dto api.StruggleInterventionPipelineExecutionDTO, cb callback.Reporter) (callback.Fields, error) {
-	r := agent.Run{Clients: (*agent.Clients)(s), Settings: dto.Settings, Reporter: cb}
-	cb.Update(nil)
-	req := llm.ChatRequest{
-		Role: r.Role("struggle_intervention_pipeline", "chat"), PipelineID: "NOT_SET", Temperature: api.Ptr(0.5),
+func (s *Service) Intervene(ctx context.Context, request api.StruggleInterventionPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
+	run := agent.Run{Clients: (*agent.Clients)(s), Settings: request.Settings, Reporter: reporter}
+	reporter.Update(nil)
+	modelRequest := llm.ChatRequest{
+		Role: run.Role("struggle_intervention_pipeline", "chat"), PipelineID: "NOT_SET", Temperature: api.Ptr(0.5),
 	}
 	const failureMessage = "Error in struggle-intervention pipeline."
-	model, err := s.Models.Resolve(req.Role)
+	model, err := s.Models.Resolve(modelRequest.Role)
 	if err != nil {
-		return r.Failed(ctx, failureMessage, err)
+		return run.Failed(ctx, failureMessage, err)
 	}
-	intent := api.Value(dto.Intent)
-	name := "struggle_intervention_system_prompt"
+	intent := api.Value(request.Intent)
+	template := "struggle_intervention_system_prompt"
 	switch intent {
 	case api.ConfirmClose:
-		name = "struggle_confirm_close_system_prompt"
+		template = "struggle_confirm_close_system_prompt"
 	case api.HelpRequest:
-		name = "struggle_help_request_system_prompt"
+		template = "struggle_help_request_system_prompt"
 	}
-	proactivity := api.Value(dto.ProactivityMode)
+	proactivity := api.Value(request.ProactivityMode)
 	if proactivity == "" {
 		proactivity = api.Push
 	}
 	var episode prompts.Data
 	var hints []prompts.Data
-	if dto.Episode != nil {
-		for _, hint := range api.Value(dto.Episode.Hints) {
+	if request.Episode != nil {
+		for _, hint := range api.Value(request.Episode.Hints) {
 			hints = append(hints, prompts.Data{"level": hint.Level, "at_session_s": hint.AtSessionS, "text": hint.Text})
 		}
 		episode = prompts.Data{"hints": hints}
 	}
-	rung := min(2, len(hints)+1)
+	hintLevel := min(2, len(hints)+1)
 	if intent == api.HelpRequest {
-		rung = min(3, len(hints)+1)
+		hintLevel = min(3, len(hints)+1)
 	}
-	prompt := prompts.Render(name, prompts.Data{
-		"course_name": api.TextOr(api.Value(dto.Course).Name, "the course"), "signal_summary": summarizeSignal(dto.StruggleSignal),
-		"episode": episode, "proactivity_mode": proactivity, "prior": len(hints), "rung": rung,
+	prompt := prompts.Render(template, prompts.Data{
+		"course_name": api.TextOr(api.Value(request.Course).Name, "the course"), "signal_summary": summarizeSignal(request.StruggleSignal),
+		"episode": episode, "proactivity_mode": proactivity, "prior": len(hints), "rung": hintLevel,
 	})
-	history := conversation.WithContent(conversation.Recent(conversation.WithoutSummaries(api.Value(dto.ChatHistory))))
-	req.Messages = conversation.ModelMessages(prompt, "", history, "", false)
+	history := conversation.WithContent(conversation.Recent(conversation.WithoutSummaries(api.Value(request.ChatHistory))))
+	modelRequest.Messages = conversation.ModelMessages(prompt, "", history, "", false)
 
 	var tools []agent.Tool
-	if exercise := dto.ProgrammingExercise; exercise != nil {
+	if exercise := request.ProgrammingExercise; exercise != nil {
 		tools = append(tools, artemistools.ProblemStatement(exercise.ProblemStatement))
 	}
 	var repository map[string]string
-	if submission := dto.ProgrammingExerciseSubmission; submission != nil {
+	if submission := request.ProgrammingExerciseSubmission; submission != nil {
 		repository = api.Value(submission.Repository)
 		tools = append(tools, artemistools.SubmissionDetails(submission), artemistools.BuildLogs(submission), artemistools.Feedback(submission),
 			artemistools.RepositoryFiles(repository), artemistools.FileLookup(repository, true), liveDiffTool(submission))
 	}
-	result, err := r.RunTools(ctx, agent.Options{Request: req, Model: model, Tools: tools})
+	result, err := run.RunTools(ctx, agent.Options{Request: modelRequest, Model: model, Tools: tools})
 	if err != nil {
-		return r.Failed(ctx, failureMessage, err)
+		return run.Failed(ctx, failureMessage, err)
 	}
 	if intent == api.ConfirmClose {
-		return r.Complete(parseConfirmClose(result.Final.Text)), nil
+		return run.WithUsage(closeFields(result.Final.Text)), nil
 	}
-	gate := parseStruggleGate(result.Final.Text, repository)
-	if intent == api.HelpRequest && (gate.parseFailed || gate.action == "silent") {
+	decided := parseDecision(result.Final.Text, repository)
+	if intent == api.HelpRequest && (decided.parseFailed || decided.action == "silent") {
 		reason := "silent, which this intent forbids"
-		if gate.parseFailed {
+		if decided.parseFailed {
 			reason = "unusable model output"
 		}
 		message := fmt.Sprintf("Struggle-intervention help request produced %s.", reason)
-		return r.Complete(callback.Fields{"rationale": gate.rationale}), callback.Failure("", message, errors.New(reason))
+		return run.WithUsage(callback.Fields{"rationale": decided.rationale}), callback.Failure("", message, errors.New(reason))
 	}
-	return r.Complete(callback.Fields{
-		"action": gate.action, "result": gate.message, "confidence": gate.confidence, "rationale": gate.rationale,
-		"anchor_file": gate.file, "anchor_line": gate.line, "inline_hint": gate.inlineHint,
+	return run.WithUsage(callback.Fields{
+		"action": decided.action, "result": decided.message, "confidence": decided.confidence, "rationale": decided.rationale,
+		"anchor_file": decided.file, "anchor_line": decided.line, "inline_hint": decided.inlineHint,
 	}), nil
 }
 
@@ -98,14 +98,14 @@ func summarizeSignal(signal api.StruggleSignal) string {
 	for i, tick := range trajectory {
 		ticks[i] = fmt.Sprintf("(t=%.0f,sBase=%.2f)", tick.T, tick.S)
 	}
-	display := strings.Join(ticks, " ")
-	if display == "" {
-		display = "none"
+	recent := strings.Join(ticks, " ")
+	if recent == "" {
+		recent = "none"
 	}
 	boundary := string(alert.PrimaryBoundary)
 	if boundary == "TPS" {
 		boundary = "TPS (test stagnation: several consecutive builds without passing any new test - stalled, regressed, or failing outright)"
 	}
 	return fmt.Sprintf("primary boundary: %s; severity sBase=%.2f; path=%s; recent sBase trajectory: %s; session %.0fs.",
-		boundary, alert.Severity, alert.Path, display, signal.SessionSeconds)
+		boundary, alert.Severity, alert.Path, recent, signal.SessionSeconds)
 }

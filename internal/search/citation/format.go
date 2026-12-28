@@ -41,31 +41,31 @@ func formatVideoTimestamp(start, end float64) string {
 func FormatLectureContent(content material.LectureContent, registry *Registry) string {
 	var out strings.Builder
 	out.WriteString("Lecture slide content:\n")
-	for _, p := range content.PageChunks {
+	for _, passage := range content.PageChunks {
 		fmt.Fprintf(&out, "Lecture: %s (lecture ID %d), Unit: %s, %s\n",
-			p.LectureName, p.LectureID, p.LectureUnitName, formatPageReference(p.DisplayPageNumber, p.PageNumber))
+			passage.LectureName, passage.LectureID, passage.LectureUnitName, formatPageReference(passage.DisplayPageNumber, passage.PageNumber))
 		if registry != nil {
-			out.WriteString(SourceIDLine(registry.RegisterPageChunk(p)))
+			out.WriteString(SourceIDLine(registry.RegisterPageChunk(passage)))
 		}
-		out.WriteString(Frame(p.Text))
+		out.WriteString(Frame(passage.Text))
 		out.WriteString("\n\n")
 	}
 	out.WriteString("Lecture transcription content:\n")
-	for _, p := range content.Transcriptions {
+	for _, passage := range content.Transcriptions {
 		fmt.Fprintf(&out, "Lecture: %s (lecture ID %d), Unit: %s, %s, Video timestamp: %ss\n",
-			p.LectureName, p.LectureID, p.LectureUnitName, formatPageReference(p.PageNumber, nil),
-			formatVideoTimestamp(p.SegmentStartTime, p.SegmentEndTime))
+			passage.LectureName, passage.LectureID, passage.LectureUnitName, formatPageReference(passage.PageNumber, nil),
+			formatVideoTimestamp(passage.SegmentStartTime, passage.SegmentEndTime))
 		if registry != nil {
-			out.WriteString(SourceIDLine(registry.RegisterTranscription(p)))
+			out.WriteString(SourceIDLine(registry.RegisterTranscription(passage)))
 		}
-		out.WriteString(Frame(p.Text))
+		out.WriteString(Frame(passage.Text))
 		out.WriteString("\n\n")
 	}
 	out.WriteString("Lecture segment content:\n")
-	for _, p := range content.Segments {
+	for _, passage := range content.Segments {
 		fmt.Fprintf(&out, "Lecture: %s (lecture ID %d), Unit: %s, %s\n%s\n\n",
-			p.LectureName, p.LectureID, p.LectureUnitName, formatPageReference(p.DisplayPageNumber, nil),
-			Frame(p.Summary))
+			passage.LectureName, passage.LectureID, passage.LectureUnitName, formatPageReference(passage.DisplayPageNumber, nil),
+			Frame(passage.Summary))
 	}
 	return out.String()
 }

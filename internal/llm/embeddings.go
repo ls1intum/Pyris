@@ -14,39 +14,39 @@ import (
 // local embedding servers) expect raw strings and use their own tokenizer.
 var cloudTokenizer = sync.OnceValues(func() (tokenizer.Codec, error) { return tokenizer.Get(tokenizer.Cl100kBase) })
 
-func (c *Client) Embed(ctx context.Context, role Role, texts []string, query bool) ([][]float32, error) {
+func (c *Client) Embed(ctx context.Context, role Role, texts []string, isQuery bool) ([][]float32, error) {
 	if len(texts) == 0 {
 		return [][]float32{}, nil
 	}
-	m, err := c.Resolve(role)
+	model, err := c.Resolve(role)
 	if err != nil {
 		return nil, err
 	}
-	if query && m.RetrievalInstruction != "" {
+	if isQuery && model.RetrievalInstruction != "" {
 		texts = slices.Clone(texts)
 		for i := range texts {
-			texts[i] = m.RetrievalInstruction + texts[i]
+			texts[i] = model.RetrievalInstruction + texts[i]
 		}
 	}
-	switch m.Type {
+	switch model.Type {
 	case "ollama":
-		r, err := jsonRequest(m, "embed", map[string]any{"model": m.Model, "input": texts, "options": m.Options})
+		request, err := jsonRequest(model, "embed", map[string]any{"model": model.Model, "input": texts, "options": model.Options})
 		if err != nil {
 			return nil, err
 		}
-		var out struct{ Embeddings [][]float32 }
-		if err := c.post(ctx, m, r, &out); err != nil {
+		var reply struct{ Embeddings [][]float32 }
+		if err := c.postJSON(ctx, model, request, &reply); err != nil {
 			return nil, err
 		}
-		if len(out.Embeddings) != len(texts) {
+		if len(reply.Embeddings) != len(texts) {
 			return nil, errors.New("embedding count mismatch")
 		}
-		return out.Embeddings, nil
+		return reply.Embeddings, nil
 	case "openai_embedding":
-		if m.BaseURL != "" {
+		if model.BaseURL != "" {
 			var result [][]float32
 			for batch := range slices.Chunk(texts, 1000) {
-				vectors, err := c.embeddings(ctx, m, batch, len(batch))
+				vectors, err := c.requestEmbeddings(ctx, model, batch, len(batch))
 				if err != nil {
 					return nil, err
 				}
@@ -58,32 +58,32 @@ func (c *Client) Embed(ctx context.Context, role Role, texts []string, query boo
 	default:
 		return nil, errors.New("configured role is not an embedding model")
 	}
-	return c.cloudEmbeddings(ctx, m, texts)
+	return c.embedInChunks(ctx, model, texts)
 }
 
-func (c *Client) embeddings(ctx context.Context, m Model, input any, count int) ([][]float32, error) {
-	r, err := jsonRequest(m, "embeddings", map[string]any{"model": m.Model, "input": input, "encoding_format": "float"})
+func (c *Client) requestEmbeddings(ctx context.Context, model Model, input any, count int) ([][]float32, error) {
+	request, err := jsonRequest(model, "embeddings", map[string]any{"model": model.Model, "input": input, "encoding_format": "float"})
 	if err != nil {
 		return nil, err
 	}
-	var out struct {
+	var reply struct {
 		Data []struct {
 			Index     *int
 			Embedding []float32
 		}
 	}
-	if err := c.post(ctx, m, r, &out); err != nil {
+	if err := c.postJSON(ctx, model, request, &reply); err != nil {
 		return nil, err
 	}
-	if len(out.Data) != count {
+	if len(reply.Data) != count {
 		return nil, errors.New("embedding count mismatch")
 	}
 	vectors := make([][]float32, count)
-	for i, entry := range out.Data {
+	for i, entry := range reply.Data {
 		if entry.Index != nil {
 			i = *entry.Index
 		}
-		if i < 0 || i >= count || vectors[i] != nil || len(entry.Embedding) == 0 || len(entry.Embedding) != len(out.Data[0].Embedding) {
+		if i < 0 || i >= count || vectors[i] != nil || len(entry.Embedding) == 0 || len(entry.Embedding) != len(reply.Data[0].Embedding) {
 			return nil, errors.New("invalid embedding result")
 		}
 		vectors[i] = entry.Embedding
@@ -94,7 +94,7 @@ func (c *Client) embeddings(ctx context.Context, m Model, input any, count int) 
 // Match the Python OpenAIEmbeddings length-safe path. A long document is
 // represented by the normalized, token-weighted mean of its chunk vectors.
 // Single chunks keep the provider vector unchanged.
-func (c *Client) cloudEmbeddings(ctx context.Context, m Model, texts []string) ([][]float32, error) {
+func (c *Client) embedInChunks(ctx context.Context, model Model, texts []string) ([][]float32, error) {
 	codec, err := cloudTokenizer()
 	if err != nil {
 		return nil, err
@@ -105,23 +105,23 @@ func (c *Client) cloudEmbeddings(ctx context.Context, m Model, texts []string) (
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		ids, _, err := codec.Encode(text)
+		tokenIDs, _, err := codec.Encode(text)
 		if err != nil {
 			return nil, err
 		}
-		for part := range slices.Chunk(ids, 8191) {
+		for part := range slices.Chunk(tokenIDs, 8191) {
 			chunks = append(chunks, part)
 		}
 		offsets[i+1] = len(chunks)
 	}
 	var vectors [][]float32
 	for start := 0; start < len(chunks); {
-		end, n := start, 0
-		for end < len(chunks) && end-start < 1000 && n+len(chunks[end]) <= 300000 {
-			n += len(chunks[end])
+		end, tokenCount := start, 0
+		for end < len(chunks) && end-start < 1000 && tokenCount+len(chunks[end]) <= 300000 {
+			tokenCount += len(chunks[end])
 			end++
 		}
-		batch, err := c.embeddings(ctx, m, chunks[start:end], end-start)
+		batch, err := c.requestEmbeddings(ctx, model, chunks[start:end], end-start)
 		if err != nil {
 			return nil, err
 		}
@@ -135,7 +135,7 @@ func (c *Client) cloudEmbeddings(ctx context.Context, m Model, texts []string) (
 		switch end - start {
 		case 0:
 			if empty == nil {
-				batch, err := c.embeddings(ctx, m, "", 1)
+				batch, err := c.requestEmbeddings(ctx, model, "", 1)
 				if err != nil {
 					return nil, err
 				}
@@ -150,21 +150,21 @@ func (c *Client) cloudEmbeddings(ctx context.Context, m Model, texts []string) (
 				if len(vectors[j]) != len(mean) {
 					return nil, errors.New("inconsistent embedding dimensions")
 				}
-				for k, v := range vectors[j] {
-					mean[k] += float64(v) * float64(len(chunks[j]))
+				for dimension, value := range vectors[j] {
+					mean[dimension] += float64(value) * float64(len(chunks[j]))
 				}
 			}
 			var square float64
-			for _, v := range mean {
-				square += v * v
+			for _, value := range mean {
+				square += value * value
 			}
 			norm := math.Sqrt(square)
 			if norm == 0 {
 				return nil, errors.New("zero length combined embedding")
 			}
 			result[i] = make([]float32, len(mean))
-			for k, v := range mean {
-				result[i][k] = float32(v / norm)
+			for dimension, value := range mean {
+				result[i][dimension] = float32(value / norm)
 			}
 		}
 	}

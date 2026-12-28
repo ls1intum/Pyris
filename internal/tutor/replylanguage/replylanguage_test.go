@@ -30,7 +30,7 @@ func TestReplyLanguageParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range cases.Detect {
-		if got := detectLanguageName(tc.Text); got != tc.Language {
+		if got := detectName(tc.Text); got != tc.Language {
 			t.Errorf("detectLanguageName(%q) = %q, want %q", tc.Text, got, tc.Language)
 		}
 	}

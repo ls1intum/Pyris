@@ -15,15 +15,15 @@ type schemaSetup struct {
 
 // Ensure creates missing collections and adds missing properties to earlier
 // Pyris schemas. Existing indexes, descriptions and object vectors are preserved.
-func (c *Client) Ensure(ctx context.Context) error {
-	c.schemasMu.Lock()
+func (c *Client) EnsureSchema(ctx context.Context) error {
+	c.schemaMu.Lock()
 	switch {
 	case c.schemaReady:
-		c.schemasMu.Unlock()
+		c.schemaMu.Unlock()
 		return nil
 	case c.schemaSetup != nil:
 		current := c.schemaSetup
-		c.schemasMu.Unlock()
+		c.schemaMu.Unlock()
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -33,17 +33,17 @@ func (c *Client) Ensure(ctx context.Context) error {
 	}
 	setup := &schemaSetup{done: make(chan struct{})}
 	c.schemaSetup = setup
-	c.schemasMu.Unlock()
+	c.schemaMu.Unlock()
 
 	backfill, err := c.ensureSchemas(ctx)
-	c.schemasMu.Lock()
+	c.schemaMu.Lock()
 	setup.err = err
 	c.schemaReady = err == nil
 	c.schemaSetup = nil
 	close(setup.done)
-	c.schemasMu.Unlock()
+	c.schemaMu.Unlock()
 	if err == nil && len(backfill) > 0 {
-		go guard.Do(c.ctx, func() { c.backfill(backfill) })
+		go guard.Do(c.ctx, func() { c.backfillExactURLs(backfill) })
 	}
 	return err
 }
@@ -72,12 +72,12 @@ func (c *Client) ensureSchemas(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 
-		exactProp := exactBaseURL.Name
+		urlProperty := exactBaseURL.Name
 		if desired.Class == FAQs {
-			exactProp = faqBaseURL.Name
+			urlProperty = faqBaseURL.Name
 		}
-		tokenized := propertyWithTokenization(stored, exactProp, "field")
-		c.rememberSchema(stored, tokenized && (desired.Class == FAQs || stored.Description == exactMarker))
+		tokenized := hasTokenization(stored, urlProperty, "field")
+		c.rememberSchema(stored, tokenized && (desired.Class == FAQs || stored.Description == exactURLMarker))
 		if tokenized && existed && desired.Class != FAQs {
 			backfill = append(backfill, desired.Class)
 		}
@@ -100,22 +100,22 @@ func (c *Client) createCollection(ctx context.Context, desired collectionSchema)
 
 func (c *Client) addMissingProperties(ctx context.Context, stored *collectionSchema, desired collectionSchema) error {
 	changed := false
-	for _, p := range desired.Properties {
-		if _, found := findProperty(*stored, p.Name); found {
+	for _, missing := range desired.Properties {
+		if _, found := findProperty(*stored, missing.Name); found {
 			continue
 		}
 		changed = true
-		err := c.request(ctx, http.MethodPost, "/v1/schema/"+desired.Class+"/properties", p, nil)
+		err := c.request(ctx, http.MethodPost, "/v1/schema/"+desired.Class+"/properties", missing, nil)
 		if err == nil {
 			continue
 		}
 		var current collectionSchema
 		if readErr := c.request(ctx, http.MethodGet, "/v1/schema/"+desired.Class, nil, &current); readErr == nil {
-			if _, found := findProperty(current, p.Name); found {
+			if _, found := findProperty(current, missing.Name); found {
 				continue
 			}
 		}
-		return fmt.Errorf("add %s.%s: %w", desired.Class, p.Name, err)
+		return fmt.Errorf("add %s.%s: %w", desired.Class, missing.Name, err)
 	}
 	if changed {
 		return c.request(ctx, http.MethodGet, "/v1/schema/"+desired.Class, nil, stored)
@@ -125,10 +125,10 @@ func (c *Client) addMissingProperties(ctx context.Context, stored *collectionSch
 
 // EnsureFAQs also handles the FAQ collection being removed while Pyris is
 // running. A subsequent Artemis push creates it again.
-func (c *Client) EnsureFAQs(ctx context.Context) error {
+func (c *Client) EnsureFAQCollection(ctx context.Context) error {
 	var stored collectionSchema
 	err := c.request(ctx, http.MethodGet, "/v1/schema/"+FAQs, nil, &stored)
-	if statusIs(err, http.StatusNotFound) {
+	if hasStatus(err, http.StatusNotFound) {
 		stored, _, err = c.createCollection(ctx, schemas[len(schemas)-1])
 	}
 	if err != nil {
@@ -137,29 +137,29 @@ func (c *Client) EnsureFAQs(ctx context.Context) error {
 	if err := c.addMissingProperties(ctx, &stored, schemas[len(schemas)-1]); err != nil {
 		return err
 	}
-	c.rememberSchema(stored, propertyWithTokenization(stored, faqBaseURL.Name, "field"))
+	c.rememberSchema(stored, hasTokenization(stored, faqBaseURL.Name, "field"))
 	return nil
 }
 
 func (c *Client) HasCollection(ctx context.Context, collection string) (bool, error) {
 	err := c.request(ctx, http.MethodGet, "/v1/schema/"+collection, nil, nil)
-	if statusIs(err, http.StatusNotFound) {
+	if hasStatus(err, http.StatusNotFound) {
 		return false, nil
 	}
 	return err == nil, err
 }
 
 func (c *Client) rememberSchema(schema collectionSchema, exact bool) {
-	c.schemasMu.Lock()
-	defer c.schemasMu.Unlock()
-	c.exact[schema.Class] = exact
-	_, c.namedDefault[schema.Class] = schema.VectorConfig["default"]
+	c.schemaMu.Lock()
+	defer c.schemaMu.Unlock()
+	c.exactBaseURLs[schema.Class] = exact
+	_, c.namedVectors[schema.Class] = schema.VectorConfig["default"]
 }
 
 func findProperty(schema collectionSchema, name string) (schemaProperty, bool) {
-	for _, p := range schema.Properties {
-		if p.Name == name {
-			return p, true
+	for _, candidate := range schema.Properties {
+		if candidate.Name == name {
+			return candidate, true
 		}
 	}
 	return schemaProperty{}, false

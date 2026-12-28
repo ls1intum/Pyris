@@ -8,27 +8,27 @@ import (
 	"github.com/ls1intum/Pyris/internal/search/citation"
 )
 
-func ModelMessages(system, summary string, history []api.PyrisMessage, turnContext string, sanitize bool) []llm.Message {
-	prompt := make([]llm.Message, 0, len(history)+3)
-	prompt = append(prompt, llm.TextMessage("system", system))
+func ModelMessages(systemPrompt, summary string, history []api.PyrisMessage, turnContext string, stripMarkers bool) []llm.Message {
+	messages := make([]llm.Message, 0, len(history)+3)
+	messages = append(messages, llm.TextMessage("system", systemPrompt))
 	if summary != "" {
-		if sanitize {
+		if stripMarkers {
 			summary = citation.StripSourceMarkers(summary)
 		}
-		prompt = append(prompt, llm.TextMessage("user", summaryMessage(summary)))
+		messages = append(messages, llm.TextMessage("user", summaryMessage(summary)))
 	}
 	for _, message := range history {
-		if converted := ModelMessage(message, sanitize); converted != nil {
-			prompt = append(prompt, converted)
+		if converted := ModelMessage(message, stripMarkers); converted != nil {
+			messages = append(messages, converted)
 		}
 	}
 	if turnContext != "" {
-		prompt = append(prompt, llm.TextMessage("system", turnContext))
+		messages = append(messages, llm.TextMessage("system", turnContext))
 	}
-	return prompt
+	return messages
 }
 
-func ModelMessage(message api.PyrisMessage, sanitize bool) llm.Message {
+func ModelMessage(message api.PyrisMessage, stripMarkers bool) llm.Message {
 	switch message.Sender {
 	case api.CTXSWAP:
 		return llm.TextMessage("system", describeContextSwitch(FirstContent(message).JSON))
@@ -72,7 +72,7 @@ func ModelMessage(message api.PyrisMessage, sanitize bool) llm.Message {
 		if text != "" {
 			// Only answers contain our markers. A student may paste code
 			// such as arr[src:dst].
-			if sanitize && role == "assistant" {
+			if stripMarkers && role == "assistant" {
 				text = citation.StripSourceMarkers(text)
 			}
 			texts = append(texts, text)

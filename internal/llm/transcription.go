@@ -35,9 +35,9 @@ type Transcript struct {
 // Transcribe sends one bounded ffmpeg audio chunk. The ingestion pipeline
 // owns splitting the recording and applying offsets across parallel chunks.
 func (c *Client) Transcribe(ctx context.Context, audioPath, language, prompt string) (Transcript, error) {
-	cfg := c.cfg.Transcription
-	m, ok := c.cfg.Models[cfg.WhisperModel]
-	if !ok || (m.Type != "openai_whisper" && m.Type != "azure_whisper") {
+	settings := c.cfg.Transcription
+	model, ok := c.cfg.Models[settings.WhisperModel]
+	if !ok || (model.Type != "openai_whisper" && model.Type != "azure_whisper") {
 		return Transcript{}, errors.New("no configured Whisper model")
 	}
 	file, err := os.Open(audioPath)
@@ -45,11 +45,11 @@ func (c *Client) Transcribe(ctx context.Context, audioPath, language, prompt str
 		return Transcript{}, err
 	}
 	defer file.Close()
-	var buf bytes.Buffer
-	w := multipart.NewWriter(&buf)
+	var form bytes.Buffer
+	writer := multipart.NewWriter(&form)
 	fields := map[string]string{"response_format": "verbose_json", "timestamp_granularities[]": "segment"}
-	if m.Type == "openai_whisper" {
-		fields["model"] = m.Model
+	if model.Type == "openai_whisper" {
+		fields["model"] = model.Model
 	}
 	if language != "" {
 		fields["language"] = language
@@ -58,43 +58,43 @@ func (c *Client) Transcribe(ctx context.Context, audioPath, language, prompt str
 		fields["prompt"] = prompt
 	}
 	for key, value := range fields {
-		if err := w.WriteField(key, value); err != nil {
+		if err := writer.WriteField(key, value); err != nil {
 			return Transcript{}, err
 		}
 	}
 	header := textproto.MIMEHeader{}
 	header.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{"name": "file", "filename": filepath.Base(audioPath)}))
 	header.Set("Content-Type", "audio/mp3")
-	part, err := w.CreatePart(header)
+	part, err := writer.CreatePart(header)
 	if err != nil {
 		return Transcript{}, err
 	}
 	if _, err := io.Copy(part, file); err != nil {
 		return Transcript{}, err
 	}
-	if err := w.Close(); err != nil {
+	if err := writer.Close(); err != nil {
 		return Transcript{}, err
 	}
-	attempts := max(cfg.WhisperMaxRetries, 1)
-	r := request{
-		route: "audio/transcriptions", mediaType: w.FormDataContentType(), payload: buf.Bytes(),
-		timeout: time.Duration(cfg.WhisperRequestTimeoutSeconds) * time.Second, attempts: attempts, timeoutRetries: attempts,
-		pause: 10 * time.Second,
+	attempts := max(settings.WhisperMaxRetries, 1)
+	request := providerRequest{
+		route: "audio/transcriptions", mediaType: writer.FormDataContentType(), payload: form.Bytes(),
+		timeout: time.Duration(settings.WhisperRequestTimeoutSeconds) * time.Second, attempts: attempts, timeoutRetries: attempts,
+		pauseStep: 10 * time.Second,
 	}
-	if m.Type == "azure_whisper" {
+	if model.Type == "azure_whisper" {
 		// Its quota is counted per minute and is often a few requests only.
-		r.pause = 30 * time.Second
+		request.pauseStep = 30 * time.Second
 	}
 	start := time.Now()
 	var transcript Transcript
-	err = c.send(ctx, m, r, func(res *http.Response) error {
+	err = c.send(ctx, model, request, func(res *http.Response) error {
 		transcript = Transcript{}
 		if err := json.NewDecoder(res.Body).Decode(&transcript); err != nil {
 			return transientError{fmt.Errorf("invalid Whisper response: %w", err)}
 		}
 		return nil
 	})
-	telemetry.Record(ctx, r.route, m.Model, start, 0, 0, err)
+	telemetry.RecordCall(ctx, request.route, model.Model, start, 0, 0, err)
 	if err != nil {
 		return Transcript{}, err
 	}

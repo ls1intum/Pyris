@@ -12,29 +12,29 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
-func (c *chatRun) suggestions(ctx context.Context, variant string, history []api.PyrisMessage, answer, language string) []string {
-	problem := c.guideProblemStatement()
-	if problem == "" {
-		problem = "No problem statement provided."
+func (c *chatRun) followUpQuestions(ctx context.Context, variant string, history []api.PyrisMessage, answer, language string) []string {
+	problemStatement := c.activeProblemStatement()
+	if problemStatement == "" {
+		problemStatement = "No problem statement provided."
 	}
 	prompt := prompts.Render("interaction_suggestion_prompt", prompts.Data{
-		"variant": variant, "language": language, "problem_statement": problem,
+		"variant": variant, "language": language, "problem_statement": problemStatement,
 	})
 	messages := conversation.ModelMessages(prompt, "", history[max(0, len(history)-4):], "", false)
 	messages = append(messages, llm.TextMessage("assistant", answer),
 		llm.TextMessage("user", "Suggest the two follow-up questions for the conversation above."))
 	temperature := 0.6
-	if c.Local() {
+	if c.IsLocal() {
 		temperature = 0.3
 	}
-	req := llm.ChatRequest{
+	modelRequest := llm.ChatRequest{
 		Role: c.VariantRole("interaction_suggestion_pipeline", variant, "chat"), PipelineID: "IRIS_INTERACTION_SUGGESTION",
 		Messages: messages, Temperature: api.Ptr(temperature),
 		ResponseFormat: modeltext.ResponseFormat("Questions", "Follow-up questions the student may click.", modeltext.ObjectSchema(
 			modeltext.Property{Name: "questions", Schema: map[string]any{"type": "array", "items": modeltext.StringSchema(), "description": "questions that students may ask"}},
 		)),
 	}
-	result, err := c.Chat(ctx, req)
+	result, err := c.Chat(ctx, modelRequest)
 	questions := []string{}
 	var output struct{ Questions []string }
 	if err == nil && json.Unmarshal([]byte(modeltext.UnwrapJSON(result.Text)), &output) == nil {

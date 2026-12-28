@@ -15,7 +15,7 @@ func TestSegmentUUIDPythonCompatibility(t *testing.T) {
 		"https://ä.example/中文/🧑\u200d🎓\u00a0":   "5cd15e9d-1a6e-5b62-9b49-d39a2a7082a8",
 	}
 	for baseURL, want := range cases {
-		got := segmentUUID(courseindex.Owner{BaseURL: baseURL, CourseID: 2147483648, LectureID: 7, UnitID: 123}, -1)
+		got := segmentID(courseindex.Owner{BaseURL: baseURL, CourseID: 2147483648, LectureID: 7, UnitID: 123}, -1)
 		if got != want {
 			t.Errorf("segment UUID for %q = %s, want %s", baseURL, got, want)
 		}

@@ -10,60 +10,60 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-func Complete(rows []vector.Hit, groups []Group, fingerprint *string) bool {
+func IsComplete(rows []vector.Hit, groups []Group, fingerprint *string) bool {
 	if len(rows) == 0 {
 		return len(groups) == 0
 	}
 	if len(groups) == 0 {
 		return false
 	}
-	known := rows[0].Properties["content_fingerprint"] != nil
-	generation := rows[0].Properties["ingestion_run_id"]
-	byPage := make(map[int][]vector.Hit)
+	hasFingerprints := rows[0].Properties["content_fingerprint"] != nil
+	runID := rows[0].Properties["ingestion_run_id"]
+	rowsBySlide := make(map[int][]vector.Hit)
 	for _, row := range rows {
-		p := row.Properties
-		page, ok := p["page_number"].(int)
-		stamp := courseindex.Optional[string](p, "content_fingerprint")
-		if !ok || p["ingestion_run_id"] != generation ||
-			(known && !courseindex.EqualOptional(stamp, fingerprint)) || (!known && stamp != nil) {
+		rowProperties := row.Properties
+		page, ok := rowProperties["page_number"].(int)
+		storedFingerprint := courseindex.Optional[string](rowProperties, "content_fingerprint")
+		if !ok || rowProperties["ingestion_run_id"] != runID ||
+			(hasFingerprints && !courseindex.EqualOptional(storedFingerprint, fingerprint)) || (!hasFingerprints && storedFingerprint != nil) {
 			return false
 		}
-		byPage[page] = append(byPage[page], row)
+		rowsBySlide[page] = append(rowsBySlide[page], row)
 	}
-	if len(byPage) != len(groups) {
+	if len(rowsBySlide) != len(groups) {
 		return false
 	}
 	for _, group := range groups {
-		rows := byPage[group.Slide]
-		if len(rows) == 0 || (!known && len(rows) != 1) || !transcriptTextMatches(rows, group.Segments, !known) {
+		rows := rowsBySlide[group.SlideNumber]
+		if len(rows) == 0 || (!hasFingerprints && len(rows) != 1) || !textMatches(rows, group.Segments, !hasFingerprints) {
 			return false
 		}
 	}
 	return true
 }
 
-func transcriptTextMatches(rows []vector.Hit, expected []api.TranscriptionSegmentDTO, checkTimes bool) bool {
+func textMatches(rows []vector.Hit, segments []api.TranscriptionSegmentDTO, checkTimes bool) bool {
 	start, end := math.Inf(1), math.Inf(-1)
 	var source strings.Builder
-	for _, segment := range expected {
-		source.WriteString(comparableText(segment.Text))
+	for _, segment := range segments {
+		source.WriteString(withoutSpaces(segment.Text))
 	}
-	chunks := make(map[string]int, len(rows))
+	chunkCounts := make(map[string]int, len(rows))
 	for _, row := range rows {
-		p := row.Properties
-		a, hasStart := p["segment_start_time"].(float64)
-		b, hasEnd := p["segment_end_time"].(float64)
-		text, hasText := p["segment_text"].(string)
+		rowProperties := row.Properties
+		segmentStart, hasStart := rowProperties["segment_start_time"].(float64)
+		segmentEnd, hasEnd := rowProperties["segment_end_time"].(float64)
+		text, hasText := rowProperties["segment_text"].(string)
 		if !hasStart || !hasEnd || !hasText {
 			return false
 		}
-		start, end = min(start, a), max(end, b)
-		chunks[comparableText(text)]++
+		start, end = min(start, segmentStart), max(end, segmentEnd)
+		chunkCounts[withoutSpaces(text)]++
 	}
 	// The Python service stored inexact times for a slide with several chunks.
 	// A fingerprint already proves that such rows belong to this transcript.
 	// Legacy transcription times can differ by sub-millisecond codec rounding.
-	if checkTimes && math.Abs(start-expected[0].StartTime) > 0.0005 || checkTimes && math.Abs(end-expected[len(expected)-1].EndTime) > 0.0005 {
+	if checkTimes && math.Abs(start-segments[0].StartTime) > 0.0005 || checkTimes && math.Abs(end-segments[len(segments)-1].EndTime) > 0.0005 {
 		return false
 	}
 	// Equal time ranges are valid when a semantic split falls within one
@@ -71,22 +71,22 @@ func transcriptTextMatches(rows []vector.Hit, expected []api.TranscriptionSegmen
 	// the otherwise arbitrary order of Weaviate rows with equal timestamps.
 	remaining := source.String()
 	for range rows {
-		match := ""
-		for text, count := range chunks {
-			if count > 0 && len(text) > len(match) && strings.HasPrefix(remaining, text) {
-				match = text
+		longestMatch := ""
+		for text, count := range chunkCounts {
+			if count > 0 && len(text) > len(longestMatch) && strings.HasPrefix(remaining, text) {
+				longestMatch = text
 			}
 		}
-		if match == "" && chunks[""] == 0 {
+		if longestMatch == "" && chunkCounts[""] == 0 {
 			return false
 		}
-		chunks[match]--
-		remaining = remaining[len(match):]
+		chunkCounts[longestMatch]--
+		remaining = remaining[len(longestMatch):]
 	}
 	return remaining == ""
 }
 
-func comparableText(text string) string {
+func withoutSpaces(text string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) || r == segmentSeparator {
 			return -1

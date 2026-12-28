@@ -31,12 +31,12 @@ func FileLookup(repository map[string]string, numberLines bool) agent.Tool {
 		description = prompts.ToolDescription("file_lookup_numbered")
 	}
 	return agent.Tool{
-		Name: "file_lookup", Description: description, Parameters: []agent.Parameter{{Name: "file_path", Kind: "string"}},
-		Invoke: func(_ context.Context, args agent.Arguments) (any, error) {
+		Name: "file_lookup", Description: description, Parameters: []agent.Parameter{{Name: "file_path", Type: "string"}},
+		Invoke: func(_ context.Context, arguments agent.Arguments) (any, error) {
 			if len(repository) == 0 {
 				return "No repository content available. File content cannot be retrieved.", nil
 			}
-			path := args.Text("file_path")
+			path := arguments.Text("file_path")
 			text, found := repository[path]
 			if !found {
 				return "File not found or does not exist in the repository.", nil

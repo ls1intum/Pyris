@@ -14,12 +14,12 @@ import (
 )
 
 const (
-	lecturePipeline       = "lecture_retrieval_pipeline"
-	segmentPipeline       = "lecture_unit_segment_retrieval_pipeline"
-	transcriptionPipeline = "lecture_transcriptions_retrieval_pipeline"
-	lectureBatch          = 10
-	lectureTop            = 7
-	lectureTranscriptRows = 25
+	lecturePipeline          = "lecture_retrieval_pipeline"
+	segmentPipeline          = "lecture_unit_segment_retrieval_pipeline"
+	transcriptionPipeline    = "lecture_transcriptions_retrieval_pipeline"
+	passagesPerCollection    = 10
+	maxRerankedPassages      = 7
+	maxTranscriptRowsPerPage = 25
 )
 
 func (s *Service) RetrieveLecture(ctx context.Context, scope material.Scope, query string, local bool) (material.LectureContent, error) {
@@ -27,26 +27,26 @@ func (s *Service) RetrieveLecture(ctx context.Context, scope material.Scope, que
 		return material.LectureContent{}, nil
 	}
 	now := time.Now()
-	var unit *vector.Hit
-	var transcription *vector.Hit
+	var releasedUnit *vector.Hit
+	var anyTranscription *vector.Hit
 	group, lookupCtx := guard.WithContext(ctx)
 	group.Go(func() error {
-		hit, err := s.firstOwned(lookupCtx, vector.LectureUnits, scope, append([]string{"release_date"}, material.UnitKeyProperties...), func(hit vector.Hit) bool {
+		hit, err := s.firstRow(lookupCtx, vector.LectureUnits, scope, append([]string{"release_date"}, material.UnitKeyProperties...), func(hit vector.Hit) bool {
 			return material.UnitReleased(hit, now)
 		})
-		unit = hit
+		releasedUnit = hit
 		return err
 	})
 	group.Go(func() error {
-		hit, err := s.firstOwned(lookupCtx, vector.LectureTranscriptions, scope, material.UnitKeyProperties, nil)
-		transcription = hit
+		hit, err := s.firstRow(lookupCtx, vector.LectureTranscriptions, scope, material.UnitKeyProperties, nil)
+		anyTranscription = hit
 		return err
 	})
-	if err := group.Wait(); err != nil || unit == nil {
+	if err := group.Wait(); err != nil || releasedUnit == nil {
 		return material.LectureContent{}, err
 	}
-	hybrid := vector.Hybrid{Query: query}
-	if !local || !s.cfg.LocalLectureKeywordOnly() {
+	question := vector.Hybrid{Query: query}
+	if !local || !s.cfg.LocalLectureSearchUsesKeywordsOnly() {
 		role := llm.Role{Pipeline: lecturePipeline, Name: "embedding", Local: local}
 		if err := s.checkLectureEmbeddings(role); err != nil {
 			return material.LectureContent{}, err
@@ -55,34 +55,34 @@ func (s *Service) RetrieveLecture(ctx context.Context, scope material.Scope, que
 		if err != nil {
 			return material.LectureContent{}, err
 		}
-		hybrid.Vector, hybrid.Alpha = embedding, .9
+		question.Vector, question.Alpha = embedding, .9
 	}
-	cache := lectureMetadata{
+	cache := unitCache{
 		units:         make(map[material.UnitKey]vector.Hit),
 		slidePages:    make(map[material.PageKey][]vector.Hit),
 		checkedSlides: make(map[material.PageKey]bool),
 	}
-	segments := recallLane{collection: vector.LectureUnitSegments, properties: material.SegmentProperties, pipeline: segmentPipeline, summary: true}
-	slides := recallLane{collection: vector.Lectures, properties: material.SlideProperties, pipeline: lecturePipeline}
-	transcripts := recallLane{collection: vector.LectureTranscriptions, properties: material.TranscriptionProperties, pipeline: transcriptionPipeline}
-	lanes := []*recallLane{&segments, &slides}
-	if transcription != nil {
-		lanes = append(lanes, &transcripts)
+	segments := collectionSearch{collection: vector.LectureUnitSegments, properties: material.SegmentProperties, pipeline: segmentPipeline, summary: true}
+	slides := collectionSearch{collection: vector.Lectures, properties: material.SlideProperties, pipeline: lecturePipeline}
+	transcripts := collectionSearch{collection: vector.LectureTranscriptions, properties: material.TranscriptionProperties, pipeline: transcriptionPipeline}
+	searches := []*collectionSearch{&segments, &slides}
+	if anyTranscription != nil {
+		searches = append(searches, &transcripts)
 	}
-	if err := s.recallLecture(ctx, scope, now, &cache, lanes, &hybrid); err != nil {
+	if err := s.searchLectureCollections(ctx, scope, now, &cache, searches, &question); err != nil {
 		return material.LectureContent{}, err
 	}
 	ranks, _ := guard.WithContext(ctx)
-	for _, lane := range lanes {
+	for _, search := range searches {
 		ranks.Go(func() error {
-			lane.passages = s.rerankPassages(ctx, lane.pipeline, local, query, lane.passages, lane.summary)
+			search.passages = s.rerankPassages(ctx, search.pipeline, local, query, search.passages, search.summary)
 			return ctx.Err()
 		})
 	}
 	if err := ranks.Wait(); err != nil {
 		return material.LectureContent{}, err
 	}
-	extraSlides, extraTranscripts, err := s.expandLectureSegments(ctx, scope, now, &cache, segments.passages, transcription != nil)
+	extraSlides, extraTranscripts, err := s.sourcesOfSummaries(ctx, scope, now, &cache, segments.passages, anyTranscription != nil)
 	if err != nil {
 		return material.LectureContent{}, err
 	}
@@ -127,7 +127,7 @@ func (s *Service) checkLectureEmbeddings(role llm.Role) error {
 	return nil
 }
 
-type recallLane struct {
+type collectionSearch struct {
 	collection string
 	properties []string
 	pipeline   string
@@ -139,65 +139,65 @@ type recallLane struct {
 	passages   []material.Passage
 }
 
-func (s *Service) recallLecture(ctx context.Context, scope material.Scope, now time.Time, cache *lectureMetadata, lanes []*recallLane, hybrid *vector.Hybrid) error {
-	for _, lane := range lanes {
-		lane.seen = make(map[string]bool)
+func (s *Service) searchLectureCollections(ctx context.Context, scope material.Scope, now time.Time, cache *unitCache, searches []*collectionSearch, question *vector.Hybrid) error {
+	for _, search := range searches {
+		search.seen = make(map[string]bool)
 	}
 	for {
 		group, searchCtx := guard.WithContext(ctx)
-		active := false
-		for _, lane := range lanes {
-			lane.hits = nil
-			if lane.exhausted {
+		isSearching := false
+		for _, search := range searches {
+			search.hits = nil
+			if search.exhausted {
 				continue
 			}
-			active = true
+			isSearching = true
 			group.Go(func() error {
 				query := vector.Query{
-					Filter: s.scopeFilter(lane.collection, scope), Properties: lane.properties,
-					Limit: min(lectureBatch, retrievalCeiling-lane.offset), Offset: lane.offset, Hybrid: hybrid,
+					Filter: s.scopeFilter(search.collection, scope), Properties: search.properties,
+					Limit: min(passagesPerCollection, maxSearchRows-search.offset), Offset: search.offset, Hybrid: question,
 				}
-				hits, err := s.db.Search(searchCtx, lane.collection, query)
+				hits, err := s.db.Search(searchCtx, search.collection, query)
 				if err != nil {
 					return err
 				}
-				lane.offset += len(hits)
+				search.offset += len(hits)
 				for _, hit := range hits {
-					if !lane.seen[hit.ID] {
-						lane.seen[hit.ID] = true
+					if !search.seen[hit.ID] {
+						search.seen[hit.ID] = true
 						if scope.Matches(hit.Properties) {
-							lane.hits = append(lane.hits, hit)
+							search.hits = append(search.hits, hit)
 						}
 					}
 				}
-				lane.exhausted = len(hits) < query.Limit || lane.offset >= retrievalCeiling
+				search.exhausted = len(hits) < query.Limit || search.offset >= maxSearchRows
 				return nil
 			})
 		}
-		if !active {
+		if !isSearching {
 			return nil
 		}
 		if err := group.Wait(); err != nil {
 			return err
 		}
-		allKeys := make(map[material.UnitKey]bool)
-		var trans []vector.Hit
-		for _, lane := range lanes {
-			maps.Copy(allKeys, material.UnitsOf(scope.BaseURL, lane.hits))
-			if lane.collection == vector.LectureTranscriptions {
-				trans = lane.hits
+		units := make(map[material.UnitKey]bool)
+		var transcriptHits []vector.Hit
+		for _, search := range searches {
+			maps.Copy(units, material.UnitsOf(scope.BaseURL, search.hits))
+			if search.collection == vector.LectureTranscriptions {
+				transcriptHits = search.hits
 			}
 		}
-		if err := s.fillLectureMetadata(ctx, scope.BaseURL, cache, allKeys, trans); err != nil {
+		if err := s.loadUnits(ctx, scope.BaseURL, cache, units, transcriptHits); err != nil {
 			return err
 		}
-		for _, lane := range lanes {
-			for _, hit := range lane.hits {
-				if passage, ok := cache.visiblePassage(hit, lane.collection, now); ok {
-					lane.passages = append(lane.passages, passage)
+		for _, search := range searches {
+			for _, hit := range search.hits {
+				if passage, ok := cache.visiblePassage(hit, search.collection, now); ok {
+					search.passages = append(search.passages, passage)
 				}
-				if len(lane.passages) == lectureBatch {
-					lane.exhausted = true
+				if len(search.passages) == passagesPerCollection {
+					search.exhausted = true
 					break
 				}
 			}

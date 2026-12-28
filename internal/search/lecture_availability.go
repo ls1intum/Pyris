@@ -9,7 +9,7 @@ import (
 )
 
 func (s *Service) HasLectures(ctx context.Context, scope material.Scope) bool {
-	hit, err := s.firstOwned(ctx, vector.LectureUnits, scope, material.UnitKeyProperties, nil)
+	hit, err := s.firstRow(ctx, vector.LectureUnits, scope, material.UnitKeyProperties, nil)
 	if err != nil {
 		slog.WarnContext(ctx, "Lecture lookup failed; continuing without lecture retrieval", "error", err)
 		return false
@@ -18,19 +18,19 @@ func (s *Service) HasLectures(ctx context.Context, scope material.Scope) bool {
 }
 
 func (s *Service) CourseMaterialLanguage(ctx context.Context, scope material.Scope) (string, error) {
-	hit, err := s.firstOwned(ctx, vector.LectureUnits, scope, append([]string{"course_language"}, material.UnitKeyProperties...), nil)
+	hit, err := s.firstRow(ctx, vector.LectureUnits, scope, append([]string{"course_language"}, material.UnitKeyProperties...), nil)
 	if err != nil || hit == nil {
 		return "", err
 	}
 	return material.Text(hit.Properties, "course_language"), nil
 }
 
-func (s *Service) firstOwned(ctx context.Context, collection string, scope material.Scope, properties []string, accept func(vector.Hit) bool) (*vector.Hit, error) {
+func (s *Service) firstRow(ctx context.Context, collection string, scope material.Scope, properties []string, accept func(vector.Hit) bool) (*vector.Hit, error) {
 	if !scope.Valid() {
 		return nil, nil
 	}
 	query := vector.Query{Filter: s.scopeFilter(collection, scope), Properties: properties, Limit: 1}
-	for query.Offset < retrievalCeiling {
+	for query.Offset < maxSearchRows {
 		hits, err := s.db.Search(ctx, collection, query)
 		if err != nil {
 			return nil, err
@@ -44,7 +44,7 @@ func (s *Service) firstOwned(ctx context.Context, collection string, scope mater
 			break
 		}
 		query.Offset += len(hits)
-		query.Limit = min(100, retrievalCeiling-query.Offset)
+		query.Limit = min(100, maxSearchRows-query.Offset)
 	}
 	return nil, nil
 }

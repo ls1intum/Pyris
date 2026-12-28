@@ -25,11 +25,11 @@ import (
 	"github.com/ls1intum/Pyris/internal/watchdog"
 )
 
-func serve(shutdown context.Context, cfg *config.Config, addr string) error {
-	if err := api.Prepare(); err != nil {
+func serve(shutdown context.Context, cfg *config.Config, address string) error {
+	if err := api.CompileSchemas(); err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", addr)
+	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return err
 	}
@@ -55,17 +55,17 @@ func serve(shutdown context.Context, cfg *config.Config, addr string) error {
 	models := llm.New(cfg, client)
 	retrieval := search.New(cfg, db, models)
 	defer retrieval.Close()
-	app := server.New(ctx, cfg, client, tutor.New(models, retrieval), ingest.New(cfg, db, models), retrieval, db.Ready)
+	application := server.New(ctx, cfg, client, tutor.New(models, retrieval), ingest.New(cfg, db, models), retrieval, db.Ready)
 	httpServer := &http.Server{
-		Handler: app.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second,
+		Handler: application.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 
 	var background guard.WaitGroup
-	background.Go(ctx, func() { app.RunWorker(ctx, shutdown) })
-	background.Go(ctx, func() { retrieval.WarmIntent(ctx) })
+	background.Go(ctx, func() { application.RunWorker(ctx, shutdown) })
+	background.Go(ctx, func() { retrieval.WarmUp(ctx) })
 	background.Go(ctx, func() {
-		if err := db.Ensure(ctx); err != nil && ctx.Err() == nil {
+		if err := db.EnsureSchema(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("Vector index unavailable at startup, retrying on demand", "error", err)
 		}
 	})
@@ -95,15 +95,15 @@ func serve(shutdown context.Context, cfg *config.Config, addr string) error {
 	// Stop taking requests before waiting for accepted asynchronous work.
 	grace, stop := context.WithTimeout(context.Background(), 30*time.Second)
 	defer stop()
-	if e := httpServer.Shutdown(grace); e != nil {
+	if shutdownErr := httpServer.Shutdown(grace); shutdownErr != nil {
 		_ = httpServer.Close()
 	}
 	drained := make(chan struct{})
-	go func() { app.Drain(); close(drained) }()
+	go func() { application.Drain(); close(drained) }()
 	select {
 	case <-drained:
 	case <-grace.Done():
-		watchdog.NotifyRestart(ctx)
+		watchdog.NotifyOpenRuns(ctx)
 	}
 	cancel()
 	background.Wait()

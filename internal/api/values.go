@@ -1,15 +1,15 @@
 package api
 
 // Value returns the value of an optional property, or the zero value if absent.
-func Value[T any](p *T) T {
-	if p == nil {
+func Value[T any](value *T) T {
+	if value == nil {
 		var zero T
 		return zero
 	}
-	return *p
+	return *value
 }
 
-func Ptr[T any](v T) *T { return &v }
+func Ptr[T any](value T) *T { return &value }
 
 func TextOr(text *string, fallback string) string {
 	if text != nil && *text != "" {

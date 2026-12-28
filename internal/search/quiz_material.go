@@ -13,7 +13,7 @@ import (
 )
 
 // MCQMaterial fetches released slides directly, without embeddings or reranking.
-func (s *Service) MCQMaterial(ctx context.Context, scope material.Scope) (string, error) {
+func (s *Service) QuizMaterial(ctx context.Context, scope material.Scope) (string, error) {
 	if !scope.Valid() {
 		return "", nil
 	}
@@ -21,13 +21,13 @@ func (s *Service) MCQMaterial(ctx context.Context, scope material.Scope) (string
 	query := vector.Query{
 		Filter: s.scopeFilter(vector.Lectures, scope), Properties: material.SlideProperties, Limit: 100,
 	}
-	cache := lectureMetadata{units: make(map[material.UnitKey]vector.Hit)}
+	cache := unitCache{units: make(map[material.UnitKey]vector.Hit)}
 	now := time.Now()
 	var content strings.Builder
-	const chunkLimit, charLimit = 50, 40_000
-	count, filled := 0, 0
-	for query.Offset < retrievalCeiling {
-		query.Limit = min(100, retrievalCeiling-query.Offset)
+	const chunkLimit, characterLimit = 50, 40_000
+	chunkCount, characterCount := 0, 0
+	for query.Offset < maxSearchRows {
+		query.Limit = min(100, maxSearchRows-query.Offset)
 		hits, err := s.db.Search(ctx, vector.Lectures, query)
 		if err != nil {
 			return "", err
@@ -38,25 +38,25 @@ func (s *Service) MCQMaterial(ctx context.Context, scope material.Scope) (string
 				owned = append(owned, hit)
 			}
 		}
-		if err := s.fillLectureMetadata(ctx, scope.BaseURL, &cache, material.UnitsOf(scope.BaseURL, owned), nil); err != nil {
+		if err := s.loadUnits(ctx, scope.BaseURL, &cache, material.UnitsOf(scope.BaseURL, owned), nil); err != nil {
 			return "", err
 		}
 		for _, hit := range owned {
-			p, ok := cache.visiblePassage(hit, vector.Lectures, now)
+			passage, ok := cache.visiblePassage(hit, vector.Lectures, now)
 			if !ok {
 				continue
 			}
 			page := 1
-			if p.PageNumber != nil {
-				page = *p.PageNumber
+			if passage.PageNumber != nil {
+				page = *passage.PageNumber
 			}
 			fragment := fmt.Sprintf("Lecture: %s, Unit: %s, Page %d\n%s\n\n",
-				p.LectureName, p.LectureUnitName, page, p.Text)
-			fragment = pythontext.Prefix(fragment, charLimit-filled)
+				passage.LectureName, passage.LectureUnitName, page, passage.Text)
+			fragment = pythontext.Prefix(fragment, characterLimit-characterCount)
 			content.WriteString(fragment)
-			filled += utf8.RuneCountInString(fragment)
-			count++
-			if count == chunkLimit || filled == charLimit {
+			characterCount += utf8.RuneCountInString(fragment)
+			chunkCount++
+			if chunkCount == chunkLimit || characterCount == characterLimit {
 				return content.String(), nil
 			}
 		}

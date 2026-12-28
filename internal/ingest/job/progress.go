@@ -9,7 +9,7 @@ import (
 )
 
 type Progress struct {
-	Callback callback.Reporter
+	Reporter callback.Reporter
 	mu       sync.Mutex
 	usage    []llm.Usage
 }
@@ -29,12 +29,12 @@ func (p *Progress) Usage() []llm.Usage {
 	return slices.Clone(p.usage)
 }
 
-func (p *Progress) Stage(name string, progress, total int) {
-	p.Callback.Progress(callback.Fields{
-		"stageName": name, "stageProgress": progress, "stageTotal": total,
+func (p *Progress) ReportStageProgress(name string, done, total int) {
+	p.Reporter.Progress(callback.Fields{
+		"stageName": name, "stageProgress": done, "stageTotal": total,
 	})
 }
 
-func (p *Progress) Phase(name string) {
-	p.Callback.Progress(callback.Fields{"stageName": name, "stageProgress": nil, "stageTotal": nil})
+func (p *Progress) ReportStage(name string) {
+	p.Reporter.Progress(callback.Fields{"stageName": name, "stageProgress": nil, "stageTotal": nil})
 }

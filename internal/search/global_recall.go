@@ -12,78 +12,78 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-const globalLaneDepth = 25
+const globalRowsPerCollection = 25
 
-var lowInfo = regexp.MustCompile(`(?i)^(?:there is no content|no spoken content|solely of repeated|single (?:word|phrase|character|letter)\s*:)`)
+var uselessSummary = regexp.MustCompile(`(?i)^(?:there is no content|no spoken content|solely of repeated|single (?:word|phrase|character|letter)\s*:)`)
 
-func (s *Service) recallVisible(ctx context.Context, q globalQuery, hybrid vector.Hybrid) ([]searchCandidate, error) {
-	depth := max(q.limit, globalLaneDepth)
-	cut := q.forAnswer
-	allowed, excluded := intSet(q.policy.allowed), intSet(q.policy.excluded)
+func (s *Service) findVisibleCandidates(ctx context.Context, query globalQuery, hybrid vector.Hybrid) ([]searchCandidate, error) {
+	depth := max(query.limit, globalRowsPerCollection)
+	useAutocut := query.forAnswer
+	allowed, excluded := setOf(query.policy.allowedCourses), setOf(query.policy.excludedCourses)
 	for {
-		segments, transcripts, err := s.hybridLanes(ctx, q.policy, &hybrid, depth, cut)
+		segments, transcripts, err := s.searchGlobalCollections(ctx, query.policy, &hybrid, depth, useAutocut)
 		if err != nil {
 			return nil, err
 		}
-		segmentsExhausted := !cut && len(segments) < depth
-		transcriptsExhausted := !cut && len(transcripts) < depth
-		segments = ownedGlobalHits(segments, q.policy, allowed, excluded)
-		transcripts = ownedGlobalHits(transcripts, q.policy, allowed, excluded)
-		mapped, err := s.mapGlobalHits(ctx, q.policy, segments, transcripts)
+		segmentsExhausted := !useAutocut && len(segments) < depth
+		transcriptsExhausted := !useAutocut && len(transcripts) < depth
+		segments = permittedHits(segments, query.policy, allowed, excluded)
+		transcripts = permittedHits(transcripts, query.policy, allowed, excluded)
+		candidates, err := s.candidatesFromHits(ctx, query.policy, segments, transcripts)
 		if err != nil {
 			return nil, err
 		}
-		deduped := dedupeSnippets(mapped)
-		slides, videos := 0, 0
-		for _, candidate := range deduped {
+		distinct := dropDuplicateSnippets(candidates)
+		slideCount, videoCount := 0, 0
+		for _, candidate := range distinct {
 			if candidate.lecture.LectureUnit.SourceType == "lecture_unit_video" {
-				videos++
+				videoCount++
 			} else {
-				slides++
+				slideCount++
 			}
 		}
-		if len(deduped) >= q.limit && (segmentsExhausted || slides >= q.limit) &&
-			(transcriptsExhausted || videos >= q.limit) {
-			return deduped, nil
+		if len(distinct) >= query.limit && (segmentsExhausted || slideCount >= query.limit) &&
+			(transcriptsExhausted || videoCount >= query.limit) {
+			return distinct, nil
 		}
-		if cut {
+		if useAutocut {
 			// A short autocut result is not proof the lane is exhausted.
-			cut = false
+			useAutocut = false
 			continue
 		}
 		if segmentsExhausted && transcriptsExhausted || depth >= s.cfg.GlobalSearchLaneDepthMax {
-			return deduped, nil
+			return distinct, nil
 		}
 		depth = min(depth*2, s.cfg.GlobalSearchLaneDepthMax)
 	}
 }
 
-func (s *Service) hybridLanes(ctx context.Context, p visibilityPolicy, hybrid *vector.Hybrid, depth int, cut bool) ([]vector.Hit, []vector.Hit, error) {
+func (s *Service) searchGlobalCollections(ctx context.Context, policy visibilityPolicy, hybrid *vector.Hybrid, depth int, useAutocut bool) ([]vector.Hit, []vector.Hit, error) {
 	var courseFilter vector.Filter
-	if len(p.allowed) > 0 {
-		courseFilter = vector.ContainsAny("course_id", p.allowed)
+	if len(policy.allowedCourses) > 0 {
+		courseFilter = vector.ContainsAny("course_id", policy.allowedCourses)
 	}
-	if len(p.excluded) > 0 {
-		courseFilter = vector.And(courseFilter, vector.ContainsNone("course_id", p.excluded))
+	if len(policy.excludedCourses) > 0 {
+		courseFilter = vector.And(courseFilter, vector.ContainsNone("course_id", policy.excludedCourses))
 	}
-	auto := 0
-	if cut {
-		auto = 2
+	autocut := 0
+	if useAutocut {
+		autocut = 2
 	}
 	group, searchCtx := guard.WithContext(ctx)
 	var segments, transcripts []vector.Hit
 	group.Go(func() error {
 		rows, err := s.db.Search(searchCtx, vector.LectureUnitSegments, vector.Query{
-			Filter:     vector.And(s.db.InstanceFilter(vector.LectureUnitSegments, p.baseURL), courseFilter),
-			Properties: material.SegmentProperties, Limit: depth, Autocut: auto, Hybrid: hybrid,
+			Filter:     vector.And(s.db.InstanceFilter(vector.LectureUnitSegments, policy.baseURL), courseFilter),
+			Properties: material.SegmentProperties, Limit: depth, Autocut: autocut, Hybrid: hybrid,
 		})
 		segments = rows
 		return err
 	})
 	group.Go(func() error {
 		rows, err := s.db.Search(searchCtx, vector.LectureTranscriptions, vector.Query{
-			Filter:     vector.And(s.db.InstanceFilter(vector.LectureTranscriptions, p.baseURL), courseFilter, vector.Equal("page_number", -1)),
-			Properties: material.TranscriptionProperties, Limit: depth, Autocut: auto, Hybrid: hybrid,
+			Filter:     vector.And(s.db.InstanceFilter(vector.LectureTranscriptions, policy.baseURL), courseFilter, vector.Equal("page_number", -1)),
+			Properties: material.TranscriptionProperties, Limit: depth, Autocut: autocut, Hybrid: hybrid,
 		})
 		transcripts = rows
 		return err
@@ -92,48 +92,48 @@ func (s *Service) hybridLanes(ctx context.Context, p visibilityPolicy, hybrid *v
 	return segments, transcripts, err
 }
 
-func ownedGlobalHits(hits []vector.Hit, p visibilityPolicy, allowed, excluded map[int]bool) []vector.Hit {
-	owned := hits[:0]
+func permittedHits(hits []vector.Hit, policy visibilityPolicy, allowed, excluded map[int]bool) []vector.Hit {
+	permitted := hits[:0]
 	for _, hit := range hits {
-		if key, ok := material.UnitOf(hit); ok && key.BaseURL == p.baseURL &&
-			(p.allowed == nil || allowed[key.CourseID]) && !excluded[key.CourseID] {
-			owned = append(owned, hit)
+		if key, ok := material.UnitOf(hit); ok && key.BaseURL == policy.baseURL &&
+			(policy.allowedCourses == nil || allowed[key.CourseID]) && !excluded[key.CourseID] {
+			permitted = append(permitted, hit)
 		}
 	}
-	return owned
+	return permitted
 }
 
-func (s *Service) mapGlobalHits(ctx context.Context, p visibilityPolicy, segments, transcripts []vector.Hit) ([]searchCandidate, error) {
-	allUnits := material.UnitsOf(p.baseURL, segments, transcripts)
+func (s *Service) candidatesFromHits(ctx context.Context, policy visibilityPolicy, segments, transcripts []vector.Hit) ([]searchCandidate, error) {
+	allUnits := material.UnitsOf(policy.baseURL, segments, transcripts)
 	pages := make(map[material.PageKey]bool)
 	for _, hit := range segments {
 		key, ok := material.UnitOf(hit)
 		page := material.DisplayPage(hit.Properties)
-		if ok && key.BaseURL == p.baseURL && page != nil && *page > 0 {
+		if ok && key.BaseURL == policy.baseURL && page != nil && *page > 0 {
 			pages[material.PageKey{Unit: key, Page: *page}] = true
 		}
 	}
 	group, fetchCtx := guard.WithContext(ctx)
 	var units map[material.UnitKey]vector.Hit
-	var syncHits []vector.Hit
+	var spokenHits []vector.Hit
 	var slides map[material.PageKey][]vector.Hit
 	group.Go(func() error {
-		rows, err := s.unitMetadata(fetchCtx, p.baseURL, allUnits, material.UnitLabelProperties)
+		rows, err := s.unitRowsByKey(fetchCtx, policy.baseURL, allUnits, material.UnitLabelProperties)
 		units = rows
 		return err
 	})
 	if len(pages) != 0 {
-		syncUnits, numbers := material.UnitsAndPages(pages)
+		unitsWithSlides, numbers := material.UnitsAndPages(pages)
 		group.Go(func() error {
 			rows, err := s.db.Search(fetchCtx, vector.LectureTranscriptions, vector.Query{
-				Filter:     vector.And(s.keysFilter(vector.LectureTranscriptions, p.baseURL, syncUnits), vector.ContainsAny("page_number", numbers)),
-				Properties: append([]string{"page_number", "segment_start_time"}, material.UnitKeyProperties...), Limit: retrievalCeiling,
+				Filter:     vector.And(s.unitsFilter(vector.LectureTranscriptions, policy.baseURL, unitsWithSlides), vector.ContainsAny("page_number", numbers)),
+				Properties: append([]string{"page_number", "segment_start_time"}, material.UnitKeyProperties...), Limit: maxSearchRows,
 			})
-			syncHits = rows
+			spokenHits = rows
 			return err
 		})
 		group.Go(func() error {
-			rows, err := s.slidesByDisplayPage(fetchCtx, p.baseURL, pages)
+			rows, err := s.slidesByDisplayPage(fetchCtx, policy.baseURL, pages)
 			slides = rows
 			return err
 		})
@@ -141,31 +141,31 @@ func (s *Service) mapGlobalHits(ctx context.Context, p visibilityPolicy, segment
 	if err := group.Wait(); err != nil {
 		return nil, err
 	}
-	startByDisplay := make(map[material.PageKey]float64)
-	for _, hit := range syncHits {
-		key, owned := material.UnitOf(hit)
+	startTimes := make(map[material.PageKey]float64)
+	for _, hit := range spokenHits {
+		key, hasUnit := material.UnitOf(hit)
 		page := material.Number(hit.Properties, "page_number")
 		start, hasStart := hit.Properties["segment_start_time"].(float64)
-		if !owned || page == nil || !hasStart {
+		if !hasUnit || page == nil || !hasStart {
 			continue
 		}
 		position := material.PageKey{Unit: key, Page: *page}
 		unit, exists := units[key]
-		if !pages[position] || !exists || !material.TranscriptionVisible(hit, unit, slides[position], p.now) {
+		if !pages[position] || !exists || !material.TranscriptionVisible(hit, unit, slides[position], policy.now) {
 			continue
 		}
-		if previous, found := startByDisplay[position]; !found || start < previous {
-			startByDisplay[position] = start
+		if previous, found := startTimes[position]; !found || start < previous {
+			startTimes[position] = start
 		}
 	}
-	mapped := make([]searchCandidate, 0, len(segments)+len(transcripts))
+	candidates := make([]searchCandidate, 0, len(segments)+len(transcripts))
 	for _, hit := range segments {
 		key, _ := material.UnitOf(hit)
 		unit, found := units[key]
 		page := material.Number(hit.Properties, "page_number")
 		snippet := material.Text(hit.Properties, "segment_summary")
-		if !found || !p.permitsRelease(unit, key) || !material.SlideVisible(hit, p.now) ||
-			page == nil || *page < 0 || !usableSnippet(snippet) {
+		if !found || !policy.permitsUnit(unit, key) || !material.SlideVisible(hit, policy.now) ||
+			page == nil || *page < 0 || !isUsableSnippet(snippet) {
 			continue
 		}
 		location := api.LectureUnitInfo{
@@ -173,13 +173,13 @@ func (s *Service) mapGlobalHits(ctx context.Context, p visibilityPolicy, segment
 			QueryParams: map[string]any{"unit": key.LectureUnitID, "page": *page},
 		}
 		if display := material.DisplayPage(hit.Properties); display != nil {
-			if start, ok := startByDisplay[material.PageKey{Unit: key, Page: *display}]; ok {
+			if start, ok := startTimes[material.PageKey{Unit: key, Page: *display}]; ok {
 				location.SourceType = "lecture_unit_slide_video"
 				location.QueryParams["timestamp"] = start
-				location.DisplayMeta = api.Ptr(fmt.Sprintf("p. %d · %s", *page, videoPosition(start)))
+				location.DisplayMeta = api.Ptr(fmt.Sprintf("p. %d · %s", *page, formatVideoPosition(start)))
 			}
 		}
-		mapped = append(mapped, searchCandidate{score: hit.Score, unit: key, lecture: materialResult(key, unit, location, snippet)})
+		candidates = append(candidates, searchCandidate{score: hit.Score, unit: key, lecture: lectureResult(key, unit, location, snippet)})
 	}
 	for _, hit := range transcripts {
 		key, _ := material.UnitOf(hit)
@@ -190,20 +190,20 @@ func (s *Service) mapGlobalHits(ctx context.Context, p visibilityPolicy, segment
 		if snippet == "" {
 			snippet = material.Text(hit.Properties, "segment_text")
 		}
-		if !found || !p.permitsRelease(unit, key) || !hasStart || page == nil || *page != -1 || !usableSnippet(snippet) {
+		if !found || !policy.permitsUnit(unit, key) || !hasStart || page == nil || *page != -1 || !isUsableSnippet(snippet) {
 			continue
 		}
 		location := api.LectureUnitInfo{
-			SourceType: "lecture_unit_video", PageNumber: -1, DisplayMeta: api.Ptr(videoPosition(start)),
+			SourceType: "lecture_unit_video", PageNumber: -1, DisplayMeta: api.Ptr(formatVideoPosition(start)),
 			QueryParams: map[string]any{"unit": key.LectureUnitID, "timestamp": start},
 		}
-		mapped = append(mapped, searchCandidate{score: hit.Score, unit: key, lecture: materialResult(key, unit, location, snippet)})
+		candidates = append(candidates, searchCandidate{score: hit.Score, unit: key, lecture: lectureResult(key, unit, location, snippet)})
 	}
-	sortCandidates(mapped)
-	return mapped, nil
+	sortCandidates(candidates)
+	return candidates, nil
 }
 
-func materialResult(key material.UnitKey, unit vector.Hit, location api.LectureUnitInfo, snippet string) *api.LectureSearchResultDTO {
+func lectureResult(key material.UnitKey, unit vector.Hit, location api.LectureUnitInfo, snippet string) *api.LectureSearchResultDTO {
 	metadata := unit.Properties
 	lectureName := material.Text(metadata, "lecture_name")
 	unitName, hasUnitName := metadata["lecture_unit_name"].(string)
@@ -221,11 +221,11 @@ func materialResult(key material.UnitKey, unit vector.Hit, location api.LectureU
 	}
 }
 
-func usableSnippet(snippet string) bool {
+func isUsableSnippet(snippet string) bool {
 	snippet = strings.TrimSpace(snippet)
-	return snippet != "" && !lowInfo.MatchString(snippet)
+	return snippet != "" && !uselessSummary.MatchString(snippet)
 }
 
-func videoPosition(seconds float64) string {
+func formatVideoPosition(seconds float64) string {
 	return fmt.Sprintf("%d:%02d", int(seconds)/60, int(seconds)%60)
 }

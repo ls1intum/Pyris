@@ -16,8 +16,8 @@ func TestTranscriptTimingFromInterleavedSlides(t *testing.T) {
 		{SlideNumber: api.Ptr(4), StartTime: 10, EndTime: 12, Text: strings.Repeat("界", 625)},
 	}
 	groups := GroupBySlide(&api.TranscriptionDTO{Segments: &input})
-	svc := &Preparer{}
-	chunks, err := svc.splitTranscript(t.Context(), llm.Role{}, groups[0])
+	preparer := &Preparer{}
+	chunks, err := preparer.splitByTopic(t.Context(), llm.Role{}, groups[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,11 +40,11 @@ func TestTranscriptRequiresAllContentWithinPage(t *testing.T) {
 		{Properties: map[string]any{"ingestion_run_id": "run", "page_number": 1, "content_fingerprint": stamp,
 			"segment_start_time": 3.0, "segment_end_time": 4.0, "segment_text": "Second part"}},
 	}
-	if !Complete(rows, groups, &stamp) || Complete(rows[:1], groups, &stamp) {
+	if !IsComplete(rows, groups, &stamp) || IsComplete(rows[:1], groups, &stamp) {
 		t.Fatal("only a complete transcript may be reused")
 	}
 	rows[0].Properties["ingestion_run_id"] = "different run"
-	if Complete(rows, groups, &stamp) {
+	if IsComplete(rows, groups, &stamp) {
 		t.Fatal("mixed transcript generations cannot be reused")
 	}
 }
@@ -65,13 +65,13 @@ func TestStampedTranscriptIgnoresInexactTimes(t *testing.T) {
 		return hits
 	}
 	stamp := api.Ptr("v1")
-	if !Complete(rows("v1", "Second part.", "First part."), groups, stamp) {
+	if !IsComplete(rows("v1", "Second part.", "First part."), groups, stamp) {
 		t.Error("a transcript from the Python service is processed again")
 	}
-	if Complete(rows("v1", "First part."), groups, stamp) {
+	if IsComplete(rows("v1", "First part."), groups, stamp) {
 		t.Error("an incomplete transcript is accepted")
 	}
-	if Complete(rows(nil, "First part. Second part."), groups, stamp) {
+	if IsComplete(rows(nil, "First part. Second part."), groups, stamp) {
 		t.Error("unstamped rows with other times are accepted")
 	}
 }

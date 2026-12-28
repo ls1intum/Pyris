@@ -65,8 +65,8 @@ func renderEntityCard(candidate api.EntityCandidateDTO) string {
 	if title != "" {
 		head += ": " + pythontext.Repr(title)
 	}
-	if ext := api.Value(candidate.ExerciseType); kind == "exercise" && ext != "" {
-		head = fmt.Sprintf("%s exercise: %s", capitalize(ext), pythontext.Repr(title))
+	if exerciseType := api.Value(candidate.ExerciseType); kind == "exercise" && exerciseType != "" {
+		head = fmt.Sprintf("%s exercise: %s", capitalize(exerciseType), pythontext.Repr(title))
 	}
 	if course := api.Value(candidate.CourseName); course != "" && kind != "course" {
 		head += " in course " + pythontext.Repr(strings.TrimSpace(course))
@@ -122,11 +122,11 @@ func renderEntityCard(candidate api.EntityCandidateDTO) string {
 	if description := strings.TrimSpace(passage); description != "" {
 		parts = append(parts, pythontext.Prefix(description, 800))
 	} else if kind == "lecture" || kind == "lecture_unit" || kind == "exercise" {
-		noun := "lecture"
+		container := "lecture"
 		if kind == "exercise" {
-			noun = "exercise"
+			container = "exercise"
 		}
-		parts = append(parts, "The course materials in this "+noun+" cover the topic named in its title.")
+		parts = append(parts, "The course materials in this "+container+" cover the topic named in its title.")
 	}
 	return strings.Join(parts, "\n")
 }
@@ -135,6 +135,6 @@ func capitalize(value string) string {
 	if value == "" {
 		return ""
 	}
-	first, n := utf8.DecodeRuneInString(value)
-	return string(unicode.ToTitle(first)) + strings.ToLower(value[n:])
+	first, size := utf8.DecodeRuneInString(value)
+	return string(unicode.ToTitle(first)) + strings.ToLower(value[size:])
 }

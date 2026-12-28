@@ -35,15 +35,15 @@ type Hit struct {
 }
 
 func (c *Client) Search(ctx context.Context, collection string, query Query) ([]Hit, error) {
-	if err := c.Ensure(ctx); err != nil {
+	if err := c.EnsureSchema(ctx); err != nil {
 		return nil, err
 	}
 	return c.search(ctx, collection, query, "")
 }
 
 func (c *Client) search(ctx context.Context, collection string, query Query, after string) ([]Hit, error) {
-	if c.rpcErr != nil {
-		return nil, c.rpcErr
+	if c.rpcError != nil {
+		return nil, c.rpcError
 	}
 	request := &weaviate.SearchRequest{
 		Collection:  collection,
@@ -58,22 +58,22 @@ func (c *Client) search(ctx context.Context, collection string, query Query, aft
 		},
 		Metadata: &weaviate.MetadataRequest{Uuid: true, Score: query.Hybrid != nil},
 	}
-	if h := query.Hybrid; h != nil {
-		alpha := float32(h.Alpha)
+	if hybrid := query.Hybrid; hybrid != nil {
+		alpha := float32(hybrid.Alpha)
 		request.HybridSearch = &weaviate.Hybrid{
-			Query:         h.Query,
-			Properties:    h.Properties,
+			Query:         hybrid.Query,
+			Properties:    hybrid.Properties,
 			AlphaParam:    &alpha,
 			UseAlphaParam: true,
 			FusionType:    weaviate.Hybrid_FUSION_TYPE_RELATIVE_SCORE,
 		}
-		if len(h.Vector) != 0 {
-			data := make([]byte, len(h.Vector)*4)
-			for i, value := range h.Vector {
-				binary.LittleEndian.PutUint32(data[i*4:], math.Float32bits(value))
+		if len(hybrid.Vector) != 0 {
+			encoded := make([]byte, len(hybrid.Vector)*4)
+			for i, value := range hybrid.Vector {
+				binary.LittleEndian.PutUint32(encoded[i*4:], math.Float32bits(value))
 			}
 			request.HybridSearch.Vectors = []*weaviate.Vectors{
-				{Type: weaviate.Vectors_VECTOR_TYPE_SINGLE_FP32, VectorBytes: data},
+				{Type: weaviate.Vectors_VECTOR_TYPE_SINGLE_FP32, VectorBytes: encoded},
 			}
 		}
 	}
@@ -91,10 +91,10 @@ func (c *Client) search(ctx context.Context, collection string, query Query, aft
 	if after == "" && err != nil && strings.Contains(status.Convert(err).Message(), "could not find class "+collection+" in schema") {
 		// If Weaviate was replaced while Pyris kept running, recover the
 		// missing collections so Artemis can upload its data again.
-		c.schemasMu.Lock()
+		c.schemaMu.Lock()
 		c.schemaReady = false
-		c.schemasMu.Unlock()
-		if err = c.Ensure(ctx); err == nil {
+		c.schemaMu.Unlock()
+		if err = c.EnsureSchema(ctx); err == nil {
 			err = search()
 		}
 	}
@@ -104,30 +104,30 @@ func (c *Client) search(ctx context.Context, collection string, query Query, aft
 
 	hits := make([]Hit, 0, len(reply.GetResults()))
 	for _, result := range reply.GetResults() {
-		meta := result.GetMetadata()
-		id := meta.GetId()
+		metadata := result.GetMetadata()
+		id := metadata.GetId()
 		if id == "" {
-			parsed, err := uuid.FromBytes(meta.GetIdAsBytes())
+			parsed, err := uuid.FromBytes(metadata.GetIdAsBytes())
 			if err != nil {
 				return nil, fmt.Errorf("invalid UUID in %s search: %w", collection, err)
 			}
 			id = parsed.String()
 		}
-		props := result.GetProperties().GetNonRefProps().GetFields()
-		properties := make(map[string]any, len(props))
-		for name, prop := range props {
-			properties[name] = scalar(prop)
+		stored := result.GetProperties().GetNonRefProps().GetFields()
+		properties := make(map[string]any, len(stored))
+		for name, storedValue := range stored {
+			properties[name] = scalarValue(storedValue)
 		}
-		hits = append(hits, Hit{ID: id, Score: float64(meta.GetScore()), Properties: properties})
+		hits = append(hits, Hit{ID: id, Score: float64(metadata.GetScore()), Properties: properties})
 	}
 	return hits, nil
 }
 
 // GroupInts lists distinct values of an integer property. Counts from grouped
 // aggregations are approximate in Weaviate, so callers fetch rows for counting.
-func (c *Client) GroupInts(ctx context.Context, collection, property string, filter Filter, limit int) ([]int, error) {
-	if c.rpcErr != nil {
-		return nil, c.rpcErr
+func (c *Client) DistinctInts(ctx context.Context, collection, property string, filter Filter, limit int) ([]int, error) {
+	if c.rpcError != nil {
+		return nil, c.rpcError
 	}
 	maximum := uint32(limit)
 	request := &weaviate.AggregateRequest{

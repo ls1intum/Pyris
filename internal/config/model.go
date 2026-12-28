@@ -54,23 +54,23 @@ type Model struct {
 	LongContextOutputCostMultiplier float64        `yaml:"long_context_output_cost_multiplier"`
 	InputRate                       float64        `yaml:"cost_per_million_input_token"`
 	OutputRate                      float64        `yaml:"cost_per_million_output_token"`
-	CachedRate                      *float64       `yaml:"cost_per_million_cached_input_token"`
-	WriteRate                       *float64       `yaml:"cost_per_million_cache_write_input_token"`
-	InputUSD                        *float64       `yaml:"cost_per_million_input_token_usd"`
-	OutputUSD                       *float64       `yaml:"cost_per_million_output_token_usd"`
-	CachedUSD                       *float64       `yaml:"cost_per_million_cached_input_token_usd"`
-	WriteUSD                        *float64       `yaml:"cost_per_million_cache_write_input_token_usd"`
+	CachedInputRate                 *float64       `yaml:"cost_per_million_cached_input_token"`
+	CacheWriteRate                  *float64       `yaml:"cost_per_million_cache_write_input_token"`
+	InputRateUSD                    *float64       `yaml:"cost_per_million_input_token_usd"`
+	OutputRateUSD                   *float64       `yaml:"cost_per_million_output_token_usd"`
+	CachedInputRateUSD              *float64       `yaml:"cost_per_million_cached_input_token_usd"`
+	CacheWriteRateUSD               *float64       `yaml:"cost_per_million_cache_write_input_token_usd"`
 	RequestRate                     *float64       `yaml:"cost_per_1k_requests"`
 }
 
-func (m *Model) UnmarshalYAML(n *yaml.Node) error {
+func (m *Model) UnmarshalYAML(node *yaml.Node) error {
 	var defaults struct {
 		OllamaStrict bool    `yaml:"effective_strict_tools"`
 		Key          *string `yaml:"api_key"`
 		Type         string  `yaml:"type"`
 		Responses    bool    `yaml:"use_responses_api"`
 	}
-	if err := n.Decode(&defaults); err != nil {
+	if err := node.Decode(&defaults); err != nil {
 		return err
 	}
 	*m = Model{apiKeyProvided: defaults.Key != nil, RequestTimeoutSeconds: 300, RequestTimeout: 10, RerankPath: "/rerank", SupportsTemperature: true,
@@ -88,16 +88,16 @@ func (m *Model) UnmarshalYAML(n *yaml.Node) error {
 		m.AzureDeployment = "whisper"
 	}
 	type plain Model
-	if err := n.Decode((*plain)(m)); err != nil {
+	if err := node.Decode((*plain)(m)); err != nil {
 		return err
 	}
-	if value, ok := booleanWord(fmt.Sprint(m.Think)); ok {
+	if value, ok := parseBoolean(fmt.Sprint(m.Think)); ok {
 		m.Think = value
 	}
 	return nil
 }
 
-var Efforts = []string{"none", "minimal", "low", "medium", "high", "xhigh"}
+var ReasoningEfforts = []string{"none", "minimal", "low", "medium", "high", "xhigh"}
 
 func (m Model) validate() error {
 	if m.ID == "" || m.Model == "" {
@@ -131,13 +131,13 @@ func (m Model) validate() error {
 		if m.Type == "cohere_azure" && m.RequestRate == nil {
 			return errors.New("missing cost_per_1k_requests")
 		}
-		if (m.Type == "cohere_azure" || m.Type == "vllm_rerank") && !validSeconds(m.RequestTimeout) {
+		if (m.Type == "cohere_azure" || m.Type == "vllm_rerank") && !isPositiveDuration(m.RequestTimeout) {
 			return errors.New("request_timeout must be positive")
 		}
 	default:
 		return errors.New("unknown model type")
 	}
-	if !validSeconds(m.RequestTimeoutSeconds) {
+	if !isPositiveDuration(m.RequestTimeoutSeconds) {
 		return errors.New("request_timeout_seconds must be positive")
 	}
 	if m.Type != "openai_chat" && m.Type != "azure_chat" {
@@ -156,11 +156,11 @@ func (m Model) validate() error {
 		return errors.New("empty reasoning_effort_values")
 	}
 	for _, effort := range m.ReasoningEffortValues {
-		if !slices.Contains(Efforts, effort) {
+		if !slices.Contains(ReasoningEfforts, effort) {
 			return errors.New("invalid reasoning_effort_values")
 		}
 	}
-	if m.ReasoningEffort != "" && (!slices.Contains(Efforts, m.ReasoningEffort) || m.ReasoningEffortValues != nil && !slices.Contains(m.ReasoningEffortValues, m.ReasoningEffort)) {
+	if m.ReasoningEffort != "" && (!slices.Contains(ReasoningEfforts, m.ReasoningEffort) || m.ReasoningEffortValues != nil && !slices.Contains(m.ReasoningEffortValues, m.ReasoningEffort)) {
 		return errors.New("invalid reasoning_effort")
 	}
 	return nil

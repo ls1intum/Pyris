@@ -15,7 +15,7 @@ type Store struct {
 	Config *config.Config
 }
 
-func (s Store) CheckIndexed(ctx context.Context, collection string, key Owner, objects []vector.Object) error {
+func (s Store) CheckIndexed(ctx context.Context, collection string, owner Owner, objects []vector.Object) error {
 	const batch = 250
 	for start := 0; start < len(objects); start += batch {
 		written := objects[start:min(len(objects), start+batch)]
@@ -28,7 +28,7 @@ func (s Store) CheckIndexed(ctx context.Context, collection string, key Owner, o
 			}
 		}
 		hits, err := s.DB.Search(ctx, collection, vector.Query{
-			Filter:     vector.And(s.OwnerFilter(collection, key), vector.IDIn(ObjectIDs(written))),
+			Filter:     vector.And(s.OwnerFilter(collection, owner), vector.IDIn(ObjectIDs(written))),
 			Limit:      len(written),
 			Properties: slices.Sorted(maps.Keys(fields)),
 		})
@@ -53,21 +53,21 @@ func (s Store) CheckIndexed(ctx context.Context, collection string, key Owner, o
 	return nil
 }
 
-func (s Store) AllOwned(ctx context.Context, collection string, key Owner, extra vector.Filter, properties []string) ([]vector.Hit, error) {
-	rows, capped, err := s.Owned(ctx, collection, key, extra, s.RowLimit(), properties...)
+func (s Store) AllOwned(ctx context.Context, collection string, owner Owner, condition vector.Filter, properties []string) ([]vector.Hit, error) {
+	rows, capped, err := s.Owned(ctx, collection, owner, condition, s.RowLimit(), properties...)
 	if err == nil && capped {
 		err = fmt.Errorf("%s mutation reached the unit row limit", collection)
 	}
 	return rows, err
 }
 
-func (s Store) OwnerFilter(collection string, key Owner) vector.Filter {
-	return vector.And(key.Filter(), s.DB.InstanceFilter(collection, key.BaseURL))
+func (s Store) OwnerFilter(collection string, owner Owner) vector.Filter {
+	return vector.And(owner.Filter(), s.DB.InstanceFilter(collection, owner.BaseURL))
 }
 
-func (s Store) Owned(ctx context.Context, collection string, key Owner, extra vector.Filter, limit int, properties ...string) ([]vector.Hit, bool, error) {
+func (s Store) Owned(ctx context.Context, collection string, owner Owner, condition vector.Filter, limit int, properties ...string) ([]vector.Hit, bool, error) {
 	properties = append(slices.Clone(properties), "base_url")
-	return s.Matching(ctx, collection, key.BaseURL, vector.And(s.OwnerFilter(collection, key), extra), limit, properties)
+	return s.Matching(ctx, collection, owner.BaseURL, vector.And(s.OwnerFilter(collection, owner), condition), limit, properties)
 }
 
 func (s Store) Matching(ctx context.Context, collection, baseURL string, filter vector.Filter, limit int, properties []string) ([]vector.Hit, bool, error) {
@@ -79,36 +79,36 @@ func (s Store) Matching(ctx context.Context, collection, baseURL string, filter 
 	owned := slices.DeleteFunc(rows, func(row vector.Hit) bool {
 		return row.Properties["base_url"] != baseURL
 	})
-	confirmed, err := s.DB.Confirm(ctx, collection, owned, s.Config.LectureIngestion.CensusConfirmConcurrency)
+	confirmed, err := s.DB.ConfirmStored(ctx, collection, owned, s.Config.LectureIngestion.CensusConfirmConcurrency)
 	return confirmed, capped, err
 }
 
-func (s Store) Purge(ctx context.Context, collection string, key Owner, keep []string) error {
-	filter := vector.And(key.Filter(), vector.Equal("base_url_exact", key.BaseURL))
-	if !s.DB.InstanceExact(collection) {
+func (s Store) Purge(ctx context.Context, collection string, owner Owner, keep []string) error {
+	filter := vector.And(owner.Filter(), vector.Equal("base_url_exact", owner.BaseURL))
+	if !s.DB.HasExactBaseURLs(collection) {
 		// Word tokenization matches some other Artemis instance URLs. Even
 		// while migrating, only delete UUIDs with the requested raw base URL.
-		rows, capped, err := s.Owned(ctx, collection, key, vector.Filter{}, s.RowLimit())
+		rows, capped, err := s.Owned(ctx, collection, owner, vector.Filter{}, s.RowLimit())
 		if err != nil {
 			return err
 		}
 		if capped {
 			return fmt.Errorf("%s purge hit the unit row limit", collection)
 		}
-		ids := make([]string, 0, len(rows))
+		staleIDs := make([]string, 0, len(rows))
 		keepIDs := make(map[string]bool, len(keep))
 		for _, id := range keep {
 			keepIDs[id] = true
 		}
 		for _, row := range rows {
 			if !keepIDs[row.ID] {
-				ids = append(ids, row.ID)
+				staleIDs = append(staleIDs, row.ID)
 			}
 		}
-		if len(ids) == 0 {
+		if len(staleIDs) == 0 {
 			return nil
 		}
-		filter = vector.And(key.Filter(), vector.IDIn(ids))
+		filter = vector.And(owner.Filter(), vector.IDIn(staleIDs))
 	} else if len(keep) > 0 {
 		filter = vector.And(filter, vector.IDNotIn(keep))
 	}
@@ -127,11 +127,11 @@ func (s Store) WriteConfirmed(ctx context.Context, collection string, objects []
 	if err := s.DB.Write(ctx, collection, objects); err != nil {
 		return err
 	}
-	ids := make([]vector.Hit, len(objects))
+	written := make([]vector.Hit, len(objects))
 	for i, object := range objects {
-		ids[i].ID = object.ID
+		written[i].ID = object.ID
 	}
-	confirmed, err := s.DB.Confirm(ctx, collection, ids, s.Config.LectureIngestion.CensusConfirmConcurrency)
+	confirmed, err := s.DB.ConfirmStored(ctx, collection, written, s.Config.LectureIngestion.CensusConfirmConcurrency)
 	if err != nil {
 		return err
 	}

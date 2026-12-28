@@ -16,12 +16,12 @@ type Replacement struct {
 	Replaced bool
 }
 
-func (p Replacement) Current() []vector.Hit {
-	if !p.Replaced {
-		return p.Stored
+func (r Replacement) Current() []vector.Hit {
+	if !r.Replaced {
+		return r.Stored
 	}
-	rows := make([]vector.Hit, len(p.Prepared))
-	for i, object := range p.Prepared {
+	rows := make([]vector.Hit, len(r.Prepared))
+	for i, object := range r.Prepared {
 		rows[i] = vector.Hit{ID: object.ID, Properties: object.Properties}
 	}
 	return rows

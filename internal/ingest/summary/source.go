@@ -18,7 +18,7 @@ func rowsByPage(rows []vector.Hit) map[int][]vector.Hit {
 	return grouped
 }
 
-func rowText(rows []vector.Hit, field string) string {
+func joinTexts(rows []vector.Hit, field string) string {
 	var result strings.Builder
 	for _, row := range rows {
 		if text, ok := row.Properties[field].(string); ok {
@@ -29,7 +29,7 @@ func rowText(rows []vector.Hit, field string) string {
 	return result.String()
 }
 
-func orderedTranscriptRows(rows []vector.Hit) {
+func sortByStartTime(rows []vector.Hit) {
 	slices.SortStableFunc(rows, func(a, b vector.Hit) int {
 		first, _ := a.Properties["segment_start_time"].(float64)
 		second, _ := b.Properties["segment_start_time"].(float64)

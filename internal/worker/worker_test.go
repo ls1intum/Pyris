@@ -22,32 +22,32 @@ import (
 
 type processorFunc func(context.Context, api.IngestionPipelineExecutionDto, callback.Reporter) (callback.Fields, error)
 
-func (fn processorFunc) Lecture(ctx context.Context, dto api.IngestionPipelineExecutionDto, cb callback.Reporter) (callback.Fields, error) {
-	return fn(ctx, dto, cb)
+func (fn processorFunc) IngestLecture(ctx context.Context, request api.IngestionPipelineExecutionDto, reporter callback.Reporter) (callback.Fields, error) {
+	return fn(ctx, request, reporter)
 }
 
-func testWorker(t *testing.T, fn processorFunc) *Worker {
+func testWorker(t *testing.T, process processorFunc) *Worker {
 	t.Helper()
 	t.Setenv("APPLICATION_YML_PATH", "../../integration/application.yml")
 	t.Setenv("LLM_CONFIG_PATH", "../../integration/models.yml")
-	cfg, err := config.Load()
+	settings, err := config.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.IngestionWorker.AllowedUpstreamHosts = []string{"127.0.0.1"}
-	cfg.IngestionWorker.PollIntervalSeconds = .02
-	cfg.IngestionWorker.HeartbeatIntervalSeconds = .01
-	return New(cfg.IngestionWorker, "boot", cfg.Registry(), http.DefaultClient, fn)
+	settings.IngestionWorker.AllowedUpstreamHosts = []string{"127.0.0.1"}
+	settings.IngestionWorker.PollIntervalSeconds = .02
+	settings.IngestionWorker.HeartbeatIntervalSeconds = .01
+	return New(settings.IngestionWorker, "boot", settings.CheckFeatures(), http.DefaultClient, process)
 }
 
 func rawJob(base, id string, unit int) json.RawMessage {
 	return json.RawMessage(fmt.Sprintf(`{"settings":{"artemisBaseUrl":%q,"authenticationToken":"job-token","runId":%q},"pyrisLectureUnit":{"lectureUnitId":%d,"lectureId":2,"courseId":1}}`, base, id, unit))
 }
 
-func receive[T any](t *testing.T, ch <-chan T) T {
+func receive[T any](t *testing.T, channel <-chan T) T {
 	t.Helper()
 	select {
-	case got := <-ch:
+	case got := <-channel:
 		return got
 	case <-time.After(4 * time.Second):
 		t.Fatal("worker timed out")
@@ -60,8 +60,8 @@ func TestClaimHeartbeatAndRevocation(t *testing.T) {
 	started := make(chan string, 2)
 	canceled := make(chan string, 2)
 	seenHeartbeat := make(chan struct{}, 1)
-	w := testWorker(t, func(ctx context.Context, dto api.IngestionPipelineExecutionDto, cb callback.Reporter) (callback.Fields, error) {
-		id := callback.RunID(dto.Settings)
+	worker := testWorker(t, func(ctx context.Context, request api.IngestionPipelineExecutionDto, reporter callback.Reporter) (callback.Fields, error) {
+		id := callback.RunID(request.Settings)
 		started <- id
 		<-ctx.Done()
 		canceled <- id
@@ -69,10 +69,10 @@ func TestClaimHeartbeatAndRevocation(t *testing.T) {
 	})
 	var claimed atomic.Bool
 	var revoke atomic.Bool
-	up := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	artemis := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || r.Header.Get("Authorization") != "announced" {
 			t.Error("wrong worker credentials")
-			rw.WriteHeader(403)
+			response.WriteHeader(403)
 			return
 		}
 		var payload struct {
@@ -90,9 +90,9 @@ func TestClaimHeartbeatAndRevocation(t *testing.T) {
 					t.Error("wrong free capacity")
 				}
 				base := "http://" + r.Host
-				_ = json.NewEncoder(rw).Encode(map[string]any{"jobs": []json.RawMessage{rawJob(base, "one", 3), rawJob(base, "two", 4), rawJob(base, "overflow", 5)}})
+				_ = json.NewEncoder(response).Encode(map[string]any{"jobs": []json.RawMessage{rawJob(base, "one", 3), rawJob(base, "two", 4), rawJob(base, "overflow", 5)}})
 			} else {
-				_, _ = rw.Write([]byte(`{"jobs":[]}`))
+				_, _ = response.Write([]byte(`{"jobs":[]}`))
 			}
 		case "/api/iris/internal/ingestion/worker/heartbeat":
 			if !reflect.DeepEqual(payload.ActiveJobTokens, payload.ActiveRunIDs) {
@@ -105,20 +105,20 @@ func TestClaimHeartbeatAndRevocation(t *testing.T) {
 				}
 			}
 			if revoke.Load() {
-				_, _ = rw.Write([]byte(`{"revokedJobTokens":["one"]}`))
+				_, _ = response.Write([]byte(`{"revokedJobTokens":["one"]}`))
 			} else {
-				_, _ = rw.Write([]byte(`{}`))
+				_, _ = response.Write([]byte(`{}`))
 			}
 		default:
 			t.Errorf("unexpected worker action %s", r.URL.Path)
 		}
 	}))
-	defer up.Close()
-	w.Register(up.URL+"/", &config.APIKey{Token: "announced", AllowedBaseURLs: []string{up.URL}})
+	defer artemis.Close()
+	worker.RegisterInstallation(artemis.URL+"/", &config.APIKey{Token: "announced", AllowedBaseURLs: []string{artemis.URL}})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan bool, 1)
-	go func() { w.Run(ctx, ctx); done <- true }()
+	go func() { worker.Run(ctx, ctx); done <- true }()
 	ids := []string{receive(t, started), receive(t, started)}
 	slices.Sort(ids)
 	if !slices.Equal(ids, []string{"one", "two"}) {
@@ -129,13 +129,13 @@ func TestClaimHeartbeatAndRevocation(t *testing.T) {
 	if receive(t, canceled) != "one" {
 		t.Error("revoked wrong job")
 	}
-	w.Cancel(up.URL, []api.LectureUnitPageDTO{{CourseId: 1, LectureId: 2, LectureUnitId: 4}})
+	worker.CancelUnits(artemis.URL, []api.LectureUnitPageDTO{{CourseId: 1, LectureId: 2, LectureUnitId: 4}})
 	if receive(t, canceled) != "two" {
 		t.Error("deletion did not stop active job")
 	}
 	cancel()
 	receive(t, done)
-	if len(w.active) != 0 {
+	if len(worker.activeJobs) != 0 {
 		t.Fatal("worker retained lease after cancellation")
 	}
 }
@@ -146,13 +146,13 @@ func TestShutdownStopsClaimsBeforeHeartbeats(t *testing.T) {
 	var closing atomic.Bool
 	var late atomic.Int32
 	claims, heartbeats := make(chan bool, 1), make(chan bool, 1)
-	signal := func(ch chan bool) {
+	signal := func(channel chan bool) {
 		select {
-		case ch <- true:
+		case channel <- true:
 		default:
 		}
 	}
-	up := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	artemis := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/heartbeat") {
 			signal(heartbeats)
 		} else if closing.Load() {
@@ -160,15 +160,15 @@ func TestShutdownStopsClaimsBeforeHeartbeats(t *testing.T) {
 		} else {
 			signal(claims)
 		}
-		_, _ = rw.Write([]byte(`{"jobs":[]}`))
+		_, _ = response.Write([]byte(`{"jobs":[]}`))
 	}))
-	defer up.Close()
-	w := testWorker(t, nil)
-	w.Register(up.URL, &config.APIKey{Token: "key"})
+	defer artemis.Close()
+	worker := testWorker(t, nil)
+	worker.RegisterInstallation(artemis.URL, &config.APIKey{Token: "key"})
 	ctx, cancel := context.WithCancel(t.Context())
 	accept, stop := context.WithCancel(ctx)
 	done := make(chan bool, 1)
-	go func() { w.Run(ctx, accept); done <- true }()
+	go func() { worker.Run(ctx, accept); done <- true }()
 	receive(t, claims)
 	stop()
 	// One claim can already be on its way.
@@ -186,29 +186,29 @@ func TestShutdownStopsClaimsBeforeHeartbeats(t *testing.T) {
 }
 
 func TestAnnouncementScopeRotationAndExpiry(t *testing.T) {
-	w := testWorker(t, nil)
+	worker := testWorker(t, nil)
 	key := &config.APIKey{Token: "key"}
 	for _, url := range []string{"http://127.0.0.1:42/", "http://127.0.0.1:24", "http://unknown", "http://127.0.0.1:42?query=1", "https://user@127.0.0.1", "file:///tmp"} {
-		w.Register(url, key)
+		worker.RegisterInstallation(url, key)
 	}
-	w.Register("http://127.0.0.1:16", &config.APIKey{Token: "no", AllowedBaseURLs: []string{"https://example.test"}})
-	a, b := w.fresh(), w.fresh()
-	if len(a) != 2 || len(b) != 2 || a[0] == b[0] {
-		t.Fatalf("expected two rotating installations, got %d", len(a))
+	worker.RegisterInstallation("http://127.0.0.1:16", &config.APIKey{Token: "no", AllowedBaseURLs: []string{"https://example.test"}})
+	first, second := worker.availableInstallations(), worker.availableInstallations()
+	if len(first) != 2 || len(second) != 2 || first[0] == second[0] {
+		t.Fatalf("expected two rotating installations, got %d", len(first))
 	}
-	w.Register(a[0].base, &config.APIKey{Token: "new"})
-	if w.upstreams[a[0].base].key.Token != "new" || a[0].key.Token != "key" {
+	worker.RegisterInstallation(first[0].baseURL, &config.APIKey{Token: "new"})
+	if worker.installations[first[0].baseURL].apiKey.Token != "new" || first[0].apiKey.Token != "key" {
 		t.Fatal("a rotated key must not affect in-flight claims")
 	}
-	for _, u := range a {
-		u.seen = time.Now().Add(-expiry - time.Minute)
-		w.upstreams[u.base] = u
+	for _, stale := range first {
+		stale.lastSeen = time.Now().Add(-installationExpiry - time.Minute)
+		worker.installations[stale.baseURL] = stale
 	}
-	if len(w.fresh()) != 0 {
+	if len(worker.availableInstallations()) != 0 {
 		t.Fatal("stale registration")
 	}
-	w.heartbeat(t.Context())
-	if len(w.upstreams) != 0 {
+	worker.sendHeartbeats(t.Context())
+	if len(worker.installations) != 0 {
 		t.Error("idle stale upstream not evicted")
 	}
 }
@@ -219,18 +219,18 @@ func TestOutageIsLoggedOnce(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
 	defer slog.SetDefault(previous)
 	var down atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
 		if down.Load() {
-			rw.WriteHeader(http.StatusBadGateway)
+			response.WriteHeader(http.StatusBadGateway)
 		}
-		_, _ = io.WriteString(rw, `{"jobs":[]}`)
+		_, _ = io.WriteString(response, `{"jobs":[]}`)
 	}))
 	defer server.Close()
-	w := testWorker(t, nil)
-	w.Register(server.URL, &config.APIKey{Token: "key"})
+	worker := testWorker(t, nil)
+	worker.RegisterInstallation(server.URL, &config.APIKey{Token: "key"})
 	for _, state := range []bool{true, true, false, true, true} {
 		down.Store(state)
-		w.claim(t.Context(), t.Context())
+		worker.claimJobs(t.Context(), t.Context())
 	}
 	if got := log.String(); strings.Count(got, "Artemis claim request failed") != 2 || !strings.Contains(got, "HTTP 502") {
 		t.Errorf("log:\n%s", got)
@@ -240,13 +240,13 @@ func TestOutageIsLoggedOnce(t *testing.T) {
 func TestInvalidClaimFailsOnlyAtAnnouncingInstance(t *testing.T) {
 	var calls atomic.Int32
 	var reports atomic.Int32
-	w := testWorker(t, func(ctx context.Context, dto api.IngestionPipelineExecutionDto, cb callback.Reporter) (callback.Fields, error) {
+	worker := testWorker(t, func(ctx context.Context, request api.IngestionPipelineExecutionDto, reporter callback.Reporter) (callback.Fields, error) {
 		calls.Add(1)
 		return nil, nil
 	})
-	target := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { t.Error("claim escaped installation") }))
+	target := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, r *http.Request) { t.Error("claim escaped installation") }))
 	defer target.Close()
-	source := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	source := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer job-token" {
 			t.Error("wrong callback credential")
 		}
@@ -263,28 +263,28 @@ func TestInvalidClaimFailsOnlyAtAnnouncingInstance(t *testing.T) {
 		reports.Add(1)
 	}))
 	defer source.Close()
-	u := upstream{base: source.URL, key: &config.APIKey{Token: "key", AllowedBaseURLs: []string{source.URL}}}
-	w.reserve(t.Context(), u, []json.RawMessage{rawJob(target.URL, "bad", 9), rawJob(source.URL, "good", 8), json.RawMessage(`{}`)})
-	w.tasks.Wait()
-	if calls.Load() != 1 || reports.Load() != 2 || len(w.active) != 0 {
+	artemis := installation{baseURL: source.URL, apiKey: &config.APIKey{Token: "key", AllowedBaseURLs: []string{source.URL}}}
+	worker.startJobs(t.Context(), artemis, []json.RawMessage{rawJob(target.URL, "bad", 9), rawJob(source.URL, "good", 8), json.RawMessage(`{}`)})
+	worker.tasks.Wait()
+	if calls.Load() != 1 || reports.Load() != 2 || len(worker.activeJobs) != 0 {
 		t.Fatal("bad job prevented valid sibling from completing")
 	}
 }
 
 func TestNewerClaimSupersedesOnlyMatchingUnit(t *testing.T) {
 	started, canceled := make(chan string, 4), make(chan string, 4)
-	w := testWorker(t, func(ctx context.Context, dto api.IngestionPipelineExecutionDto, cb callback.Reporter) (callback.Fields, error) {
-		started <- callback.RunID(dto.Settings)
+	worker := testWorker(t, func(ctx context.Context, request api.IngestionPipelineExecutionDto, reporter callback.Reporter) (callback.Fields, error) {
+		started <- callback.RunID(request.Settings)
 		<-ctx.Done()
-		canceled <- callback.RunID(dto.Settings)
+		canceled <- callback.RunID(request.Settings)
 		return nil, ctx.Err()
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	w.cfg.Capacity = 3
+	worker.cfg.Capacity = 3
 	for _, item := range []struct{ host, id string }{{"a", "same"}, {"b", "same"}, {"a", "new"}} {
-		u := upstream{base: "http://" + item.host, key: &config.APIKey{Token: "test"}}
-		w.reserve(ctx, u, []json.RawMessage{rawJob(u.base, item.id, 1)})
+		artemis := installation{baseURL: "http://" + item.host, apiKey: &config.APIKey{Token: "test"}}
+		worker.startJobs(ctx, artemis, []json.RawMessage{rawJob(artemis.baseURL, item.id, 1)})
 		if receive(t, started) != item.id {
 			t.Error("wrong job started")
 		}
@@ -292,12 +292,12 @@ func TestNewerClaimSupersedesOnlyMatchingUnit(t *testing.T) {
 	if receive(t, canceled) != "same" {
 		t.Error("supersession failed")
 	}
-	w.mu.Lock()
-	_, hasOther := w.active[run{"http://b", "same"}]
-	w.mu.Unlock()
+	worker.mu.Lock()
+	_, hasOther := worker.activeJobs[runKey{"http://b", "same"}]
+	worker.mu.Unlock()
 	if !hasOther {
 		t.Error("revocation crossed instances")
 	}
 	cancel()
-	w.tasks.Wait()
+	worker.tasks.Wait()
 }

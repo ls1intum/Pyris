@@ -33,43 +33,43 @@ func (c *Config) Authenticate(token string) *APIKey {
 
 // NormalizeBaseURL is used only for authorization and discovery. Keep the
 // unmodified installation URL for exact matches against existing vectors.
-func NormalizeBaseURL(raw string) (string, bool) {
-	if strings.ContainsAny(raw, "?#\\") || strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) != -1 {
+func NormalizeBaseURL(baseURL string) (string, bool) {
+	if strings.ContainsAny(baseURL, "?#\\") || strings.IndexFunc(baseURL, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) != -1 {
 		return "", false
 	}
-	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+	parsed, err := url.Parse(baseURL)
+	if err != nil || parsed.User != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return "", false
 	}
-	host := strings.ToLower(u.Hostname())
-	if strings.ContainsAny(u.Host, "[]") || strings.Contains(host, ":") {
-		if net.ParseIP(host) == nil || !strings.Contains(host, ":") || !strings.HasPrefix(u.Host, "[") {
+	host := strings.ToLower(parsed.Hostname())
+	if strings.ContainsAny(parsed.Host, "[]") || strings.Contains(host, ":") {
+		if net.ParseIP(host) == nil || !strings.Contains(host, ":") || !strings.HasPrefix(parsed.Host, "[") {
 			return "", false
 		}
 		host = "[" + host + "]"
 	}
-	if port := u.Port(); port != "" {
-		n, err := strconv.ParseUint(port, 10, 16)
+	if port := parsed.Port(); port != "" {
+		number, err := strconv.ParseUint(port, 10, 16)
 		if err != nil {
 			return "", false
 		}
-		if !(u.Scheme == "http" && n == 80 || u.Scheme == "https" && n == 443) {
-			host += ":" + strconv.FormatUint(n, 10)
+		if !(parsed.Scheme == "http" && number == 80 || parsed.Scheme == "https" && number == 443) {
+			host += ":" + strconv.FormatUint(number, 10)
 		}
 	}
-	return u.Scheme + "://" + host + strings.TrimRight(u.EscapedPath(), "/"), true
+	return parsed.Scheme + "://" + host + strings.TrimRight(parsed.EscapedPath(), "/"), true
 }
 
-func (k *APIKey) Permits(raw string) bool {
+func (k *APIKey) Permits(baseURL string) bool {
 	if len(k.AllowedBaseURLs) == 0 {
 		return true
 	}
-	value, valid := NormalizeBaseURL(raw)
+	requested, valid := NormalizeBaseURL(baseURL)
 	if !valid {
 		return false
 	}
-	for _, base := range k.AllowedBaseURLs {
-		if normalized, ok := NormalizeBaseURL(base); ok && normalized == value {
+	for _, allowed := range k.AllowedBaseURLs {
+		if normalized, ok := NormalizeBaseURL(allowed); ok && normalized == requested {
 			return true
 		}
 	}

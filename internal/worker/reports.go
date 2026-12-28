@@ -11,23 +11,23 @@ import (
 // An invalid claim must not occupy an ingestion slot for the duration of a
 // callback outage. As in the previous worker, allow four concurrent reports
 // and 32 queued failures. When Artemis comes back, unreported leases expire.
-func (w *Worker) report(ctx context.Context, up upstream, settings api.PipelineExecutionSettingsDTO, id *int, cause error) {
+func (w *Worker) reportInvalidJob(ctx context.Context, artemis installation, settings api.PipelineExecutionSettingsDTO, unitID *int, cause error) {
 	select {
-	case w.reports <- struct{}{}:
+	case w.queuedReports <- struct{}{}:
 	default:
-		slog.Warn("Artemis claim failure queue full", "upstream", up.base)
+		slog.Warn("Artemis claim failure queue full", "upstream", artemis.baseURL)
 		return
 	}
-	settings.ArtemisBaseUrl = up.base
+	settings.ArtemisBaseUrl = artemis.baseURL
 	w.tasks.Go(ctx, func() {
-		defer func() { <-w.reports }()
+		defer func() { <-w.queuedReports }()
 		select {
-		case w.reporting <- struct{}{}:
-			defer func() { <-w.reporting }()
+		case w.runningReports <- struct{}{}:
+			defer func() { <-w.runningReports }()
 		case <-ctx.Done():
 			return
 		}
-		cb := callback.New(ctx, w.http, callback.Ingestion, settings, id)
-		cb.Finish(nil, callback.Failure("", "Invalid lecture ingestion job.", cause))
+		sender := callback.NewSender(ctx, w.http, callback.PipelineIngestion, settings, unitID)
+		sender.Finish(nil, callback.Failure("", "Invalid lecture ingestion job.", cause))
 	})
 }

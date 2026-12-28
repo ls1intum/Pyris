@@ -15,20 +15,20 @@ import (
 )
 
 type modelClient interface {
-	Resolve(llm.Role) (llm.Model, error)
-	Embed(context.Context, llm.Role, []string, bool) ([][]float32, error)
-	Rerank(context.Context, llm.Role, string, []string, int) ([]llm.Rank, error)
-	Chat(context.Context, llm.ChatRequest) (llm.ChatResult, error)
+	Resolve(role llm.Role) (llm.Model, error)
+	Embed(ctx context.Context, role llm.Role, texts []string, isQuery bool) ([][]float32, error)
+	Rerank(ctx context.Context, role llm.Role, query string, documents []string, topN int) ([]llm.RankedDocument, error)
+	Chat(ctx context.Context, request llm.ChatRequest) (llm.ChatResult, error)
 }
 
 type database interface {
-	Search(context.Context, string, vector.Query) ([]vector.Hit, error)
+	Search(ctx context.Context, collection string, query vector.Query) ([]vector.Hit, error)
 	InstanceFilter(collection, baseURL string) vector.Filter
 }
 
 type queryClassifier interface {
-	Classify(context.Context, string) intent.Intent
-	WarmUp(context.Context)
+	Classify(ctx context.Context, query string) intent.Intent
+	WarmUp(ctx context.Context)
 	Close() error
 }
 
@@ -39,8 +39,8 @@ type Service struct {
 	intent queryClassifier
 
 	// Chat retries a failed optional reranker after the Python cooldown.
-	rerankMu       sync.Mutex
-	rerankFailures map[string]time.Time
+	rerankerMu          sync.Mutex
+	rerankerPausedUntil map[string]time.Time
 }
 
 func New(cfg *config.Config, db *vector.Client, models *llm.Client) *Service {
@@ -52,12 +52,12 @@ func New(cfg *config.Config, db *vector.Client, models *llm.Client) *Service {
 	}
 }
 
-func (s *Service) WarmIntent(ctx context.Context) { s.intent.WarmUp(ctx) }
+func (s *Service) WarmUp(ctx context.Context) { s.intent.WarmUp(ctx) }
 
 func (s *Service) Close() error { return s.intent.Close() }
 
-func (s *Service) embedQuery(ctx context.Context, role llm.Role, query string, instruction bool) ([]float32, error) {
-	vectors, err := s.models.Embed(ctx, role, []string{query}, instruction)
+func (s *Service) embedQuery(ctx context.Context, role llm.Role, query string, useInstruction bool) ([]float32, error) {
+	vectors, err := s.models.Embed(ctx, role, []string{query}, useInstruction)
 	if err != nil {
 		return nil, err
 	}

@@ -27,16 +27,16 @@ func TestDockerRetryReusesFinishedWork(t *testing.T) {
 	ingesttest.RequireCommand(t, "mutool")
 	db := vector.New(cfg.Weaviate, nil)
 	t.Cleanup(func() { _ = db.Close() })
-	m := &ingesttest.Models{}
-	svc := &Service{cfg: &cfg, db: db, models: m}
+	models := &ingesttest.Models{}
+	service := &Service{cfg: &cfg, db: db, models: models}
 	baseURL := "https://retry-" + uuid.NewString() + ".invalid"
 	const course = 2147483871
 	segments := []api.TranscriptionSegmentDTO{{StartTime: 0, EndTime: 2, Text: "This explains types.", SlideNumber: api.Ptr(1)}}
-	req := api.IngestionPipelineExecutionDto{
+	request := api.IngestionPipelineExecutionDto{
 		Settings: api.PipelineExecutionSettingsDTO{ArtemisBaseUrl: baseURL},
 		PyrisLectureUnit: api.LectureUnitPageDTO{
 			CourseId: course, LectureId: 2, LectureUnitId: 3, AttachmentVersion: api.Ptr(1), CourseLanguage: api.Ptr("en"),
-			ContentFingerprint: api.Ptr("first"), PdfFile: api.Ptr(ingesttest.PDF([]string{"Types", "Programs"})),
+			ContentFingerprint: api.Ptr("first"), PdfFile: api.Ptr(ingesttest.NewPDF([]string{"Types", "Programs"})),
 			Transcription: &api.TranscriptionDTO{Language: api.Ptr("en"), Segments: &segments},
 		},
 	}
@@ -46,37 +46,37 @@ func TestDockerRetryReusesFinishedWork(t *testing.T) {
 		{"unit summary", "lecture_unit_summary_pipeline"},
 	} {
 		t.Run(step.name, func(t *testing.T) {
-			req.PyrisLectureUnit.LectureUnitId++
+			request.PyrisLectureUnit.LectureUnitId++
 			for version, fingerprint := range []string{"first", "changed"} {
-				req.PyrisLectureUnit.AttachmentVersion = api.Ptr(version + 1)
-				req.PyrisLectureUnit.ContentFingerprint = api.Ptr(fingerprint)
+				request.PyrisLectureUnit.AttachmentVersion = api.Ptr(version + 1)
+				request.PyrisLectureUnit.ContentFingerprint = api.Ptr(fingerprint)
 				content := []string{"Types", "Programs"}[:2-version]
-				req.PyrisLectureUnit.PdfFile = api.Ptr(ingesttest.PDF(content))
+				request.PyrisLectureUnit.PdfFile = api.Ptr(ingesttest.NewPDF(content))
 				calls := make(map[string]int)
 				var mu sync.Mutex
 				failing := step.failing
-				m.OnChat = func(ctx context.Context, request llm.ChatRequest) (llm.ChatResult, error) {
+				models.OnChat = func(ctx context.Context, modelRequest llm.ChatRequest) (llm.ChatResult, error) {
 					mu.Lock()
 					defer mu.Unlock()
-					calls[request.Role.Pipeline]++
-					if request.Role.Pipeline == failing {
+					calls[modelRequest.Role.Pipeline]++
+					if modelRequest.Role.Pipeline == failing {
 						return llm.ChatResult{}, errors.New("model outage")
 					}
-					return (&ingesttest.Models{}).Chat(ctx, request)
+					return (&ingesttest.Models{}).Chat(ctx, modelRequest)
 				}
-				if _, err := svc.Lecture(t.Context(), req, &ingesttest.Reporter{}); err == nil {
+				if _, err := service.IngestLecture(t.Context(), request, &ingesttest.Reporter{}); err == nil {
 					t.Fatal("ingestion hid a model outage")
 				}
 				failing = ""
 				clear(calls)
-				if _, err := svc.Lecture(t.Context(), req, &ingesttest.Reporter{}); err != nil {
+				if _, err := service.IngestLecture(t.Context(), request, &ingesttest.Reporter{}); err != nil {
 					t.Fatalf("retry: %v (%v)", err, errors.Unwrap(err))
 				}
 				if calls[job.SlidePipeline] != 0 || step.failing != job.TranscriptPipeline && calls[job.TranscriptPipeline] != 0 {
 					t.Errorf("%s run repeated finished work: %v", fingerprint, calls)
 				}
-				key := courseindex.UnitOwner(baseURL, req.PyrisLectureUnit)
-				unit, err := svc.readInitialUnit(t.Context(), key)
+				owner := courseindex.UnitOwner(baseURL, request.PyrisLectureUnit)
+				unit, err := service.readStoredUnit(t.Context(), owner)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -86,7 +86,7 @@ func TestDockerRetryReusesFinishedWork(t *testing.T) {
 					t.Errorf("%s run recorded %v", fingerprint, unit.Properties)
 				}
 				clear(calls)
-				if _, err := svc.Lecture(t.Context(), req, &ingesttest.Reporter{}); err != nil || len(calls) != 0 {
+				if _, err := service.IngestLecture(t.Context(), request, &ingesttest.Reporter{}); err != nil || len(calls) != 0 {
 					t.Errorf("a finished unit is not recognized: %v, %v", calls, err)
 				}
 			}
@@ -99,46 +99,46 @@ func TestDockerRetryReusesFinishedWork(t *testing.T) {
 func TestDockerInterruptedReplacement(t *testing.T) {
 	cfg := dockerConfig(t)
 	ingesttest.RequireCommand(t, "mutool")
-	tr := &rejectingWriteTransport{delegate: http.DefaultTransport}
-	db := vector.New(cfg.Weaviate, &http.Client{Transport: tr})
+	transport := &rejectingWriteTransport{delegate: http.DefaultTransport}
+	db := vector.New(cfg.Weaviate, &http.Client{Transport: transport})
 	t.Cleanup(func() { _ = db.Close() })
-	m := &ingesttest.Models{}
-	svc := &Service{cfg: &cfg, db: db, models: m}
+	models := &ingesttest.Models{}
+	service := &Service{cfg: &cfg, db: db, models: models}
 	segments := []api.TranscriptionSegmentDTO{{StartTime: 0, EndTime: 2, Text: "This explains types.", SlideNumber: api.Ptr(1)}}
-	req := api.IngestionPipelineExecutionDto{
+	request := api.IngestionPipelineExecutionDto{
 		Settings: api.PipelineExecutionSettingsDTO{ArtemisBaseUrl: "https://interrupted-" + uuid.NewString() + ".invalid"},
 		PyrisLectureUnit: api.LectureUnitPageDTO{
 			CourseId: 1, LectureId: 2, LectureUnitId: 3, AttachmentVersion: api.Ptr(1), CourseLanguage: api.Ptr("en"),
-			ContentFingerprint: api.Ptr("v1"), PdfFile: api.Ptr(ingesttest.PDF([]string{"Types", "Programs"})),
+			ContentFingerprint: api.Ptr("v1"), PdfFile: api.Ptr(ingesttest.NewPDF([]string{"Types", "Programs"})),
 			Transcription: &api.TranscriptionDTO{Language: api.Ptr("en"), Segments: &segments},
 		},
 	}
-	key := courseindex.UnitOwner(req.Settings.ArtemisBaseUrl, req.PyrisLectureUnit)
+	owner := courseindex.UnitOwner(request.Settings.ArtemisBaseUrl, request.PyrisLectureUnit)
 	pages := func() []vector.Hit {
 		t.Helper()
-		rows, err := svc.index().AllOwned(t.Context(), vector.Lectures, key, vector.Filter{}, slides.Properties)
+		rows, err := service.index().AllOwned(t.Context(), vector.Lectures, owner, vector.Filter{}, slides.Properties)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return rows
 	}
 	run := func(failing string) error {
-		m.OnChat = func(ctx context.Context, request llm.ChatRequest) (llm.ChatResult, error) {
-			if request.Role.Pipeline == failing {
+		models.OnChat = func(ctx context.Context, modelRequest llm.ChatRequest) (llm.ChatResult, error) {
+			if modelRequest.Role.Pipeline == failing {
 				return llm.ChatResult{}, errors.New("model outage")
 			}
-			return (&ingesttest.Models{}).Chat(ctx, request)
+			return (&ingesttest.Models{}).Chat(ctx, modelRequest)
 		}
-		_, err := svc.Lecture(t.Context(), req, &ingesttest.Reporter{})
+		_, err := service.IngestLecture(t.Context(), request, &ingesttest.Reporter{})
 		return err
 	}
 
 	// A chunk is missing, but every page has another one.
-	tr.dropPage.Store(true)
+	transport.dropPage.Store(true)
 	if err := run(""); err == nil {
 		t.Fatal("a lost chunk was not noticed")
 	}
-	tr.dropPage.Store(false)
+	transport.dropPage.Store(false)
 	partial := len(pages())
 	if err := run(""); err != nil {
 		t.Fatalf("%v (%v)", err, errors.Unwrap(err))
@@ -149,12 +149,12 @@ func TestDockerInterruptedReplacement(t *testing.T) {
 
 	// The forced run improves the pages of a finished unit and then fails.
 	const segmentPipeline = "lecture_unit_segment_summary_pipeline"
-	req.PyrisLectureUnit.ForceReingest = api.Ptr(true)
+	request.PyrisLectureUnit.ForceReingest = api.Ptr(true)
 	if run(segmentPipeline) == nil {
 		t.Fatal("ingestion hid a model outage")
 	}
-	req.PyrisLectureUnit.ForceReingest = nil
-	if got, err := svc.Census(t.Context(), key.BaseURL, key.CourseID); err != nil || got.Units[0].ContentFingerprint != nil {
+	request.PyrisLectureUnit.ForceReingest = nil
+	if got, err := service.LectureCensus(t.Context(), owner.BaseURL, owner.CourseID); err != nil || got.Units[0].ContentFingerprint != nil {
 		t.Errorf("Artemis takes the unfinished unit for current: %+v, %v", got.Units, err)
 	}
 	if run(segmentPipeline) == nil {
@@ -165,7 +165,7 @@ func TestDockerInterruptedReplacement(t *testing.T) {
 	}
 
 	// The instructor removed the PDF. It must disappear although the run fails.
-	req.PyrisLectureUnit.PdfFile, req.PyrisLectureUnit.ContentFingerprint = nil, api.Ptr("v2")
+	request.PyrisLectureUnit.PdfFile, request.PyrisLectureUnit.ContentFingerprint = nil, api.Ptr("v2")
 	if run(segmentPipeline) == nil {
 		t.Fatal("ingestion hid a model outage")
 	}
@@ -175,7 +175,7 @@ func TestDockerInterruptedReplacement(t *testing.T) {
 	if err := run(""); err != nil {
 		t.Fatalf("%v (%v)", err, errors.Unwrap(err))
 	}
-	assertCensus(t, svc, key.BaseURL, key.CourseID, "v2")
+	assertCensus(t, service, owner.BaseURL, owner.CourseID, "v2")
 }
 
 // The process can stop between two write batches. Every slide then has rows, but
@@ -183,14 +183,14 @@ func TestDockerInterruptedReplacement(t *testing.T) {
 func TestDockerInterruptedBatches(t *testing.T) {
 	cfg := dockerConfig(t)
 	ingesttest.RequireCommand(t, "mutool")
-	tr := &rejectingWriteTransport{delegate: http.DefaultTransport}
-	db := vector.New(cfg.Weaviate, &http.Client{Transport: tr})
+	transport := &rejectingWriteTransport{delegate: http.DefaultTransport}
+	db := vector.New(cfg.Weaviate, &http.Client{Transport: transport})
 	t.Cleanup(func() { _ = db.Close() })
-	svc := &Service{cfg: &cfg, db: db, models: &ingesttest.Models{OnChat: func(ctx context.Context, request llm.ChatRequest) (llm.ChatResult, error) {
-		if request.Role.Pipeline == job.SlidePipeline && request.ResponseFormat == nil && request.Role.Name != "vision_chat" {
+	service := &Service{cfg: &cfg, db: db, models: &ingesttest.Models{OnChat: func(ctx context.Context, modelRequest llm.ChatRequest) (llm.ChatResult, error) {
+		if modelRequest.Role.Pipeline == job.SlidePipeline && modelRequest.ResponseFormat == nil && modelRequest.Role.Name != "vision_chat" {
 			return llm.ChatResult{Text: strings.Repeat("Type systems ensure values have predictable behavior. ", 1200)}, nil
 		}
-		return (&ingesttest.Models{}).Chat(ctx, request)
+		return (&ingesttest.Models{}).Chat(ctx, modelRequest)
 	}}}
 	segments := make([]api.TranscriptionSegmentDTO, 150)
 	for i := range segments {
@@ -206,17 +206,17 @@ func TestDockerInterruptedBatches(t *testing.T) {
 		t.Run(tc.collection, func(t *testing.T) {
 			unit := api.LectureUnitPageDTO{
 				CourseId: 1, LectureId: 2, LectureUnitId: 3, AttachmentVersion: api.Ptr(1), CourseLanguage: api.Ptr("en"),
-				ContentFingerprint: api.Ptr("v1"), PdfFile: api.Ptr(ingesttest.PDF([]string{"Types"})),
+				ContentFingerprint: api.Ptr("v1"), PdfFile: api.Ptr(ingesttest.NewPDF([]string{"Types"})),
 				Transcription: &api.TranscriptionDTO{Language: api.Ptr("en"), Segments: &segments},
 			}
-			req := api.IngestionPipelineExecutionDto{
+			request := api.IngestionPipelineExecutionDto{
 				Settings:         api.PipelineExecutionSettingsDTO{ArtemisBaseUrl: "https://batches-" + uuid.NewString() + ".invalid"},
 				PyrisLectureUnit: unit,
 			}
-			key := courseindex.UnitOwner(req.Settings.ArtemisBaseUrl, unit)
+			owner := courseindex.UnitOwner(request.Settings.ArtemisBaseUrl, unit)
 			rows := func() (rows []vector.Hit, unfinished int) {
 				t.Helper()
-				rows, err := svc.index().AllOwned(t.Context(), tc.collection, key, vector.Filter{}, []string{"page_number", tc.marker})
+				rows, err := service.index().AllOwned(t.Context(), tc.collection, owner, vector.Filter{}, []string{"page_number", tc.marker})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -229,16 +229,16 @@ func TestDockerInterruptedBatches(t *testing.T) {
 			}
 
 			// The first batch holds one row, the second 100 rows.
-			tr.class, tr.accept = tc.class, 2
-			if _, err := svc.Lecture(t.Context(), req, &ingesttest.Reporter{}); err == nil {
+			transport.class, transport.accept = tc.class, 2
+			if _, err := service.IngestLecture(t.Context(), request, &ingesttest.Reporter{}); err == nil {
 				t.Fatal("the rejected batch was not noticed")
 			}
-			tr.class = ""
+			transport.class = ""
 			partial, unfinished := rows()
 			if len(partial) != 101 || unfinished != 1 {
 				t.Fatalf("%d rows, %d marked as unfinished", len(partial), unfinished)
 			}
-			if _, err := svc.Lecture(t.Context(), req, &ingesttest.Reporter{}); err != nil {
+			if _, err := service.IngestLecture(t.Context(), request, &ingesttest.Reporter{}); err != nil {
 				t.Fatalf("%v (%v)", err, errors.Unwrap(err))
 			}
 			if complete, unfinished := rows(); len(complete) <= len(partial) || unfinished != 0 {
@@ -253,29 +253,29 @@ func TestDockerEmptySummaryKeepsTheUnit(t *testing.T) {
 	ingesttest.RequireCommand(t, "mutool")
 	db := vector.New(cfg.Weaviate, nil)
 	t.Cleanup(func() { _ = db.Close() })
-	m := &ingesttest.Models{OnChat: func(ctx context.Context, req llm.ChatRequest) (llm.ChatResult, error) {
-		if strings.Contains(req.Role.Pipeline, "summary") {
+	models := &ingesttest.Models{OnChat: func(ctx context.Context, request llm.ChatRequest) (llm.ChatResult, error) {
+		if strings.Contains(request.Role.Pipeline, "summary") {
 			return llm.ChatResult{Text: " "}, nil
 		}
-		return (&ingesttest.Models{}).Chat(ctx, req)
+		return (&ingesttest.Models{}).Chat(ctx, request)
 	}}
-	svc := &Service{cfg: &cfg, db: db, models: m}
-	req := api.IngestionPipelineExecutionDto{
+	service := &Service{cfg: &cfg, db: db, models: models}
+	request := api.IngestionPipelineExecutionDto{
 		Settings: api.PipelineExecutionSettingsDTO{ArtemisBaseUrl: "https://empty-" + uuid.NewString() + ".invalid"},
 		PyrisLectureUnit: api.LectureUnitPageDTO{
 			CourseId: 1, LectureId: 2, LectureUnitId: 3, AttachmentVersion: api.Ptr(1), CourseLanguage: api.Ptr("en"),
-			ContentFingerprint: api.Ptr("v1"), PdfFile: api.Ptr(ingesttest.PDF([]string{"Types"})),
+			ContentFingerprint: api.Ptr("v1"), PdfFile: api.Ptr(ingesttest.NewPDF([]string{"Types"})),
 		},
 	}
-	if _, err := svc.Lecture(t.Context(), req, &ingesttest.Reporter{}); err != nil {
+	if _, err := service.IngestLecture(t.Context(), request, &ingesttest.Reporter{}); err != nil {
 		t.Fatalf("an empty summary failed the unit: %v (%v)", err, errors.Unwrap(err))
 	}
-	m.OnChat = nil
-	calls, visions := m.ChatCalls.Load(), m.VisionCalls.Load()
-	if _, err := svc.Lecture(t.Context(), req, &ingesttest.Reporter{}); err != nil {
+	models.OnChat = nil
+	calls, visions := models.ChatCalls.Load(), models.VisionCalls.Load()
+	if _, err := service.IngestLecture(t.Context(), request, &ingesttest.Reporter{}); err != nil {
 		t.Fatal(err)
 	}
-	if m.ChatCalls.Load() == calls || m.VisionCalls.Load() != visions {
+	if models.ChatCalls.Load() == calls || models.VisionCalls.Load() != visions {
 		t.Error("the next run must repeat only the empty summaries")
 	}
 }

@@ -3,9 +3,10 @@ package material
 import "strings"
 
 type Scope struct {
-	BaseURL                  string
-	CourseID                 int
-	LectureID, LectureUnitID *int
+	BaseURL       string
+	CourseID      int
+	LectureID     *int
+	LectureUnitID *int
 }
 
 func (s Scope) Valid() bool {

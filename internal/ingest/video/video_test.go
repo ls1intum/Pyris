@@ -24,7 +24,7 @@ func TestVideoDownloadTranscribeAndResume(t *testing.T) {
 	ingesttest.RequireCommand(t, "ffmpeg")
 	ingesttest.RequireCommand(t, "ffprobe")
 	video := filepath.Join(t.TempDir(), "synthetic.mp4")
-	_, err := job.CommandWithin(t.Context(), 15, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+	_, err := job.RunCommandWithin(t.Context(), 15, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
 		"-f", "lavfi", "-i", "testsrc=size=320x240:rate=5", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000",
 		"-t", "3.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-y", video)
 	if err != nil {
@@ -41,7 +41,7 @@ func TestVideoDownloadTranscribeAndResume(t *testing.T) {
 	cfg.Transcription.ChunkDurationSeconds = 2
 	cfg.Transcription.DownloadTimeoutSeconds = 15
 	cfg.Transcription.ExtractAudioTimeoutSeconds = 15
-	m := &ingesttest.Models{
+	models := &ingesttest.Models{
 		OnTranscribe: func(_ context.Context, path string) (llm.Transcript, error) {
 			file, err := os.Stat(path)
 			if err != nil || file.Size() == 0 {
@@ -53,25 +53,25 @@ func TestVideoDownloadTranscribeAndResume(t *testing.T) {
 			}}, nil
 		},
 	}
-	svc := &Transcriber{Config: &cfg, Models: m}
-	req := api.IngestionPipelineExecutionDto{PyrisLectureUnit: api.LectureUnitPageDTO{
+	transcriber := &Transcriber{Config: &cfg, Models: models}
+	request := api.IngestionPipelineExecutionDto{PyrisLectureUnit: api.LectureUnitPageDTO{
 		LectureUnitId: 31, VideoLink: api.Ptr(server.URL),
 	}}
-	report := &ingesttest.Reporter{}
-	if err := svc.Process(t.Context(), &job.Progress{Callback: report}, &req); err != nil {
+	reporter := &ingesttest.Reporter{}
+	if err := transcriber.EnsureTranscript(t.Context(), &job.Progress{Reporter: reporter}, &request); err != nil {
 		t.Fatalf("process video: %v (%v)", err, errors.Unwrap(err))
 	}
-	if len(report.Updates) != 2 || m.TranscribeCalls.Load() != 2 {
-		t.Fatalf("expected two acknowledged checkpoints and two audio chunks, got %v and %d", report.Updates, m.TranscribeCalls.Load())
+	if len(reporter.Updates) != 2 || models.TranscribeCalls.Load() != 2 {
+		t.Fatalf("expected two acknowledged checkpoints and two audio chunks, got %v and %d", reporter.Updates, models.TranscribeCalls.Load())
 	}
 	var raw, aligned struct {
 		LectureUnitID int `json:"lectureUnitId"`
 		api.TranscriptionDTO
 	}
-	if err := decodeCheckpoint(report.Updates[0]["result"], &raw); err != nil {
+	if err := decodeCheckpoint(reporter.Updates[0]["result"], &raw); err != nil {
 		t.Fatal(err)
 	}
-	if err := decodeCheckpoint(report.Updates[1]["result"], &aligned); err != nil {
+	if err := decodeCheckpoint(reporter.Updates[1]["result"], &aligned); err != nil {
 		t.Fatal(err)
 	}
 	if raw.LectureUnitID != 31 || api.Value(raw.Language) != "de" || len(api.Value(raw.Segments)) != 2 {
@@ -87,11 +87,11 @@ func TestVideoDownloadTranscribeAndResume(t *testing.T) {
 			t.Fatalf("aligned transcript did not identify a slide: %#v", segment)
 		}
 	}
-	if report.Updates[1]["stageName"] != nil {
+	if reporter.Updates[1]["stageName"] != nil {
 		t.Fatal("enriched checkpoint did not clear the transcription stage")
 	}
 	stages := make([]string, 0)
-	for _, frame := range report.Frames {
+	for _, frame := range reporter.Frames {
 		name, _ := frame["stageName"].(string)
 		if len(stages) == 0 || stages[len(stages)-1] != name {
 			stages = append(stages, name)
@@ -100,13 +100,13 @@ func TestVideoDownloadTranscribeAndResume(t *testing.T) {
 	if !slices.Equal(stages, []string{"downloading", "extracting-audio", "transcribing", "aligning-slides"}) {
 		t.Fatalf("transcription stages = %v", stages)
 	}
-	attempts := m.TranscribeCalls.Load()
-	req.PyrisLectureUnit.Transcription = &raw.TranscriptionDTO
-	report = &ingesttest.Reporter{}
-	if err := svc.Process(t.Context(), &job.Progress{Callback: report}, &req); err != nil {
+	attempts := models.TranscribeCalls.Load()
+	request.PyrisLectureUnit.Transcription = &raw.TranscriptionDTO
+	reporter = &ingesttest.Reporter{}
+	if err := transcriber.EnsureTranscript(t.Context(), &job.Progress{Reporter: reporter}, &request); err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Updates) != 1 || m.TranscribeCalls.Load() != attempts {
+	if len(reporter.Updates) != 1 || models.TranscribeCalls.Load() != attempts {
 		t.Fatal("resuming a raw transcript reran Whisper or wrote the raw checkpoint")
 	}
 
@@ -156,7 +156,7 @@ esac
 		"Age restricted. Sign in":                    "YOUTUBE_UNAVAILABLE",
 		"Connection interrupted":                     "YOUTUBE_DOWNLOAD_FAILED",
 	} {
-		if got := classifyYouTube(message); got != want {
+		if got := youTubeFailureCode(message); got != want {
 			t.Errorf("classify %q = %s, want %s", message, got, want)
 		}
 	}

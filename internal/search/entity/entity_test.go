@@ -23,14 +23,14 @@ func TestEntityCardAndSemesterDeduplication(t *testing.T) {
 	olderDate, recentDate := time.Now().Add(-400*24*time.Hour), time.Now().Add(-10*24*time.Hour)
 	older := Source{EntityType: "exercise", Title: "Quiz (WS 23/24)", Course: &api.CourseInfo{Id: 1, Name: "Algorithms (WS 23/24)"}, referenceDate: &olderDate}
 	recent := Source{EntityType: "exercise", Title: "Quiz (SS 24)", Course: &api.CourseInfo{Id: 2, Name: "Algorithms (SS 24)"}, referenceDate: &recentDate}
-	items := []Source{older, recent}
-	if got := DropSemesterTwins(items, "quiz deadline"); !reflect.DeepEqual(got, []Source{recent}) {
+	sources := []Source{older, recent}
+	if got := DropSemesterTwins(sources, "quiz deadline"); !reflect.DeepEqual(got, []Source{recent}) {
 		t.Fatalf("date preference = %#v", got)
 	}
-	if got := DropSemesterTwins(items, "quiz deadline WS 23/24"); !reflect.DeepEqual(got, items) {
+	if got := DropSemesterTwins(sources, "quiz deadline WS 23/24"); !reflect.DeepEqual(got, sources) {
 		t.Fatalf("semester-qualified query lost a course copy: %#v", got)
 	}
-	if got := DropSemesterTwins(append(items, older), "quiz deadline"); len(got) != 3 {
+	if got := DropSemesterTwins(append(sources, older), "quiz deadline"); len(got) != 3 {
 		t.Fatalf("ambiguous twin grouping lost a course copy: %#v", got)
 	}
 }

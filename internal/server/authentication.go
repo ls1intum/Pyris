@@ -6,20 +6,20 @@ import (
 	"github.com/ls1intum/Pyris/internal/config"
 )
 
-func forbidden(w http.ResponseWriter) {
+func rejectForbidden(w http.ResponseWriter) {
 	reject(w, 403, config.AdmissionError{Type: "not_authorized", Message: "Permission denied"})
 }
 
-type keyContext struct{}
+type apiKeyContextKey struct{}
 
-func authorized(w http.ResponseWriter, r *http.Request, url string) bool {
-	key := r.Context().Value(keyContext{}).(*config.APIKey)
-	if !key.Permits(url) {
-		forbidden(w)
+func permitsInstallation(w http.ResponseWriter, r *http.Request, baseURL string) bool {
+	key := r.Context().Value(apiKeyContextKey{}).(*config.APIKey)
+	if !key.Permits(baseURL) {
+		rejectForbidden(w)
 		return false
 	}
-	if _, ok := config.NormalizeBaseURL(url); !ok {
-		invalid(w, "Invalid Artemis base URL (value_error)")
+	if _, ok := config.NormalizeBaseURL(baseURL); !ok {
+		rejectInvalid(w, "Invalid Artemis base URL (value_error)")
 		return false
 	}
 	return true

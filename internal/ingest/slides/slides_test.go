@@ -22,7 +22,7 @@ func TestRecursiveUnicodeSplits(t *testing.T) {
 		{strings.Repeat("über🔥", 8), []string{"über🔥über🔥üb", "r🔥über🔥über🔥", "ber🔥über🔥übe", "🔥über🔥über🔥ü", "er🔥über🔥"}},
 	}
 	for _, tc := range cases {
-		if got := splitText(tc.text, 12, 4, slideSplitters); !slices.Equal(got, tc.want) {
+		if got := splitText(tc.text, 12, 4, slideSeparators); !slices.Equal(got, tc.want) {
 			t.Errorf("split %q = %q, want %q", tc.text, got, tc.want)
 		}
 	}
@@ -58,7 +58,7 @@ func TestErrorsLeaveOutContent(t *testing.T) {
 		t.Errorf("slide number: %v", err)
 	}
 	long := strings.Repeat("x", 990)
-	_, err := job.Command(t.Context(), "sh", "-c", "echo 'https://video.test/a.m3u8?token=secret"+long+"' >&2; exit 1")
+	_, err := job.RunCommand(t.Context(), "sh", "-c", "echo 'https://video.test/a.m3u8?token=secret"+long+"' >&2; exit 1")
 	if err == nil || strings.Contains(err.Error(), "xxx") || !strings.Contains(err.Error(), "https://video.test/a.m3u8?...") {
 		t.Errorf("command output: %v", err)
 	}

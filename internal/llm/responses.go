@@ -18,13 +18,13 @@ type responseOutput struct {
 	Error json.RawMessage `json:"error"`
 }
 
-func (o responseOutput) answer(fallback string) (answer, error) {
-	a := answer{usage: o.Usage, finish: o.Status, items: o.Output}
+func (o responseOutput) answer(fallback string) (providerAnswer, error) {
+	parsed := providerAnswer{usage: o.Usage, finish: o.Status, items: o.Output}
 	if o.Incomplete.Reason == "content_filter" {
-		return a, ErrContentFiltered
+		return parsed, ErrContentFiltered
 	}
 	if o.Status == "failed" || o.Status == "cancelled" {
-		return a, failedResponse(o.Error)
+		return parsed, failedResponse(o.Error)
 	}
 	var text strings.Builder
 	complete := o.Status == "" || o.Status == "completed"
@@ -36,14 +36,14 @@ func (o responseOutput) answer(fallback string) (answer, error) {
 			Content                   []struct{ Type, Text string }
 		}
 		if err := json.Unmarshal(raw, &item); err != nil {
-			return a, err
+			return parsed, err
 		}
 		switch item.Type {
 		case "function_call":
 			if !complete || item.Status != "" && item.Status != "completed" {
-				return a, ErrIncomplete
+				return parsed, ErrIncomplete
 			}
-			a.calls = append(a.calls, ToolCall{item.ID, item.Name, argumentText(item.Arguments)})
+			parsed.calls = append(parsed.calls, ToolCall{item.ID, item.Name, argumentText(item.Arguments)})
 		case "message":
 			// A response that stopped early is usable only if its answer was
 			// written to the end. Commentary announces more work.
@@ -51,11 +51,11 @@ func (o responseOutput) answer(fallback string) (answer, error) {
 				continue
 			}
 			if !complete && item.Status != "completed" {
-				return a, ErrIncomplete
+				return parsed, ErrIncomplete
 			}
 			for _, part := range item.Content {
 				if part.Type == "refusal" {
-					return a, ErrContentFiltered
+					return parsed, ErrContentFiltered
 				}
 				if part.Type == "output_text" {
 					text.WriteString(part.Text)
@@ -63,41 +63,41 @@ func (o responseOutput) answer(fallback string) (answer, error) {
 			}
 		}
 	}
-	a.text = text.String()
-	if !complete && a.text == "" {
-		return a, ErrIncomplete
+	parsed.text = text.String()
+	if !complete && parsed.text == "" {
+		return parsed, ErrIncomplete
 	}
-	if a.text == "" {
-		a.text = o.Text
+	if parsed.text == "" {
+		parsed.text = o.Text
 	}
-	if a.text == "" && len(a.calls) == 0 {
-		a.text = fallback
+	if parsed.text == "" && len(parsed.calls) == 0 {
+		parsed.text = fallback
 	}
-	return a, nil
+	return parsed, nil
 }
 
 // Reasoning items are per-run provider state. They are replayed in their
 // original order exactly once, in place of reconstructing tool calls.
 func responsesInput(messages []Message, replay bool) []any {
 	var input []any
-	for _, m := range messages {
-		if m["role"] == "tool" {
-			input = append(input, Message{"type": "function_call_output", "call_id": m["tool_call_id"], "output": m["content"]})
+	for _, message := range messages {
+		if message["role"] == "tool" {
+			input = append(input, Message{"type": "function_call_output", "call_id": message["tool_call_id"], "output": message["content"]})
 			continue
 		}
-		if items, ok := m["provider_items"].([]json.RawMessage); ok && replay && len(items) > 0 {
+		if items, ok := message["provider_items"].([]json.RawMessage); ok && replay && len(items) > 0 {
 			for _, item := range items {
 				input = append(input, item)
 			}
 			continue
 		}
-		if content := responsesContent(m["content"]); content != nil {
-			input = append(input, Message{"role": m["role"], "content": content})
+		if content := responsesContent(message["content"]); content != nil {
+			input = append(input, Message{"role": message["role"], "content": content})
 		}
-		if calls, ok := m["tool_calls"].([]map[string]any); ok {
+		if calls, ok := message["tool_calls"].([]map[string]any); ok {
 			for _, call := range calls {
-				fn, _ := call["function"].(map[string]any)
-				input = append(input, Message{"type": "function_call", "call_id": call["id"], "name": fn["name"], "arguments": fn["arguments"]})
+				function, _ := call["function"].(map[string]any)
+				input = append(input, Message{"type": "function_call", "call_id": call["id"], "name": function["name"], "arguments": function["arguments"]})
 			}
 		}
 	}
@@ -109,7 +109,7 @@ func responsesInput(messages []Message, replay bool) []any {
 func responsesContent(content any) any {
 	var texts []string
 	var typed []any
-	for _, raw := range parts(content) {
+	for _, raw := range contentParts(content) {
 		part, _ := raw.(map[string]any)
 		if image, ok := part["image_url"].(map[string]any); ok {
 			typed = append(typed, Message{"type": "input_image", "image_url": image["url"], "detail": cmp.Or(image["detail"], any("auto"))})

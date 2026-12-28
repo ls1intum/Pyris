@@ -8,18 +8,18 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-const retrievalCeiling = 10_000
+const maxSearchRows = 10_000
 
-func (s *Service) keysFilter(collection, baseURL string, keys map[material.UnitKey]bool) vector.Filter {
+func (s *Service) unitsFilter(collection, baseURL string, keys map[material.UnitKey]bool) vector.Filter {
 	return vector.And(s.db.InstanceFilter(collection, baseURL),
 		vector.ContainsAny("lecture_unit_id", material.UnitIDs(keys)))
 }
 
-func (s *Service) unitMetadata(ctx context.Context, baseURL string, keys map[material.UnitKey]bool, properties []string) (map[material.UnitKey]vector.Hit, error) {
+func (s *Service) unitRowsByKey(ctx context.Context, baseURL string, keys map[material.UnitKey]bool, properties []string) (map[material.UnitKey]vector.Hit, error) {
 	metadata := make(map[material.UnitKey]vector.Hit, len(keys))
 	// Legacy word-tokenized instance fields may match extra rows. Read beyond
 	// the expected one row per key without exceeding Weaviate's row ceiling.
-	for batch := range slices.Chunk(material.UnitIDs(keys), retrievalCeiling/10) {
+	for batch := range slices.Chunk(material.UnitIDs(keys), maxSearchRows/10) {
 		rows, err := s.db.Search(ctx, vector.LectureUnits, vector.Query{
 			Filter:     vector.And(s.db.InstanceFilter(vector.LectureUnits, baseURL), vector.ContainsAny("lecture_unit_id", batch)),
 			Properties: properties, Limit: max(100, len(batch)*10),
@@ -43,10 +43,10 @@ func (s *Service) slidesByDisplayPage(ctx context.Context, baseURL string, posit
 	}
 	units, numbers := material.UnitsAndPages(positions)
 	rows, err := s.db.Search(ctx, vector.Lectures, vector.Query{
-		Filter: vector.And(s.keysFilter(vector.Lectures, baseURL, units), vector.Or(
+		Filter: vector.And(s.unitsFilter(vector.Lectures, baseURL, units), vector.Or(
 			vector.ContainsAny("display_page_number", numbers), vector.ContainsAny("page_number", numbers),
 		)),
-		Properties: material.SlideVisibilityProperties, Limit: retrievalCeiling,
+		Properties: material.SlideVisibilityProperties, Limit: maxSearchRows,
 	})
 	if err != nil {
 		return nil, err

@@ -11,12 +11,12 @@ import (
 )
 
 type providerMessage struct {
-	Content   string `json:"content"`
-	Reasoning string `json:"reasoning_content"`
+	Content          string `json:"content"`
+	ReasoningContent string `json:"reasoning_content"`
 	// Newer vLLM versions use this name. Other gateways put an object here.
-	NewReasoning json.RawMessage `json:"reasoning"`
-	Refusal      string          `json:"refusal"`
-	Calls        []struct {
+	ReasoningValue json.RawMessage `json:"reasoning"`
+	Refusal        string          `json:"refusal"`
+	Calls          []struct {
 		Index    int    `json:"index"`
 		ID       string `json:"id"`
 		Function struct {
@@ -28,10 +28,10 @@ type providerMessage struct {
 
 func (m providerMessage) reasoning() string {
 	var text string
-	if m.Reasoning == "" && json.Unmarshal(m.NewReasoning, &text) == nil {
+	if m.ReasoningContent == "" && json.Unmarshal(m.ReasoningValue, &text) == nil {
 		return text
 	}
-	return m.Reasoning
+	return m.ReasoningContent
 }
 
 type completion struct {
@@ -51,35 +51,35 @@ func argumentText(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
 	}
-	var v string
-	if json.Unmarshal(raw, &v) == nil {
-		return v
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
 	}
 	return string(raw)
 }
 
-func (c completion) answer() (answer, error) {
-	a := answer{usage: c.Usage}
+func (c completion) answer() (providerAnswer, error) {
+	parsed := providerAnswer{usage: c.Usage}
 	if len(c.Choices) == 0 {
-		return a, ErrIncomplete
+		return parsed, ErrIncomplete
 	}
 	choice := c.Choices[0]
-	a.text, a.reasoning = choice.Message.Content, choice.Message.reasoning()
-	a.finish, a.logprobs = choice.Finish, choice.Logprobs.Content
+	parsed.text, parsed.reasoning = choice.Message.Content, choice.Message.reasoning()
+	parsed.finish, parsed.logprobs = choice.Finish, choice.Logprobs.Content
 	if choice.Message.Refusal != "" {
-		return a, ErrContentFiltered
+		return parsed, ErrContentFiltered
 	}
 	for _, call := range choice.Message.Calls {
-		a.calls = append(a.calls, ToolCall{call.ID, call.Function.Name, argumentText(call.Function.Arguments)})
+		parsed.calls = append(parsed.calls, ToolCall{call.ID, call.Function.Name, argumentText(call.Function.Arguments)})
 	}
-	return a, nil
+	return parsed, nil
 }
 
 var controlToken = regexp.MustCompile(`^<\|[a-zA-Z0-9_]+\|>$`)
 
 // A provider may expose log probabilities for both hidden reasoning and the
 // visible answer. Align bytes on token boundaries, including split UTF-8.
-func visibleLogprobs(tokens []Logprob, text string) []Logprob {
+func answerLogprobs(tokens []Logprob, text string) []Logprob {
 	if text == "" || len(tokens) == 0 {
 		return tokens
 	}
@@ -114,46 +114,46 @@ func visibleLogprobs(tokens []Logprob, text string) []Logprob {
 
 // OpenAI grants a separate reasoning budget only on some deployments. Each
 // model declares the efforts it accepts. Ties choose the lower cost effort.
-func effort(m Model, requested string) string {
-	if !m.SupportsReasoningEffort {
+func acceptedEffort(model Model, requested string) string {
+	if !model.SupportsReasoningEffort {
 		return ""
 	}
 	if requested == "" {
-		requested = m.ReasoningEffort
+		requested = model.ReasoningEffort
 	}
-	if requested == "" || len(m.ReasoningEffortValues) == 0 || slices.Contains(m.ReasoningEffortValues, requested) {
+	if requested == "" || len(model.ReasoningEffortValues) == 0 || slices.Contains(model.ReasoningEffortValues, requested) {
 		return requested
 	}
-	position := slices.Index(config.Efforts, requested)
-	best, distance := "", len(config.Efforts)+1
-	for i, candidate := range config.Efforts {
-		delta := max(i-position, position-i)
-		if delta < distance && slices.Contains(m.ReasoningEffortValues, candidate) {
-			best, distance = candidate, delta
+	position := slices.Index(config.ReasoningEfforts, requested)
+	best, distance := "", len(config.ReasoningEfforts)+1
+	for i, candidate := range config.ReasoningEfforts {
+		difference := max(i-position, position-i)
+		if difference < distance && slices.Contains(model.ReasoningEffortValues, candidate) {
+			best, distance = candidate, difference
 		}
 	}
 	return best
 }
 
-func leadingOnly(messages []Message) []Message {
+func withLeadingSystemMessageOnly(messages []Message) []Message {
 	var result []Message
 	leading, hasUser := true, false
-	for _, msg := range messages {
-		if msg["role"] != "system" {
+	for _, message := range messages {
+		if message["role"] != "system" {
 			leading = false
-			hasUser = hasUser || msg["role"] == "user"
-			result = append(result, msg)
+			hasUser = hasUser || message["role"] == "user"
+			result = append(result, message)
 			continue
 		}
 		if !leading {
-			content := append(parts("[System note]"), parts(msg["content"])...)
+			content := append(contentParts("[System note]"), contentParts(message["content"])...)
 			result = append(result, Message{"role": "user", "content": content})
 			hasUser = true
 		} else if len(result) > 0 {
-			content := append(slices.Clone(parts(result[0]["content"])), parts(msg["content"])...)
+			content := append(slices.Clone(contentParts(result[0]["content"])), contentParts(message["content"])...)
 			result[0] = Message{"role": "system", "content": content}
 		} else {
-			result = append(result, msg)
+			result = append(result, message)
 		}
 	}
 	if !hasUser && len(result) > 0 && result[0]["role"] == "system" {
@@ -162,50 +162,50 @@ func leadingOnly(messages []Message) []Message {
 	return result
 }
 
-func chatParams(m Model, r ChatRequest) (string, map[string]any) {
-	messages, format := r.Messages, r.ResponseFormat
-	if format["type"] == "json_schema" && !m.SupportsStructuredOutput {
+func chatParameters(model Model, request ChatRequest) (string, map[string]any) {
+	messages, format := request.Messages, request.ResponseFormat
+	if format["type"] == "json_schema" && !model.SupportsStructuredOutput {
 		schema, _ := format["json_schema"].(map[string]any)
 		data, _ := json.Marshal(schema["schema"])
 		messages = append(slices.Clone(messages), Message{"role": "system", "content": "Return only a JSON object matching this schema: " + string(data)})
 		format = map[string]any{"type": "json_object"}
 	}
-	if m.LeadingSystemMessageOnly && !m.UseResponsesAPI {
-		messages = leadingOnly(messages)
+	if model.LeadingSystemMessageOnly && !model.UseResponsesAPI {
+		messages = withLeadingSystemMessageOnly(messages)
 	}
-	if m.Type == "ollama" {
-		return "chat", ollamaParams(m, r, messages, format)
+	if model.Type == "ollama" {
+		return "chat", ollamaParameters(model, request, messages, format)
 	}
 	route := "chat/completions"
-	params := map[string]any{"model": m.Model}
-	if r.Temperature != nil && m.SupportsTemperature {
-		params["temperature"] = *r.Temperature
+	parameters := map[string]any{"model": model.Model}
+	if request.Temperature != nil && model.SupportsTemperature {
+		parameters["temperature"] = *request.Temperature
 	}
-	if len(r.Tools) > 0 && (r.ToolChoice != "none" || m.SupportsToolChoice) {
-		params["tools"] = r.Tools
-		if r.ToolChoice != "" && m.SupportsToolChoice {
-			params["tool_choice"] = r.ToolChoice
+	if len(request.Tools) > 0 && (request.ToolChoice != "none" || model.SupportsToolChoice) {
+		parameters["tools"] = request.Tools
+		if request.ToolChoice != "" && model.SupportsToolChoice {
+			parameters["tool_choice"] = request.ToolChoice
 		}
 	}
-	if r.OnDelta != nil {
-		params["stream"] = true
+	if request.OnDelta != nil {
+		parameters["stream"] = true
 	}
-	reasoning := effort(m, r.ReasoningEffort)
-	if m.UseResponsesAPI {
+	reasoning := acceptedEffort(model, request.ReasoningEffort)
+	if model.UseResponsesAPI {
 		route = "responses"
-		if m.Type == "azure_chat" {
-			params["model"] = m.AzureDeployment
+		if model.Type == "azure_chat" {
+			parameters["model"] = model.AzureDeployment
 		}
-		params["input"] = responsesInput(messages, m.ReplayReasoningItems)
-		params["store"] = false
-		if m.ReplayReasoningItems {
-			params["include"] = []string{"reasoning.encrypted_content"}
+		parameters["input"] = responsesInput(messages, model.ReplayReasoningItems)
+		parameters["store"] = false
+		if model.ReplayReasoningItems {
+			parameters["include"] = []string{"reasoning.encrypted_content"}
 		}
 		if reasoning != "" {
-			params["reasoning"] = map[string]string{"effort": reasoning}
+			parameters["reasoning"] = map[string]string{"effort": reasoning}
 		}
-		if r.MaxTokens > 0 {
-			params["max_output_tokens"] = r.MaxTokens + m.ReasoningTokenAllowance
+		if request.MaxTokens > 0 {
+			parameters["max_output_tokens"] = request.MaxTokens + model.ReasoningTokenAllowance
 		}
 		if len(format) > 0 {
 			if format["type"] == "json_schema" {
@@ -216,42 +216,42 @@ func chatParams(m Model, r ChatRequest) (string, map[string]any) {
 				}
 				format["type"] = "json_schema"
 			}
-			params["text"] = map[string]any{"format": format}
+			parameters["text"] = map[string]any{"format": format}
 		}
-		if params["tools"] != nil {
-			tools := make([]map[string]any, 0, len(r.Tools))
-			for _, t := range r.Tools {
-				if fn, ok := t["function"].(map[string]any); ok {
-					flat := maps.Clone(fn)
-					flat["type"] = "function"
-					tools = append(tools, flat)
+		if parameters["tools"] != nil {
+			tools := make([]map[string]any, 0, len(request.Tools))
+			for _, tool := range request.Tools {
+				if function, ok := tool["function"].(map[string]any); ok {
+					definition := maps.Clone(function)
+					definition["type"] = "function"
+					tools = append(tools, definition)
 				} else {
-					tools = append(tools, t)
+					tools = append(tools, tool)
 				}
 			}
-			params["tools"] = tools
+			parameters["tools"] = tools
 		}
 	} else {
-		params["messages"] = messages
+		parameters["messages"] = messages
 		if reasoning != "" {
-			params["reasoning_effort"] = reasoning
+			parameters["reasoning_effort"] = reasoning
 		}
-		if r.MaxTokens > 0 {
-			params["max_completion_tokens"] = r.MaxTokens + m.ReasoningTokenAllowance
+		if request.MaxTokens > 0 {
+			parameters["max_completion_tokens"] = request.MaxTokens + model.ReasoningTokenAllowance
 		}
 		if len(format) > 0 {
-			params["response_format"] = format
+			parameters["response_format"] = format
 		}
-		if r.OnDelta != nil {
-			params["stream_options"] = map[string]bool{"include_usage": true}
+		if request.OnDelta != nil {
+			parameters["stream_options"] = map[string]bool{"include_usage": true}
 		}
-		if r.Logprobs && m.SupportsLogprobs {
-			params["logprobs"] = true
-			if r.TopLogprobs > 0 && m.SupportsTopLogprobs {
-				params["top_logprobs"] = min(20, r.TopLogprobs)
+		if request.Logprobs && model.SupportsLogprobs {
+			parameters["logprobs"] = true
+			if request.TopLogprobs > 0 && model.SupportsTopLogprobs {
+				parameters["top_logprobs"] = min(20, request.TopLogprobs)
 			}
 		}
 	}
-	maps.Copy(params, m.ExtraBody)
-	return route, params
+	maps.Copy(parameters, model.ExtraBody)
+	return route, parameters
 }

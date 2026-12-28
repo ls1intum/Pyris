@@ -20,11 +20,11 @@ import (
 
 const inconsistencyBilling = "IRIS_INCONSISTENCY_CHECK"
 
-func (s *Service) FindInconsistencies(ctx context.Context, dto api.InconsistencyCheckPipelineExecutionDTO, cb callback.Reporter) (callback.Fields, error) {
-	r := agent.Run{Clients: (*agent.Clients)(s), Reporter: cb, Settings: dto.Execution.Settings}
-	cb.Update(nil)
+func (s *Service) FindInconsistencies(ctx context.Context, request api.InconsistencyCheckPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
+	run := agent.Run{Clients: (*agent.Clients)(s), Reporter: reporter, Settings: request.Execution.Settings}
+	reporter.Update(nil)
 
-	exercise := dto.Exercise
+	exercise := request.Exercise
 	templateFiles := api.Value(exercise.TemplateRepository)
 	solutionFiles := api.Value(exercise.SolutionRepository)
 	fileSet := make(map[string]struct{}, len(templateFiles)+len(solutionFiles))
@@ -42,7 +42,7 @@ func (s *Service) FindInconsistencies(ctx context.Context, dto api.Inconsistency
 	}
 	responses := make([]solverResult, len(paths))
 	jobs := make(chan int)
-	solverRole := r.Role("inconsistency_check_pipeline", "solver")
+	solverRole := run.Role("inconsistency_check_pipeline", "solver")
 	var workers guard.WaitGroup
 	// Use the same bounded fanout as LangChain's Python thread pool.
 	for range min(len(paths), runtime.GOMAXPROCS(0)+4, 32) {
@@ -51,7 +51,7 @@ func (s *Service) FindInconsistencies(ctx context.Context, dto api.Inconsistency
 				path := paths[i]
 				prompt := prompts.Render("inconsistency_solver", prompts.Data{
 					"file_path": path, "problem_statement": api.Value(exercise.ProblemStatement),
-					"template_file": exerciseFile(templateFiles, path), "solution_file": exerciseFile(solutionFiles, path),
+					"template_file": fileOrNotice(templateFiles, path), "solution_file": fileOrNotice(solutionFiles, path),
 				})
 				result, err := guard.Call(ctx, func() (llm.ChatResult, error) {
 					return s.Models.Chat(ctx, llm.ChatRequest{
@@ -77,7 +77,7 @@ dispatch:
 	var issues []string
 	var solverErr error
 	for i, response := range responses {
-		r.Usage = append(r.Usage, response.result.Usage...)
+		run.Usage = append(run.Usage, response.result.Usage...)
 		if solverErr == nil {
 			solverErr = response.err
 		}
@@ -85,30 +85,30 @@ dispatch:
 			paths[i], response.result.Text))
 	}
 	if solverErr != nil || ctx.Err() != nil {
-		return r.Failed(ctx, "Fatal error.", solverErr)
+		return run.Failed(ctx, "Fatal error.", solverErr)
 	}
 	prompt := prompts.Render("inconsistency_prettify", prompts.Data{
 		"problem_statement": api.Value(exercise.ProblemStatement), "consistency_issues": strings.Join(issues, "\n"),
 	})
-	summary, err := r.Chat(ctx, llm.ChatRequest{
-		Role: r.Role("inconsistency_check_pipeline", "prettify"), PipelineID: inconsistencyBilling,
+	summary, err := run.Chat(ctx, llm.ChatRequest{
+		Role: run.Role("inconsistency_check_pipeline", "prettify"), PipelineID: inconsistencyBilling,
 		Messages: []llm.Message{llm.TextMessage("user", prompt)},
 	})
 	if err != nil {
-		return r.Failed(ctx, "Fatal error.", err)
+		return run.Failed(ctx, "Fatal error.", err)
 	}
 	result := modeltext.UnwrapMarkdown(summary.Text)
-	result = topHeading.ReplaceAllString(result, "")
-	result = summaryHeading.ReplaceAllString(result, "")
-	return r.Complete(callback.Fields{"result": result}), nil
+	result = topHeadingPattern.ReplaceAllString(result, "")
+	result = summaryHeadingPattern.ReplaceAllString(result, "")
+	return run.WithUsage(callback.Fields{"result": result}), nil
 }
 
 var (
-	topHeading     = regexp.MustCompile("^#\\s.*?\\n")
-	summaryHeading = regexp.MustCompile("^#+.*?Summary of Consistency Issues\\s*\\n")
+	topHeadingPattern     = regexp.MustCompile("^#\\s.*?\\n")
+	summaryHeadingPattern = regexp.MustCompile("^#+.*?Summary of Consistency Issues\\s*\\n")
 )
 
-func exerciseFile(files map[string]string, path string) string {
+func fileOrNotice(files map[string]string, path string) string {
 	if file, ok := files[path]; ok {
 		return file
 	}

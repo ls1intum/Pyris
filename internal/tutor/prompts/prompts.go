@@ -15,10 +15,10 @@ var promptFiles embed.FS
 
 type Data map[string]any
 
-var prompts = loadPrompts()
+var templates = loadTemplates()
 
-func loadPrompts() *template.Template {
-	set := template.New("prompts").Option("missingkey=error").Funcs(template.FuncMap{
+func loadTemplates() *template.Template {
+	loaded := template.New("prompts").Option("missingkey=error").Funcs(template.FuncMap{
 		"asData": asData,
 		"asInt":  func(value float64) int { return int(value) },
 		"withHeading": func(data Data, heading string) Data {
@@ -44,14 +44,14 @@ func loadPrompts() *template.Template {
 			// These templates omit the file's final newline on the wire.
 			text = strings.TrimSuffix(text, "\n")
 		}
-		template.Must(set.New(name).Parse(text))
+		template.Must(loaded.New(name).Parse(text))
 	}
-	return set
+	return loaded
 }
 
 func Render(name string, data Data) string {
 	var result bytes.Buffer
-	if err := prompts.ExecuteTemplate(&result, name, data); err != nil {
+	if err := templates.ExecuteTemplate(&result, name, data); err != nil {
 		// All model prompts and template arguments are set by this package.
 		panic(err)
 	}

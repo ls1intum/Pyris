@@ -27,13 +27,13 @@ func AfterLatestSummary(history []api.PyrisMessage) (string, []api.PyrisMessage)
 		if message.Sender != api.SUMMARY {
 			continue
 		}
-		content := FirstContent(message)
-		data := content.JSON
-		if content.Text != nil {
-			data = []byte(*content.Text)
+		firstContent := FirstContent(message)
+		stored := firstContent.JSON
+		if firstContent.Text != nil {
+			stored = []byte(*firstContent.Text)
 		}
 		var candidate Summary
-		if err := json.Unmarshal(data, &candidate); err != nil || strings.TrimSpace(candidate.Text) == "" {
+		if err := json.Unmarshal(stored, &candidate); err != nil || strings.TrimSpace(candidate.Text) == "" {
 			continue
 		}
 		if index, ok := positionByID[candidate.CoversThroughMessageID]; ok && index > position {
@@ -49,7 +49,7 @@ func Size(message api.PyrisMessage) int {
 	}{Contents: api.Value(message.Contents)}))
 }
 
-func FitInto(history []api.PyrisMessage, maxInputTokens int) []api.PyrisMessage {
+func LatestWithin(history []api.PyrisMessage, maxInputTokens int) []api.PyrisMessage {
 	limit := maxInputTokens * 3 / 5 * 4
 	sizes := make([]int, len(history))
 	total := 0

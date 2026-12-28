@@ -23,17 +23,17 @@ type Object struct {
 const batchSize = 100
 
 func (c *Client) Write(ctx context.Context, collection string, objects []Object) error {
-	c.schemasMu.RLock()
-	named := c.namedDefault[collection]
-	c.schemasMu.RUnlock()
-	ctx = WithRetry(ctx)
+	c.schemaMu.RLock()
+	hasNamedVector := c.namedVectors[collection]
+	c.schemaMu.RUnlock()
+	ctx = WithRetryBudget(ctx)
 	for start := 0; start < len(objects); start += batchSize {
-		take := objects[start:min(start+batchSize, len(objects))]
-		pending := make([]Object, len(take))
-		copy(pending, take)
+		chunk := objects[start:min(start+batchSize, len(objects))]
+		pending := make([]Object, len(chunk))
+		copy(pending, chunk)
 		for i := range pending {
 			pending[i].Class = collection
-			if named {
+			if hasNamedVector {
 				pending[i].Vectors = map[string][]float32{"default": pending[i].Vector}
 				pending[i].Vector = nil
 			}
@@ -86,7 +86,7 @@ func (c *Client) writeBatch(ctx context.Context, collection string, pending []Ob
 			} else {
 				failure = fmt.Errorf("unrecognized write status %q", received.Result.Status)
 			}
-			if !transient(failure) {
+			if !isTransient(failure) {
 				return fmt.Errorf("%s batch write: %w", collection, failure)
 			}
 			if firstTransient == nil {
@@ -117,7 +117,7 @@ func (c *Client) Exists(ctx context.Context, collection, id string) (bool, error
 	err := retry(ctx, func() error {
 		return c.request(ctx, http.MethodHead, objectPath(collection, id), nil, nil)
 	})
-	if statusIs(err, http.StatusNotFound) {
+	if hasStatus(err, http.StatusNotFound) {
 		return false, nil
 	}
 	return err == nil, err
@@ -153,21 +153,21 @@ func (c *Client) Scan(ctx context.Context, collection string, properties []strin
 }
 
 // Confirm drops stale index entries whose objects cannot be read from storage.
-func (c *Client) Confirm(ctx context.Context, collection string, rows []Hit, concurrency int) ([]Hit, error) {
+func (c *Client) ConfirmStored(ctx context.Context, collection string, rows []Hit, concurrency int) ([]Hit, error) {
 	if len(rows) == 0 {
 		return rows, nil
 	}
-	ctx, cancel := context.WithCancel(WithRetry(ctx))
+	ctx, cancel := context.WithCancel(WithRetryBudget(ctx))
 	defer cancel()
-	var wg sync.WaitGroup
+	var workers sync.WaitGroup
 	var firstError error
 	var once sync.Once
 	present := make([]bool, len(rows))
-	jobs := make(chan int)
+	positions := make(chan int)
 	for range min(len(rows), max(1, concurrency)) {
-		wg.Go(func() {
-			for i := range jobs {
-				found, err := guard.Call(ctx, func() (bool, error) { return c.Exists(ctx, collection, rows[i].ID) })
+		workers.Go(func() {
+			for position := range positions {
+				found, err := guard.Call(ctx, func() (bool, error) { return c.Exists(ctx, collection, rows[position].ID) })
 				if err != nil {
 					once.Do(func() {
 						firstError = err
@@ -175,20 +175,20 @@ func (c *Client) Confirm(ctx context.Context, collection string, rows []Hit, con
 					})
 					return
 				}
-				present[i] = found
+				present[position] = found
 			}
 		})
 	}
 send:
-	for i := range rows {
+	for position := range rows {
 		select {
-		case jobs <- i:
+		case positions <- position:
 		case <-ctx.Done():
 			break send
 		}
 	}
-	close(jobs)
-	wg.Wait()
+	close(positions)
+	workers.Wait()
 	if firstError != nil {
 		return nil, firstError
 	}
@@ -196,8 +196,8 @@ send:
 		return nil, err
 	}
 	confirmed := make([]Hit, 0, len(rows))
-	for i, row := range rows {
-		if present[i] {
+	for position, row := range rows {
+		if present[position] {
 			confirmed = append(confirmed, row)
 		}
 	}
@@ -207,13 +207,13 @@ send:
 // Delete removes rows matched by a scoped predicate, checking per-object
 // failures and continuing when Weaviate caps the number deleted in one call.
 func (c *Client) Delete(ctx context.Context, collection string, filter Filter) (int, error) {
-	if c.rpcErr != nil {
-		return 0, c.rpcErr
+	if c.rpcError != nil {
+		return 0, c.rpcError
 	}
 	if filter.request == nil {
 		return 0, fmt.Errorf("refusing unfiltered delete of %s", collection)
 	}
-	ctx = WithRetry(ctx)
+	ctx = WithRetryBudget(ctx)
 	total := 0
 	request := &weaviate.BatchDeleteRequest{Collection: collection, Filters: filter.request}
 	for {

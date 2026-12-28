@@ -26,7 +26,7 @@ func (r *Reporter) Progress(fields callback.Fields) {
 	r.Frames = append(r.Frames, fields)
 }
 
-func (r *Reporter) Delta(text string, clean func(string) string) {
+func (r *Reporter) AppendDraft(text string, clean func(string) string) {
 	r.raw += text
 	if draft := clean(r.raw); draft != r.Draft {
 		r.Draft = draft
@@ -34,11 +34,11 @@ func (r *Reporter) Delta(text string, clean func(string) string) {
 	}
 }
 
-func (r *Reporter) ResetDelta() { r.raw, r.Draft = "", ""; r.Resets++ }
+func (r *Reporter) ResetDraft() { r.raw, r.Draft = "", ""; r.Resets++ }
 
 func (r *Reporter) Flush() {}
 
-func (r *Reporter) Command(command callback.Fields) (bool, error) {
+func (r *Reporter) SendCommand(command callback.Fields) (bool, error) {
 	r.Commands = append(r.Commands, command)
 	return r.AcceptCommands, nil
 }

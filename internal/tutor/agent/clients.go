@@ -8,18 +8,18 @@ import (
 )
 
 type ModelClient interface {
-	Resolve(llm.Role) (llm.Model, error)
-	Chat(context.Context, llm.ChatRequest) (llm.ChatResult, error)
+	Resolve(role llm.Role) (llm.Model, error)
+	Chat(ctx context.Context, request llm.ChatRequest) (llm.ChatResult, error)
 }
 
 type CourseRetrieval interface {
-	MCQMaterial(context.Context, material.Scope) (string, error)
-	RetrieveLecture(context.Context, material.Scope, string, bool) (material.LectureContent, error)
-	ContextContent(context.Context, material.Scope, []material.SlidePosition, []material.VideoPosition) (material.LectureContent, error)
-	CourseMaterialLanguage(context.Context, material.Scope) (string, error)
-	HasLectures(context.Context, material.Scope) bool
-	HasFAQs(context.Context, material.Scope) bool
-	RetrieveFAQs(context.Context, material.Scope, string, int, float64, bool) ([]material.FAQ, error)
+	QuizMaterial(ctx context.Context, scope material.Scope) (string, error)
+	RetrieveLecture(ctx context.Context, scope material.Scope, query string, local bool) (material.LectureContent, error)
+	ContentAt(ctx context.Context, scope material.Scope, slides []material.SlidePosition, videos []material.VideoPosition) (material.LectureContent, error)
+	CourseMaterialLanguage(ctx context.Context, scope material.Scope) (string, error)
+	HasLectures(ctx context.Context, scope material.Scope) bool
+	HasFAQs(ctx context.Context, scope material.Scope) bool
+	RetrieveFAQs(ctx context.Context, scope material.Scope, query string, limit int, alpha float64, local bool) ([]material.FAQ, error)
 }
 
 // clients holds the shared clients. A run owns its own history, tools and usage.

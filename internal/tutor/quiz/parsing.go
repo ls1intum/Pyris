@@ -9,7 +9,7 @@ import (
 )
 
 func parseQuestion(text string) (conversation.QuizQuestion, error) {
-	var raw struct {
+	var candidate struct {
 		Type        string            `json:"type"`
 		Question    string            `json:"question"`
 		Explanation string            `json:"explanation"`
@@ -53,18 +53,18 @@ func parseQuestion(text string) (conversation.QuizQuestion, error) {
 				return false
 			}
 		}
-		parseErr = json.Unmarshal(value, &raw)
+		parseErr = json.Unmarshal(value, &candidate)
 		return true
 	})
 	if parseErr != nil {
 		return conversation.QuizQuestion{}, parseErr
 	}
-	if !found || (raw.Type != "" && raw.Type != "mcq") || raw.Question == "" || raw.Explanation == "" || len(raw.Options) != 4 {
+	if !found || (candidate.Type != "" && candidate.Type != "mcq") || candidate.Question == "" || candidate.Explanation == "" || len(candidate.Options) != 4 {
 		return conversation.QuizQuestion{}, errors.New("invalid or missing MCQ question")
 	}
-	options := make([]conversation.QuizOption, len(raw.Options))
+	options := make([]conversation.QuizOption, len(candidate.Options))
 	correct := 0
-	for i, option := range raw.Options {
+	for i, option := range candidate.Options {
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(option, &fields); err != nil {
 			return conversation.QuizQuestion{}, errors.New("invalid MCQ option")
@@ -84,5 +84,5 @@ func parseQuestion(text string) (conversation.QuizQuestion, error) {
 	if correct != 1 {
 		return conversation.QuizQuestion{}, errors.New("MCQ must have one correct option")
 	}
-	return conversation.QuizQuestion{Type: "mcq", Question: &raw.Question, Options: options, Explanation: raw.Explanation, Source: raw.Source}, nil
+	return conversation.QuizQuestion{Type: "mcq", Question: &candidate.Question, Options: options, Explanation: candidate.Explanation, Source: candidate.Source}, nil
 }

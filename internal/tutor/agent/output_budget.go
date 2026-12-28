@@ -7,7 +7,7 @@ type OutputBudget struct {
 	Remaining int
 }
 
-func (b *OutputBudget) cap(text string) string {
+func (b *OutputBudget) shorten(text string) string {
 	if b == nil {
 		return text
 	}

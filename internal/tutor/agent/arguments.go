@@ -33,13 +33,13 @@ func (a Arguments) OptionalNumber(name string) *float64 {
 	return nil
 }
 
-func parseArguments(raw string) (Arguments, error) {
-	args := Arguments{}
-	if raw == "" {
-		return args, nil
+func parseArguments(text string) (Arguments, error) {
+	arguments := Arguments{}
+	if text == "" {
+		return arguments, nil
 	}
 	decoded := map[string]json.RawMessage{}
-	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+	if err := json.Unmarshal([]byte(text), &decoded); err != nil {
 		return nil, errors.New("tool arguments must be a valid JSON object")
 	}
 	if decoded == nil {
@@ -52,9 +52,9 @@ func parseArguments(raw string) (Arguments, error) {
 		if err := decoder.Decode(&argument); err != nil {
 			return nil, err
 		}
-		args[name] = argument
+		arguments[name] = argument
 	}
-	return args, nil
+	return arguments, nil
 }
 
 func coerceArgument(value any, kind string) (any, bool) {
@@ -65,16 +65,16 @@ func coerceArgument(value any, kind string) (any, bool) {
 	case "integer":
 		switch value := value.(type) {
 		case json.Number:
-			n, err := value.Int64()
+			parsed, err := value.Int64()
 			if err == nil {
-				return int(n), true
+				return int(parsed), true
 			}
 			decimal, err := value.Float64()
 			integer := int(decimal)
 			return integer, err == nil && float64(integer) == decimal
 		case string:
-			n, err := strconv.Atoi(strings.TrimSpace(value))
-			return n, err == nil
+			parsed, err := strconv.Atoi(strings.TrimSpace(value))
+			return parsed, err == nil
 		case bool:
 			if value {
 				return 1, true
@@ -84,11 +84,11 @@ func coerceArgument(value any, kind string) (any, bool) {
 	case "number":
 		switch value := value.(type) {
 		case json.Number:
-			n, err := value.Float64()
-			return n, err == nil
+			parsed, err := value.Float64()
+			return parsed, err == nil
 		case string:
-			n, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-			return n, err == nil
+			parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			return parsed, err == nil
 		case bool:
 			if value {
 				return 1.0, true
