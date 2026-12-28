@@ -1,5 +1,7 @@
 package search
 
+// This file puts the passages for the chat in order.
+
 import (
 	"context"
 	"log/slog"
@@ -10,6 +12,13 @@ import (
 	"github.com/ls1intum/Pyris/internal/search/material"
 )
 
+// rerankPassages returns the best passages. pipeline selects the reranker. If
+// useSummary is true, the summaries are compared with the query instead of the
+// texts.
+//
+// The reranker is optional. After a failure, it is not used for one minute by
+// any chat, because every chat would otherwise wait for the same failure. The
+// first passages in the order of the database are returned instead.
 func (s *Service) rerankPassages(ctx context.Context, pipeline string, local bool, query string, passages []material.Passage, useSummary bool) []material.Passage {
 	text := func(passage material.Passage) string {
 		if useSummary {

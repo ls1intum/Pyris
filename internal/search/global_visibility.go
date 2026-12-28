@@ -1,5 +1,7 @@
 package search
 
+// This file turns the rights of a user into rules for a search.
+
 import (
 	"errors"
 	"slices"
@@ -11,15 +13,32 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// visibilityPolicy says what a global search may show. Artemis has calculated
+// the rights, and Pyris applies them.
 type visibilityPolicy struct {
-	baseURL         string
-	now             time.Time
-	unrestricted    bool
-	staffCourses    map[int]bool
-	allowedCourses  []int
+	baseURL string
+	// now is the moment for release dates. Artemis can set it, so that both use
+	// the same clock.
+	now time.Time
+	// unrestricted is true for administrators, who also see what is not
+	// released.
+	unrestricted bool
+	// staffCourses are the courses in which the user may see units that are not
+	// released.
+	staffCourses map[int]bool
+	// allowedCourses are the only courses to search. Nil means all courses, an
+	// empty list means none.
+	allowedCourses []int
+	// excludedCourses are never searched.
 	excludedCourses []int
 }
 
+// newVisibilityPolicy builds the policy for a request. included and excluded
+// are the choice of the user, access contains the rights. A course outside of
+// the rights is dropped from the choice.
+//
+// Without access, the choice alone decides. Artemis versions that do not send
+// rights have already limited the choice.
 func newVisibilityPolicy(baseURL string, access *api.AccessContext, included, excluded *[]int) (visibilityPolicy, error) {
 	if strings.TrimSpace(baseURL) == "" {
 		return visibilityPolicy{}, errors.New("artemisBaseUrl must not be blank")
@@ -56,6 +75,7 @@ func newVisibilityPolicy(baseURL string, access *api.AccessContext, included, ex
 	return policy, nil
 }
 
+// setOf returns a set of the numbers.
 func setOf(values []int) map[int]bool {
 	set := make(map[int]bool, len(values))
 	for _, value := range values {
@@ -64,6 +84,8 @@ func setOf(values []int) map[int]bool {
 	return set
 }
 
+// permitsNoCourse reports whether nothing can be found. The search is skipped
+// then, before a model is called.
 func (p visibilityPolicy) permitsNoCourse() bool {
 	if p.allowedCourses == nil {
 		return false
@@ -77,6 +99,8 @@ func (p visibilityPolicy) permitsNoCourse() bool {
 	return true
 }
 
+// permitsUnit reports whether the user may see a unit at this moment. Hidden
+// slides are checked separately, because they are hidden from everybody.
 func (p visibilityPolicy) permitsUnit(unit vector.Hit, key material.UnitKey) bool {
 	return key.BaseURL == p.baseURL && (p.unrestricted || p.staffCourses[key.CourseID] || material.UnitReleased(unit, p.now))
 }

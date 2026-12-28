@@ -1,5 +1,8 @@
 package search
 
+// This file adds further passages of the best lecture units to the sources of
+// an answer.
+
 import (
 	"context"
 
@@ -8,6 +11,13 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// expandUnits appends passages from the units of the best candidates. anchors
+// are the ranked candidates, best first.
+//
+// In the ranking, all passages of a unit compete for a place, although the
+// answer is known to be somewhere in this unit. The additional passages are
+// read directly. They come after the ranked ones and get the score of their
+// unit.
 func (s *Service) expandUnits(ctx context.Context, policy visibilityPolicy, anchors []searchCandidate) ([]searchCandidate, error) {
 	keys := make([]material.UnitKey, 0, min(len(anchors), s.cfg.GlobalSearchExpandMaxUnits))
 	bestScores := make(map[material.UnitKey]float64)
@@ -64,11 +74,12 @@ func (s *Service) expandUnits(ctx context.Context, policy visibilityPolicy, anch
 	return anchors, nil
 }
 
+// unitRows reads the rows of the given units that meet condition.
 func (s *Service) unitRows(ctx context.Context, collection string, keys []material.UnitKey, properties []string, condition vector.Filter) ([]vector.Hit, error) {
 	remaining := s.cfg.GlobalSearchExpandFetchLimit
 	var hits []vector.Hit
-	// Fetch in anchor order so lower-ranked units cannot exhaust the shared
-	// raw-row budget ahead of the highest-ranked unit.
+	// One unit after the other: a unit further down must not take the rows of
+	// the best one.
 	for _, key := range keys {
 		if remaining <= 0 {
 			break

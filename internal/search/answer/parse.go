@@ -1,5 +1,7 @@
 package answer
 
+// This file separates the answer from the rest of the output.
+
 import (
 	"encoding/json"
 	"regexp"
@@ -9,22 +11,31 @@ import (
 	"unicode/utf8"
 )
 
+// NoAnswer is what the prompt tells the model to write if the sources do not
+// answer the question.
 const NoAnswer = "!none!"
 
+// Patterns for things that do not belong in an answer.
 var (
-	repeatedHeader  = regexp.MustCompile(`\s*[—-]\s*Course information\b`)
+	// repeatedHeader matches a part of the heading that the prompt puts above
+	// course information. Models repeat it as if it was part of the name.
+	repeatedHeader = regexp.MustCompile(`\s*[—-]\s*Course information\b`)
+	// trailingSources matches a list of sources at the end of the text.
 	trailingSources = regexp.MustCompile(`(?i)\s*used[_ ]?sources\s*:?\s*\[([^\]]*)\]\s*\.?\s*$`)
-	rejectedAnswer  = regexp.MustCompile(`(?i)not (?:covered|mentioned|discussed|found|available|provided|present|included)|not (?:in|part of) the (?:course|lecture|material|content|slides)|no (?:mention|reference|explanation|definition|description|information)|does not (?:cover|mention|discuss|provide|include|contain|address)|can(?:not|['’]t) (?:answer|find|provide|address)`)
-	digits          = regexp.MustCompile(`\d+`)
+	// rejectedAnswer matches phrases with which a model says in its own words
+	// that it has no answer.
+	rejectedAnswer = regexp.MustCompile(`(?i)not (?:covered|mentioned|discussed|found|available|provided|present|included)|not (?:in|part of) the (?:course|lecture|material|content|slides)|no (?:mention|reference|explanation|definition|description|information)|does not (?:cover|mention|discuss|provide|include|contain|address)|can(?:not|['’]t) (?:answer|find|provide|address)`)
+	// digits matches one number in such a list.
+	digits = regexp.MustCompile(`\d+`)
 )
 
+// withoutCodeFence removes a code block around the whole answer if it contains
+// JSON or a refusal. Any other code block belongs to the answer.
 func withoutCodeFence(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if !strings.HasPrefix(raw, "```") {
 		return raw
 	}
-	// Legacy JSON may come wrapped in a fence. Leave actual Markdown code
-	// fences in a plain-text answer intact.
 	body := strings.TrimSpace(strings.TrimSuffix(raw[3:], "```"))
 	if strings.HasPrefix(body, "json\n") || strings.HasPrefix(body, "json\r") {
 		return strings.TrimSpace(body[4:])
@@ -35,12 +46,18 @@ func withoutCodeFence(raw string) string {
 	return raw
 }
 
+// IsRefusal reports whether the model followed the instruction and wrote
+// [NoAnswer]. The word can also come after a text that the model has started
+// before.
 func IsRefusal(raw string) bool {
 	cleaned := strings.ToLower(withoutCodeFence(raw))
 	cleaned = strings.TrimSpace(strings.TrimRight(cleaned, "."))
 	return strings.HasPrefix(cleaned, NoAnswer) || strings.HasSuffix(cleaned, NoAnswer)
 }
 
+// Parse returns the text of an answer and the positions of the used sources,
+// which start at 0. sourceCount is the number of sources in the prompt. The
+// text is empty if there is no answer, or if it names no source.
 func Parse(raw string, sourceCount int) (string, map[int]bool) {
 	if IsRefusal(raw) {
 		return "", nil
@@ -49,8 +66,9 @@ func Parse(raw string, sourceCount int) (string, map[int]bool) {
 	text, claimedSources := splitAnswer(cleaned, sourceCount)
 	text = repeatedHeader.ReplaceAllString(text, "")
 
-	// Inline markers are authoritative when present, even when every marker
-	// was invalid and the legacy JSON envelope claims a source.
+	// Numbers in the text count more than a list. This holds even if all of
+	// them are wrong: a list must not give support to a statement whose own
+	// source does not exist.
 	if claimCitation.MatchString(text) {
 		claimedSources = make(map[int]bool)
 		text = rewriteMarkers(text, func(ids []int) []int {
@@ -67,12 +85,16 @@ func Parse(raw string, sourceCount int) (string, map[int]bool) {
 		})
 	}
 	text = strings.TrimRightFunc(trailingSources.ReplaceAllString(text, ""), unicode.IsSpace)
+	// A short text with a typical phrase is a refusal. A long answer can
+	// contain the same phrase in a useful sentence.
 	if len(claimedSources) == 0 || utf8.RuneCountInString(text) < 120 && rejectedAnswer.MatchString(text) {
 		return "", claimedSources
 	}
 	return text, claimedSources
 }
 
+// splitAnswer returns the text and the sources that are listed outside of it,
+// either in JSON or in a line at the end.
 func splitAnswer(cleaned string, sourceCount int) (string, map[int]bool) {
 	record := parseAnswerJSON(cleaned)
 	if record == nil {
@@ -107,12 +129,14 @@ func splitAnswer(cleaned string, sourceCount int) (string, map[int]bool) {
 	return cleaned, used
 }
 
+// parseAnswerJSON returns the fields of a JSON object, or nil. If the text is
+// no valid JSON, it tries again with doubled backslashes, because models forget
+// to escape them in formulas.
 func parseAnswerJSON(raw string) map[string]json.RawMessage {
 	var object map[string]json.RawMessage
 	if json.Unmarshal([]byte(raw), &object) == nil {
 		return object
 	}
-	// Some older model responses embedded unescaped LaTeX in JSON strings.
 	var repaired strings.Builder
 	for i := 0; i < len(raw); i++ {
 		if raw[i] == '\\' && i+1 < len(raw) {

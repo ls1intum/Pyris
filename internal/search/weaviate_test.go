@@ -1,5 +1,8 @@
 package search
 
+// This file tests all searches with a real database and a small model provider.
+// It only runs in Docker, see integration/compose.yml.
+
 import (
 	"context"
 	"encoding/json"
@@ -28,26 +31,44 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// IDs of the content in the tests. They are larger than 32 bits, because the
+// IDs of Artemis can be.
 const (
-	testCourseID  = 1<<31 + 73
+	// testCourseID is the course of the user. The next number is a course that
+	// the user may not see.
+	testCourseID = 1<<31 + 73
+	// testLectureID is the only lecture.
 	testLectureID = 1<<31 + 93
-	testUnitID    = 1<<31 + 103
+	// testUnitID is the first lecture unit. The numbers after it are further
+	// units.
+	testUnitID = 1<<31 + 103
 )
 
+// fixedIntent replaces the classifier by a fixed result.
 type fixedIntent intent.Intent
 
+// Classify returns the fixed result.
 func (i fixedIntent) Classify(context.Context, string) intent.Intent { return intent.Intent(i) }
-func (i fixedIntent) WarmUp(context.Context)                         {}
-func (i fixedIntent) Close() error                                   { return nil }
 
-// Use the word-tokenized instance property to exercise the exact ownership
-// checks that protect queries while existing collections are being backfilled.
+// WarmUp does nothing.
+func (i fixedIntent) WarmUp(context.Context) {}
+
+// Close does nothing.
+func (i fixedIntent) Close() error { return nil }
+
+// legacyOwnerFilter is a database whose filters are not exact, like those of an
+// old collection. The search has to compare the owner of each row itself.
 type legacyOwnerFilter struct{ *vector.Client }
 
+// InstanceFilter returns the filter that is split into words.
 func (d legacyOwnerFilter) InstanceFilter(_, baseURL string) vector.Filter {
 	return vector.Equal("base_url", baseURL)
 }
 
+// TestSearchWeaviate protects what users can see and that the right models are
+// asked. Its parts cover the rights of students and staff, hidden slides and
+// videos, installations with similar addresses, local models, the messages of a
+// global search, and long recordings.
 func TestSearchWeaviate(t *testing.T) {
 	rawHTTP := os.Getenv("PYRIS_TEST_SEARCH_WEAVIATE_PORT")
 	if rawHTTP == "" {
@@ -413,6 +434,7 @@ func TestSearchWeaviate(t *testing.T) {
 	})
 }
 
+// findResult returns the result with this text, or nil.
 func findResult(hits []api.LectureSearchResultDTO, snippet string) *api.LectureSearchResultDTO {
 	for _, hit := range hits {
 		if hit.Snippet == snippet {
@@ -422,11 +444,15 @@ func findResult(hits []api.LectureSearchResultDTO, snippet string) *api.LectureS
 	return nil
 }
 
+// courseFixture contains the texts of the content that [writeCourseFixture]
+// writes. The names say which rule applies to each.
 type courseFixture struct {
 	displayPageSnippet, overlaySnippet, unreleasedSnippet, hiddenSnippet, excludedSnippet string
 	pageText, nextTranscript, overlayTranscript, foreignText, faqAnswer                   string
 }
 
+// assertNoPrivateText fails the test if a result comes from another course or
+// installation, or is not visible for students.
 func assertNoPrivateText(t *testing.T, hits []api.LectureSearchResultDTO, fixture courseFixture) {
 	t.Helper()
 	for _, hit := range hits {
@@ -437,6 +463,9 @@ func assertNoPrivateText(t *testing.T, hits []api.LectureSearchResultDTO, fixtur
 	}
 }
 
+// writeCourseFixture writes the lectures and FAQs for the tests: a visible
+// unit, an unreleased one, one with a hidden slide, a video, a course that is
+// excluded, and the same IDs in the installation foreign.
 func writeCourseFixture(t *testing.T, db *vector.Client, owner, foreign string) courseFixture {
 	t.Helper()
 	future := time.Date(2099, 2, 15, 16, 0, 0, 0, time.UTC).Format(time.RFC3339)
@@ -526,6 +555,7 @@ func writeCourseFixture(t *testing.T, db *vector.Client, owner, foreign string) 
 	return fixture
 }
 
+// configureTestModels lets all models of cfg use endpoint.
 func configureTestModels(cfg *config.Config, endpoint string) {
 	cfg.LLMConfiguration = make(map[string]map[string]map[string]config.RoleModels)
 	for _, pipeline := range []string{lecturePipeline, segmentPipeline, transcriptionPipeline, "faq_retrieval_pipeline", globalPipeline} {
@@ -541,19 +571,29 @@ func configureTestModels(cfg *config.Config, endpoint string) {
 	cfg.Models["local-answer"] = config.Model{ID: "local-answer", Model: "test-local", Type: "openai_chat", BaseURL: endpoint}
 }
 
+// fakeProvider plays the embedding model, the reranker and the answer model,
+// and counts the requests.
 type fakeProvider struct {
-	t                        *testing.T
-	embeds, chats, reranks   atomic.Int32
+	t                      *testing.T
+	embeds, chats, reranks atomic.Int32
+	// documents is the largest number of documents in one request to the
+	// reranker.
 	documents                atomic.Int32 // The most documents in one rerank request.
 	sawLocal, sawInstruction atomic.Bool
 	blankDocument            atomic.Bool
-	partial                  chan struct{}
+	// partial is closed when Artemis has received the first draft. The provider
+	// waits for it before it sends the rest of the answer, which proves that
+	// the draft was not held back.
+	partial chan struct{}
 }
 
+// newFakeProvider returns a provider without any request so far.
 func newFakeProvider(t *testing.T) *fakeProvider {
 	return &fakeProvider{t: t, partial: make(chan struct{})}
 }
 
+// handle answers a request. The answer cites the first card and the first slide
+// of the prompt.
 func (p *fakeProvider) handle(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	var body struct {
@@ -639,6 +679,7 @@ func (p *fakeProvider) handle(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// receivedFrame is a callback as Artemis reads it.
 type receivedFrame struct {
 	RunState, Stage, PartialResult string
 	Answer                         *string
@@ -648,12 +689,14 @@ type receivedFrame struct {
 	Tokens                         []llm.Usage
 }
 
+// callbackReceiver plays Artemis and records the callbacks.
 type callbackReceiver struct {
 	*httptest.Server
 	mu     sync.Mutex
 	frames []receivedFrame
 }
 
+// newCallbackReceiver starts the server. It closes partial at the first draft.
 func newCallbackReceiver(t *testing.T, partial chan struct{}) *callbackReceiver {
 	receiver := &callbackReceiver{}
 	var reported sync.Once
@@ -679,12 +722,14 @@ func newCallbackReceiver(t *testing.T, partial chan struct{}) *callbackReceiver 
 	return receiver
 }
 
+// terminal returns the last callback.
 func (r *callbackReceiver) terminal() receivedFrame {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.frames[len(r.frames)-1]
 }
 
+// stages returns the reported stages in order.
 func (r *callbackReceiver) stages() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -697,6 +742,7 @@ func (r *callbackReceiver) stages() []string {
 	return stages
 }
 
+// sawPartial reports whether a draft was received.
 func (r *callbackReceiver) sawPartial() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -708,21 +754,33 @@ func (r *callbackReceiver) sawPartial() bool {
 	return false
 }
 
+// recordingReporter is a [callback.Reporter] without a network.
 type recordingReporter struct {
 	stages []string
 	deltas []string
 	resets int
 }
 
+// Update records the stage and reports success.
 func (r *recordingReporter) Update(fields callback.Fields) bool { r.Progress(fields); return true }
+
+// Progress records the stage.
 func (r *recordingReporter) Progress(fields callback.Fields) {
 	if stage, ok := fields["stage"].(string); ok {
 		r.stages = append(r.stages, stage)
 	}
 }
+
+// AppendDraft records the text without cleaning it.
 func (r *recordingReporter) AppendDraft(text string, _ func(string) string) {
 	r.deltas = append(r.deltas, text)
 }
-func (r *recordingReporter) ResetDraft()                               { r.resets++ }
-func (r *recordingReporter) Flush()                                    {}
+
+// ResetDraft counts the calls.
+func (r *recordingReporter) ResetDraft() { r.resets++ }
+
+// Flush does nothing, because nothing is waiting.
+func (r *recordingReporter) Flush() {}
+
+// SendCommand reports that nothing happened.
 func (r *recordingReporter) SendCommand(callback.Fields) (bool, error) { return false, nil }

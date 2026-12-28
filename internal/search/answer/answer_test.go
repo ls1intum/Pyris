@@ -1,10 +1,15 @@
 package answer
 
+// This file tests the forms of answers that models have returned.
+
 import (
 	"slices"
 	"testing"
 )
 
+// TestAnswerAttribution protects the connection between a statement and its
+// source. Each case is a form that has to be read correctly, or a text that
+// must not count as an answer.
 func TestAnswerAttribution(t *testing.T) {
 	tests := []struct {
 		name string

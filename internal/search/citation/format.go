@@ -1,5 +1,9 @@
 package citation
 
+// This file writes passages as text for the model. The text is part of the
+// prompt, so every character matters: the prompt cache of the providers and the
+// stored prompt tests depend on it.
+
 import (
 	"fmt"
 	"math"
@@ -10,8 +14,12 @@ import (
 	"github.com/ls1intum/Pyris/internal/search/material"
 )
 
+// Frame puts the text of a passage between markers, so that the model can tell
+// it from instructions.
 func Frame(text string) string { return "Content:\n---" + text + "---" }
 
+// SourceIDLine returns the line that tells the model the ID of a source. It is
+// empty for the ID 0, which means that the passage cannot be cited.
 func SourceIDLine(id int) string {
 	if id == 0 {
 		return ""
@@ -19,6 +27,9 @@ func SourceIDLine(id int) string {
 	return fmt.Sprintf("Source id: [src:%d]\n", id)
 }
 
+// formatPageReference returns the printed number for the user and the position
+// in the file for tools. The prompt tells the model to name only the first one
+// in an answer.
 func formatPageReference(displayPage, physicalPage *int) string {
 	page := "Page: unnumbered"
 	if displayPage != nil && *displayPage > 0 {
@@ -30,6 +41,9 @@ func formatPageReference(displayPage, physicalPage *int) string {
 	return page
 }
 
+// formatVideoTimestamp returns a time inside the segment as text. It rounds up,
+// because rounding down would point to the end of the segment before. If the
+// segment is too short for a whole second, the exact start is used.
 func formatVideoTimestamp(start, end float64) string {
 	whole := math.Ceil(start)
 	if whole < end {
@@ -38,6 +52,9 @@ func formatVideoTimestamp(start, end float64) string {
 	return pythontext.Float(start)
 }
 
+// FormatLectureContent returns all passages of a search as one text. If
+// registry is not nil, each slide and each part of a transcript gets a source
+// ID. Summaries get none, because a user cannot open them.
 func FormatLectureContent(content material.LectureContent, registry *Registry) string {
 	var out strings.Builder
 	out.WriteString("Lecture slide content:\n")
@@ -70,10 +87,13 @@ func FormatLectureContent(content material.LectureContent, registry *Registry) s
 	return out.String()
 }
 
+// formatFAQ returns one FAQ as text.
 func formatFAQ(faq material.FAQ) string {
 	return fmt.Sprintf("[FAQ ID: %d, FAQ Question: %s, FAQ Answer: %s]", faq.FAQID, faq.QuestionTitle, faq.QuestionAnswer)
 }
 
+// FormatFAQs returns all FAQs as one text, with source IDs if registry is not
+// nil.
 func FormatFAQs(faqs []material.FAQ, registry *Registry) string {
 	var out strings.Builder
 	for _, faq := range faqs {

@@ -1,5 +1,7 @@
 package answer
 
+// This file finds and changes the numbers of the sources.
+
 import (
 	"maps"
 	"regexp"
@@ -8,11 +10,17 @@ import (
 	"strings"
 )
 
+// Patterns for the numbers.
 var (
+	// claimCitation matches numbers behind the end of a sentence or a formula.
+	// A number at another place, for example in "matrix[1][2]", is part of the
+	// text.
 	claimCitation = regexp.MustCompile(`([.!?]|\$\$) ?((?:\[\d+\])+)`)
-	singleMarker  = regexp.MustCompile(`\[(\d+)\]`)
+	// singleMarker matches one number.
+	singleMarker = regexp.MustCompile(`\[(\d+)\]`)
 )
 
+// rewriteMarkers replaces each group of numbers by the result of rewrite.
 func rewriteMarkers(text string, rewrite func([]int) []int) string {
 	return claimCitation.ReplaceAllStringFunc(text, func(match string) string {
 		start := strings.IndexByte(match, '[')
@@ -34,6 +42,9 @@ func rewriteMarkers(text string, rewrite func([]int) []int) string {
 	})
 }
 
+// ReadingOrder returns the used sources in the order in which a reader meets
+// them. used contains positions that start at 0. Sources without a number in
+// the text come last.
 func ReadingOrder(answer string, used map[int]bool) []int {
 	order := make([]int, 0, len(used))
 	seen := make(map[int]bool, len(used))
@@ -54,6 +65,8 @@ func ReadingOrder(answer string, used map[int]bool) []int {
 	return order
 }
 
+// RenumberMarkers gives the sources new numbers according to order, so that the
+// first one in the text is 1. Numbers of other sources are removed.
 func RenumberMarkers(answer string, order []int) string {
 	renumber := make(map[int]int, len(order))
 	for i, old := range order {

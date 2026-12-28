@@ -1,5 +1,7 @@
 package search
 
+// This file searches the FAQs of a course.
+
 import (
 	"context"
 	"log/slog"
@@ -9,6 +11,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// HasFAQs reports whether a course has FAQs. The chat offers the search as a
+// tool only then. A failure counts as "no", because the chat can answer without
+// FAQs.
 func (s *Service) HasFAQs(ctx context.Context, scope material.Scope) bool {
 	rows, budgetSpent, err := s.findFAQs(ctx, scope, vector.Query{Limit: 1})
 	if err != nil {
@@ -18,6 +23,11 @@ func (s *Service) HasFAQs(ctx context.Context, scope material.Scope) bool {
 	return len(rows) > 0 || budgetSpent
 }
 
+// RetrieveFAQs returns at most limit FAQs of a course, best first. With an
+// empty query, it returns any FAQs without calling a model.
+//
+// alpha is the weight of the vector, see [vector.Hybrid]. If local is true,
+// only local models are used.
 func (s *Service) RetrieveFAQs(ctx context.Context, scope material.Scope, query string, limit int, alpha float64, local bool) ([]material.FAQ, error) {
 	if !scope.Valid() || limit <= 0 {
 		return nil, nil
@@ -37,6 +47,11 @@ func (s *Service) RetrieveFAQs(ctx context.Context, scope material.Scope, query 
 	return objects, err
 }
 
+// findFAQs runs query for the course of scope. Its second result is true if the
+// search was given up although there could be more FAQs.
+//
+// An old collection can return FAQs of other installations. The function then
+// reads on, at most five times as many rows as requested.
 func (s *Service) findFAQs(ctx context.Context, scope material.Scope, query vector.Query) ([]material.FAQ, bool, error) {
 	if !scope.Valid() {
 		return nil, false, nil
@@ -47,8 +62,6 @@ func (s *Service) findFAQs(ctx context.Context, scope material.Scope, query vect
 	}
 	query.Filter = s.scopeFilter(vector.FAQs, scope)
 	result := make([]material.FAQ, 0, query.Limit)
-	// Legacy word tokenization may return other instances. Preserve rank order
-	// across pages while accepting only exact owner matches.
 	for page := range 5 {
 		query.Offset = page * query.Limit
 		hits, err := s.db.Search(ctx, vector.FAQs, query)
@@ -76,4 +89,5 @@ func (s *Service) findFAQs(ctx context.Context, scope material.Scope, query vect
 	return result, true, nil
 }
 
+// faqProperties are the properties of an FAQ with its text.
 var faqProperties = []string{"base_url", "course_id", "faq_id", "question_title", "question_answer"}

@@ -1,5 +1,8 @@
 package search
 
+// This file is the center of the global search: it connects finding, ranking
+// and expanding.
+
 import (
 	"context"
 	"log/slog"
@@ -18,29 +21,50 @@ import (
 )
 
 const (
+	// globalPipeline is the name of the pipeline in llm_configuration.
 	globalPipeline = "global_search_pipeline"
+	// maxEntityCards is the number of entities from Artemis that take part in
+	// the ranking.
 	maxEntityCards = 25
 )
 
+// caseFolder removes the difference between large and small letters in all
+// scripts.
 var caseFolder = cases.Fold()
 
+// globalQuery is a global search after its request has been read.
 type globalQuery struct {
-	text      string
-	limit     int
-	local     bool
+	text string
+	// limit is the number of results. An answer can have a few more sources.
+	limit int
+	// local is true if only local models may be used.
+	local bool
+	// forAnswer is true if the results are the sources of an answer. The search
+	// then takes more time for better results.
 	forAnswer bool
 	policy    visibilityPolicy
-	entities  []entity.Source
+	// entities is the course information from Artemis. It is only used for an
+	// answer.
+	entities []entity.Source
+	// onRanking is called before the reranker starts. It can be nil.
 	onRanking func()
 }
 
+// searchCandidate is a possible result: either a passage of a lecture or an
+// entity.
 type searchCandidate struct {
-	score   float64
-	unit    material.UnitKey
+	// score is comparable only between candidates of the same step. It comes
+	// from the database first and from the reranker later.
+	score float64
+	// unit is the lecture unit of a passage. It is empty for an entity.
+	unit material.UnitKey
+	// lecture is nil for an entity.
 	lecture *api.LectureSearchResultDTO
-	entity  *entity.Source
+	// entity is nil for a passage.
+	entity *entity.Source
 }
 
+// snippet returns the text of the candidate.
 func (c searchCandidate) snippet() string {
 	if c.entity != nil {
 		return c.entity.Snippet
@@ -48,6 +72,9 @@ func (c searchCandidate) snippet() string {
 	return c.lecture.Snippet
 }
 
+// SearchLectures returns the passages that fit a question, best first, without
+// an answer. The default number of results is 10. It implements the plain
+// result list in the search field.
 func (s *Service) SearchLectures(ctx context.Context, request api.LectureSearchRequestDTO) ([]api.LectureSearchResultDTO, error) {
 	policy, err := newVisibilityPolicy(request.ArtemisBaseUrl, request.AccessContext, request.CourseIds, request.ExcludeCourseIds)
 	if err != nil {
@@ -70,6 +97,8 @@ func (s *Service) SearchLectures(ctx context.Context, request api.LectureSearchR
 	return result, nil
 }
 
+// findCandidates returns the results for a query in the final order. If there
+// are none, the result is empty and no error.
 func (s *Service) findCandidates(ctx context.Context, query globalQuery) ([]searchCandidate, error) {
 	if query.policy.permitsNoCourse() && len(query.entities) == 0 {
 		return nil, nil
@@ -83,6 +112,8 @@ func (s *Service) findCandidates(ctx context.Context, query globalQuery) ([]sear
 			return nil, err
 		}
 	}
+	// An answer gets a second search that prefers keywords. It finds names that
+	// the embedding does not know.
 	vectorWeights := []float64{.75}
 	if keywordOnly {
 		vectorWeights = []float64{0}
@@ -127,6 +158,8 @@ func (s *Service) findCandidates(ctx context.Context, query globalQuery) ([]sear
 	return nil, nil
 }
 
+// sortCandidates sorts by score, best first. Candidates with the same score
+// keep their order.
 func sortCandidates(candidates []searchCandidate) {
 	slices.SortStableFunc(candidates, func(a, b searchCandidate) int {
 		if a.score > b.score {
@@ -139,10 +172,14 @@ func sortCandidates(candidates []searchCandidate) {
 	})
 }
 
+// snippetKey returns the beginning of the text in a form that is equal for
+// copies.
 func snippetKey(candidate searchCandidate) string {
 	return strings.TrimSpace(caseFolder.String(pythontext.Prefix(candidate.snippet(), 100)))
 }
 
+// dropDuplicateSnippets keeps the first of several candidates with the same
+// text. The same slides are often used in several courses.
 func dropDuplicateSnippets(candidates []searchCandidate) []searchCandidate {
 	seen := make(map[string]bool, len(candidates))
 	distinct := candidates[:0]

@@ -1,5 +1,8 @@
 package search
 
+// This file tests the answer to a global search with prepared replies of the
+// models.
+
 import (
 	"context"
 	"errors"
@@ -13,6 +16,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/search/intent"
 )
 
+// TestAnswerStreamSentinelAndRetry makes sure that a refusal never appears in
+// the draft, also if it arrives in parts, and that a repeated request starts
+// with an empty draft.
 func TestAnswerStreamSentinelAndRetry(t *testing.T) {
 	reporter := &recordingReporter{}
 	stream := &answerStream{reporter: reporter}
@@ -31,6 +37,8 @@ func TestAnswerStreamSentinelAndRetry(t *testing.T) {
 	}
 }
 
+// scriptedModels replaces the models. It returns outcomes one after the other
+// and records the requests.
 type scriptedModels struct {
 	calls      []llm.ChatRequest
 	outcomes   []llm.ChatResult
@@ -40,16 +48,20 @@ type scriptedModels struct {
 	model      llm.Model
 }
 
+// Resolve returns the same model for every role.
 func (s *scriptedModels) Resolve(llm.Role) (llm.Model, error) { return s.model, nil }
 
+// Embed fails, because these tests search in no course.
 func (s *scriptedModels) Embed(context.Context, llm.Role, []string, bool) ([][]float32, error) {
 	return nil, errors.New("unexpected embedding")
 }
 
+// Rerank returns the prepared order.
 func (s *scriptedModels) Rerank(context.Context, llm.Role, string, []string, int) ([]llm.RankedDocument, error) {
 	return s.ranks, s.rerankErr
 }
 
+// Chat returns the next outcome and streams its text.
 func (s *scriptedModels) Chat(_ context.Context, request llm.ChatRequest) (llm.ChatResult, error) {
 	index := len(s.calls)
 	s.calls = append(s.calls, request)
@@ -65,6 +77,10 @@ func (s *scriptedModels) Chat(_ context.Context, request llm.ChatRequest) (llm.C
 	return s.outcomes[index], nil
 }
 
+// TestGlobalRefusalFallbackAndBudget protects what happens without a proper
+// answer: a refusal is final, an answer without sources leads to one attempt
+// with the other prompt, a low score uses that prompt at once, and a cut answer
+// still returns the sources. All calls are billed.
 func TestGlobalRefusalFallbackAndBudget(t *testing.T) {
 	candidate := api.EntityCandidateDTO{EntityType: "exam", Title: api.Ptr("Midterm"), EntityId: api.Ptr(1)}
 	usage := []llm.Usage{{NumOutputTokens: 25, PipelineID: globalAnswerBilling}}

@@ -1,5 +1,7 @@
 package entity
 
+// This file tests the card and the choice between copies.
+
 import (
 	"reflect"
 	"testing"
@@ -8,6 +10,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/api"
 )
 
+// TestEntityCardAndSemesterDeduplication protects the text of a card, which the
+// model reads, and which copy is kept.
 func TestEntityCardAndSemesterDeduplication(t *testing.T) {
 	date := time.Date(2026, 9, 2, 9, 0, 0, 0, time.FixedZone("test", 2*60*60))
 	candidate := api.EntityCandidateDTO{

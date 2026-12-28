@@ -1,5 +1,8 @@
 package citation
 
+// This file tests the way of a source from the tool result to the finished
+// answer.
+
 import (
 	"slices"
 	"strings"
@@ -9,6 +12,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/search/material"
 )
 
+// TestChatCitationDelivery protects the trust in citations: a cut passage or a
+// marker inside a course text cannot be cited, an invented ID disappears, code
+// stays unchanged, and a draft shows no markers.
 func TestChatCitationDelivery(t *testing.T) {
 	registry := NewRegistry(true)
 	page := material.Passage{UUID: "chunk", LectureUnitID: 22, PageNumber: api.Ptr(3), DisplayPageNumber: api.Ptr(8), Text: "Material"}

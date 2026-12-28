@@ -1,5 +1,7 @@
 package search
 
+// This file collects the material for generated quiz questions.
+
 import (
 	"context"
 	"fmt"
@@ -12,11 +14,14 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-// MCQMaterial fetches released slides directly, without embeddings or reranking.
+// QuizMaterial returns the text of the slides in the scope, up to 50 pieces and
+// 40000 characters. It does not search for a topic and needs no model. Only
+// content that a student may see is included.
 func (s *Service) QuizMaterial(ctx context.Context, scope material.Scope) (string, error) {
 	if !scope.Valid() {
 		return "", nil
 	}
+	// A quiz covers the whole lecture, even if the chat belongs to one unit.
 	scope.LectureUnitID = nil
 	query := vector.Query{
 		Filter: s.scopeFilter(vector.Lectures, scope), Properties: material.SlideProperties, Limit: 100,

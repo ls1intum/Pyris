@@ -1,5 +1,7 @@
 package search
 
+// This file searches the lectures of a course for the chat.
+
 import (
 	"context"
 	"fmt"
@@ -13,15 +15,32 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// The pipelines in llm_configuration that contain the embedding model and the
+// reranker of each collection, and the limits of the search.
 const (
-	lecturePipeline          = "lecture_retrieval_pipeline"
-	segmentPipeline          = "lecture_unit_segment_retrieval_pipeline"
-	transcriptionPipeline    = "lecture_transcriptions_retrieval_pipeline"
-	passagesPerCollection    = 10
-	maxRerankedPassages      = 7
+	// lecturePipeline belongs to the slides. Its embedding model is used for
+	// all three collections.
+	lecturePipeline = "lecture_retrieval_pipeline"
+	// segmentPipeline belongs to the summaries.
+	segmentPipeline = "lecture_unit_segment_retrieval_pipeline"
+	// transcriptionPipeline belongs to the transcripts.
+	transcriptionPipeline = "lecture_transcriptions_retrieval_pipeline"
+	// passagesPerCollection is the number of visible passages that are
+	// collected before ranking.
+	passagesPerCollection = 10
+	// maxRerankedPassages is the number of passages of each kind in the result.
+	maxRerankedPassages = 7
+	// maxTranscriptRowsPerPage limits the parts of a transcript that are added
+	// for one page.
 	maxTranscriptRowsPerPage = 25
 )
 
+// RetrieveLecture returns the passages of a course that fit a query, separated
+// by kind. The query is written by the model. Only content that a student may
+// see now is returned. If local is true, only local models are used.
+//
+// It searches the three collections, ranks each of them, adds the sources of
+// the best summaries, and ranks slides and transcripts again.
 func (s *Service) RetrieveLecture(ctx context.Context, scope material.Scope, query string, local bool) (material.LectureContent, error) {
 	if !scope.Valid() || strings.TrimSpace(query) == "" {
 		return material.LectureContent{}, nil
@@ -30,6 +49,8 @@ func (s *Service) RetrieveLecture(ctx context.Context, scope material.Scope, que
 	var releasedUnit *vector.Hit
 	var anyTranscription *vector.Hit
 	group, lookupCtx := guard.WithContext(ctx)
+	// A course without a released unit needs no search, and one without a
+	// transcript needs one search less.
 	group.Go(func() error {
 		hit, err := s.firstRow(lookupCtx, vector.LectureUnits, scope, append([]string{"release_date"}, material.UnitKeyProperties...), func(hit vector.Hit) bool {
 			return material.UnitReleased(hit, now)
@@ -105,15 +126,19 @@ func (s *Service) RetrieveLecture(ctx context.Context, scope material.Scope, que
 	}, nil
 }
 
+// checkLectureEmbeddings returns an error if the three collections have
+// different embedding models. The question is embedded only once, and a vector
+// of the wrong model would find random passages.
 func (s *Service) checkLectureEmbeddings(role llm.Role) error {
+	// [config.Config.LocalLectureSearchUsesKeywordsOnly] has already compared
+	// the local model.
 	if role.Local {
-		return nil // LocalLectureKeywordOnly has compared the model with the index.
+		return nil
 	}
 	shared, err := s.models.Resolve(role)
 	if err != nil {
 		return err
 	}
-	// All lecture collections reuse one query vector for the selected mode.
 	for _, pipeline := range []string{segmentPipeline, transcriptionPipeline} {
 		role.Pipeline = pipeline
 		model, err := s.models.Resolve(role)
@@ -127,18 +152,29 @@ func (s *Service) checkLectureEmbeddings(role llm.Role) error {
 	return nil
 }
 
+// collectionSearch is the state of the search in one collection.
 type collectionSearch struct {
 	collection string
 	properties []string
 	pipeline   string
-	summary    bool
-	offset     int
-	exhausted  bool
-	seen       map[string]bool
-	hits       []vector.Hit
-	passages   []material.Passage
+	// summary is true for the collection of summaries.
+	summary bool
+	// offset is the number of rows that were read.
+	offset int
+	// exhausted is true if enough passages were found or no more rows exist.
+	exhausted bool
+	// seen contains the IDs of the rows that were read. A row can move to the
+	// next page between two requests.
+	seen map[string]bool
+	// hits are the new rows of the current round.
+	hits []vector.Hit
+	// passages are the visible passages, in the order of the database and later
+	// in that of the reranker.
+	passages []material.Passage
 }
 
+// searchLectureCollections fills the passages of all searches. It reads page
+// after page until each collection has enough visible passages.
 func (s *Service) searchLectureCollections(ctx context.Context, scope material.Scope, now time.Time, cache *unitCache, searches []*collectionSearch, question *vector.Hybrid) error {
 	for _, search := range searches {
 		search.seen = make(map[string]bool)

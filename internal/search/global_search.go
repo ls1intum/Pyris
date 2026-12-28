@@ -1,5 +1,7 @@
 package search
 
+// This file runs a global search with an answer and builds its callback.
+
 import (
 	"context"
 
@@ -11,6 +13,16 @@ import (
 	"github.com/ls1intum/Pyris/internal/search/intent"
 )
 
+// AnswerGlobalSearch answers a question from all courses that the user may see.
+// It returns the fields of the last callback.
+//
+// A query that only wants to find something gets results without an answer, see
+// internal/search/intent. No message is sent before the result then, so Artemis
+// does not show that Iris is thinking. Otherwise, the progress is reported in
+// the stages searching, ranking, found and generating.
+//
+// The answer is null if the sources do not contain one. With an error, the
+// returned fields contain the tokens that were used until then.
 func (s *Service) AnswerGlobalSearch(ctx context.Context, request api.GlobalSearchRequestDTO, reporter callback.Reporter) (callback.Fields, error) {
 	included := request.CourseIds
 	if api.Value(request.SearchesNothing) {
@@ -58,6 +70,8 @@ func (s *Service) AnswerGlobalSearch(ctx context.Context, request api.GlobalSear
 	}
 	reportStage("found", distinctCourses(candidates))
 	reportStage("generating", nil)
+	// If there are only hints, the model cannot answer. It only says where the
+	// user can look.
 	allPointers := true
 	for _, found := range candidates {
 		if found.entity == nil || !found.entity.ViaPointerTier {
@@ -82,6 +96,9 @@ func (s *Service) AnswerGlobalSearch(ctx context.Context, request api.GlobalSear
 	if answerText == "" && stream != nil {
 		stream.reset()
 	}
+	// The model wrote a text, but no source supports it. The course information
+	// may still help the user to find the place, so it is tried once with the
+	// other prompt.
 	if answerText == "" && !allPointers && !answer.IsRefusal(modelText) {
 		entityCandidates := make([]searchCandidate, 0, len(candidates))
 		for _, candidate := range candidates {
@@ -106,6 +123,8 @@ func (s *Service) AnswerGlobalSearch(ctx context.Context, request api.GlobalSear
 	return answerFields(answer.RenumberMarkers(answerText, order), answerSources, order, usage), nil
 }
 
+// searchFailure returns the error for Artemis. The user only sees that the
+// search failed.
 func searchFailure(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -113,8 +132,11 @@ func searchFailure(ctx context.Context, err error) error {
 	return callback.Failure("", "Fatal error.", err)
 }
 
-// A nil order returns sources in retrieval order, for navigation or an
-// exhausted answer budget. An empty non-nil order returns no cited sources.
+// answerFields builds the callback. answerText is empty if there is no answer.
+//
+// order contains the positions of the cited sources in the order of their
+// numbers. If it is nil, all sources are returned as results without citations.
+// An empty order that is not nil returns no source.
 func answerFields(answerText string, sources []searchCandidate, order []int, usage []llm.Usage) callback.Fields {
 	lectures := make([]api.LectureSearchResultDTO, 0, len(sources))
 	entities := make([]entity.Source, 0, len(sources))
@@ -149,6 +171,8 @@ func answerFields(answerText string, sources []searchCandidate, order []int, usa
 	}
 }
 
+// distinctCourses returns the names of the courses that the candidates come
+// from. Artemis shows them while the answer is written.
 func distinctCourses(candidates []searchCandidate) []string {
 	names := make([]string, 0)
 	seen := make(map[string]bool)

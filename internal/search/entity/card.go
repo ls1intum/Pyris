@@ -1,5 +1,7 @@
 package entity
 
+// This file writes the card of an entity.
+
 import (
 	"fmt"
 	"strings"
@@ -11,25 +13,39 @@ import (
 	"github.com/ls1intum/Pyris/internal/pythontext"
 )
 
+// Source is an entity with its card. The JSON fields are part of the callback
+// to Artemis.
 type Source struct {
-	EntityType   string          `json:"entityType"`
-	EntityID     *int            `json:"entityId"`
-	Course       *api.CourseInfo `json:"course"`
-	Title        string          `json:"title"`
-	Snippet      string          `json:"snippet"`
-	Link         *string         `json:"link"`
-	ExerciseType *string         `json:"exerciseType"`
+	// EntityType is the name that Artemis uses, for example "exercise".
+	EntityType string `json:"entityType"`
+	// EntityID is nil for an entity without an ID.
+	EntityID *int            `json:"entityId"`
+	Course   *api.CourseInfo `json:"course"`
+	Title    string          `json:"title"`
+	// Snippet is the card. The reranker and the model read it, and Artemis
+	// shows it.
+	Snippet      string  `json:"snippet"`
+	Link         *string `json:"link"`
+	ExerciseType *string `json:"exerciseType"`
 
+	// ViaPointerTier is true if the entity did not fit the question well enough
+	// to answer it. It is only a hint where the user can look. It is not sent
+	// to Artemis.
 	ViaPointerTier bool `json:"-"`
-	referenceDate  *time.Time
+	// referenceDate is the date that says to which semester the entity belongs.
+	// It is nil if there is none.
+	referenceDate *time.Time
 }
 
+// entityLabels are the names for users. An unknown type gets a name made from
+// the type.
 var entityLabels = map[string]string{
 	"exercise": "Exercise", "lecture": "Lecture", "lecture_unit": "Lecture unit",
 	"exam": "Exam", "faq": "FAQ", "channel": "Communication channel",
 	"course": "Course", "post": "Post", "answer_post": "Post answer",
 }
 
+// Cards returns the entities with their cards, in the same order.
 func Cards(candidates []api.EntityCandidateDTO) []Source {
 	result := make([]Source, 0, len(candidates))
 	for _, candidate := range candidates {
@@ -54,6 +70,9 @@ func Cards(candidates []api.EntityCandidateDTO) []Source {
 	return result
 }
 
+// renderEntityCard returns the card: a line with the type, the title and the
+// course, a line with dates and other facts, and a description. Only facts that
+// exist are named. The text is part of a prompt.
 func renderEntityCard(candidate api.EntityCandidateDTO) string {
 	kind := candidate.EntityType
 	label, ok := entityLabels[kind]
@@ -115,12 +134,16 @@ func renderEntityCard(candidate api.EntityCandidateDTO) string {
 	if len(facts) > 0 {
 		parts = append(parts, "Details: "+strings.Join(facts, "; ")+".")
 	}
+	// The passage is the part that matched the question in Artemis. It is
+	// better than the beginning of the description.
 	passage := api.Value(candidate.Passage)
 	if passage == "" {
 		passage = api.Value(candidate.Description)
 	}
 	if description := strings.TrimSpace(passage); description != "" {
 		parts = append(parts, pythontext.Prefix(description, 800))
+		// Without any text, the model would not know that the title says what the
+		// entity is about.
 	} else if kind == "lecture" || kind == "lecture_unit" || kind == "exercise" {
 		container := "lecture"
 		if kind == "exercise" {
@@ -131,6 +154,8 @@ func renderEntityCard(candidate api.EntityCandidateDTO) string {
 	return strings.Join(parts, "\n")
 }
 
+// capitalize returns the text with a capital first letter and small letters
+// after it, like Python's capitalize().
 func capitalize(value string) string {
 	if value == "" {
 		return ""

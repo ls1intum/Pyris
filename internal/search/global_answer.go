@@ -1,5 +1,7 @@
 package search
 
+// This file lets a model answer a global search from its sources.
+
 import (
 	"context"
 	_ "embed"
@@ -13,23 +15,34 @@ import (
 	"github.com/ls1intum/Pyris/internal/llm"
 )
 
+// globalAnswerBilling is the name under which Artemis books the cost.
 const globalAnswerBilling = "IRIS_GLOBAL_SEARCH_PIPELINE"
 
+// maxAnswerTokens only stops a model that does not end. The prompt asks for a
+// much shorter answer.
 const maxAnswerTokens = 16_000
 
+// answerPromptFile is the prompt for an answer from sources.
+//
 //go:embed prompts/answer.txt
 var answerPromptFile string
 
+// navigatePromptFile is the prompt for a hint where the user can look.
+//
 //go:embed prompts/navigate.txt
 var navigatePromptFile string
 
-// The original prompt literals ended on their final word. Keep the text
-// byte-identical while letting the source files end in a newline.
+// The prompts as they are sent. They do not end with a line feed, but the files
+// do.
 var (
-	answerPrompt   = strings.TrimSuffix(answerPromptFile, "\n")
+	// answerPrompt is the content of [answerPromptFile].
+	answerPrompt = strings.TrimSuffix(answerPromptFile, "\n")
+	// navigatePrompt is the content of [navigatePromptFile].
 	navigatePrompt = strings.TrimSuffix(navigatePromptFile, "\n")
 )
 
+// sourceLabel returns the heading of a source in the prompt: the course, and
+// the slide or the time in the video.
 func sourceLabel(candidate searchCandidate) string {
 	if candidate.entity != nil {
 		if course := candidate.entity.Course; course != nil {
@@ -49,6 +62,15 @@ func sourceLabel(candidate searchCandidate) string {
 	return fmt.Sprintf("[%s — %s, %s]", lecture.Course.Name, lecture.Lecture.Name, location)
 }
 
+// generateAnswer asks the model and returns its text, the usage and whether the
+// output limit was reached.
+//
+// candidates are the sources. If navigate is true, the model only says where
+// the user can look. The draft goes to stream unless it is nil. The usage is
+// also valid with an error and has to be reported.
+//
+// A cut answer is no error. It is not shown, because its end is missing, and
+// the caller returns only the sources.
 func (s *Service) generateAnswer(ctx context.Context, query globalQuery, candidates []searchCandidate, navigate bool, stream *answerStream) (string, []llm.Usage, bool, error) {
 	var content strings.Builder
 	for i, candidate := range candidates {
@@ -82,6 +104,8 @@ func (s *Service) generateAnswer(ctx context.Context, query globalQuery, candida
 		return "", result.Usage, false, ctx.Err()
 	}
 	isCut := errors.Is(err, llm.ErrIncomplete)
+	// A model can use up the whole limit with reasoning. Not every provider
+	// says so in the finish reason.
 	if err == nil && strings.TrimSpace(result.Text) == "" {
 		isCut = result.FinishReason == "length"
 		if len(result.Usage) > 0 && result.Usage[len(result.Usage)-1].NumOutputTokens >= maxAnswerTokens {

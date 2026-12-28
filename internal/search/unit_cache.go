@@ -1,5 +1,7 @@
 package search
 
+// This file remembers unit rows during one search.
+
 import (
 	"context"
 	"maps"
@@ -10,12 +12,23 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// unitCache contains what is needed to show a passage and to check its
+// visibility. One search reads several collections in several steps, and most
+// rows belong to a few units.
 type unitCache struct {
-	units         map[material.UnitKey]vector.Hit
-	slidePages    map[material.PageKey][]vector.Hit
+	// units contains the row of each unit. A unit that does not exist has an
+	// empty row, so it is not requested again.
+	units map[material.UnitKey]vector.Hit
+	// slidePages contains the slides for each printed number that occurs in a
+	// transcript.
+	slidePages map[material.PageKey][]vector.Hit
+	// checkedSlides contains the pages that were requested, also those without
+	// a slide.
 	checkedSlides map[material.PageKey]bool
 }
 
+// loadUnits reads what is missing in cache for the given units and for the
+// slides of transcripts.
 func (s *Service) loadUnits(ctx context.Context, baseURL string, cache *unitCache, keys map[material.UnitKey]bool, transcripts []vector.Hit) error {
 	unitsNeeded := make(map[material.UnitKey]bool)
 	for key := range keys {
@@ -50,6 +63,8 @@ func (s *Service) loadUnits(ctx context.Context, baseURL string, cache *unitCach
 	return group.Wait()
 }
 
+// visiblePassage returns the passage for a row if a student may see it. Load
+// the unit first.
 func (c *unitCache) visiblePassage(hit vector.Hit, collection string, now time.Time) (material.Passage, bool) {
 	key, hasKey := material.UnitOf(hit)
 	unit := c.units[key]
@@ -67,6 +82,8 @@ func (c *unitCache) visiblePassage(hit vector.Hit, collection string, now time.T
 	return material.PassageFromHit(hit, unit, key, collection), true
 }
 
+// visiblePassagesAt returns the visible passages of the given pages, in the
+// order of keys.
 func (c *unitCache) visiblePassagesAt(hits []vector.Hit, collection string, now time.Time, keys []material.PageKey) []material.Passage {
 	byPage := make(map[material.PageKey][]material.Passage)
 	for _, row := range hits {
@@ -74,7 +91,7 @@ func (c *unitCache) visiblePassagesAt(hits []vector.Hit, collection string, now 
 			unit, _ := material.UnitOf(row)
 			key := material.PageKey{Unit: unit, Page: *passage.PageNumber}
 			// A video without slides has all its rows on one page. The reranker
-			// need not read an entire recording to add to the best matches.
+			// does not need the whole recording to complete the best matches.
 			if collection == vector.LectureTranscriptions && len(byPage[key]) == maxTranscriptRowsPerPage {
 				continue
 			}

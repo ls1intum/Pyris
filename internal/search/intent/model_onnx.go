@@ -2,6 +2,9 @@
 
 package intent
 
+// This file runs the encoder with ONNX Runtime and applies the regression. It
+// must give the same result as the Python code that trained the model.
+
 import (
 	"context"
 	"encoding/json"
@@ -16,30 +19,41 @@ import (
 	ort "github.com/microsoft/onnxruntime/go/onnxruntime"
 )
 
+// maxTokens is the length to which a query is cut.
 const maxTokens = 128
 
-// ORT loads its shared library and allocates an environment once per process.
+// runtimeMu protects the start of ONNX Runtime, which exists once per process.
 var runtimeMu sync.Mutex
 
+// logisticHead is the trained regression from model_head.json.
 type logisticHead struct {
-	Classes      []int     `json:"classes"`
+	// Classes must be 0 and 1, where 1 means [TriggerAI].
+	Classes []int `json:"classes"`
+	// Coefficients has one weight for each number of the embedding.
 	Coefficients []float64 `json:"coefficients"`
 	Intercept    float64   `json:"intercept"`
 }
 
+// poolingConfig says how the vectors of the tokens become one vector.
 type poolingConfig struct {
+	// Mean takes the average of all tokens. Otherwise the first token stands
+	// for the whole query.
 	Mean bool `json:"pooling_mode_mean_tokens"`
 }
 
+// nativeModel is the loaded encoder with its tokenizer and regression. ONNX
+// Runtime allows parallel queries.
 type nativeModel struct {
 	tokenizer *tokenizers.Tokenizer
 	session   *ort.Session
 	inputs    []ort.IOInfo
-	output    string
-	head      logisticHead
-	meanPool  bool
+	// output is the name of the output with the vectors of the tokens.
+	output   string
+	head     logisticHead
+	meanPool bool
 }
 
+// openModel loads all files from modelDir. The caller must close the model.
 func openModel(modelDir, runtimeLibrary string) (model, error) {
 	modelPath, err := findONNXFile(modelDir)
 	if err != nil {
@@ -85,6 +99,8 @@ func openModel(modelDir, runtimeLibrary string) (model, error) {
 	}, nil
 }
 
+// findONNXFile returns the encoder in dir. It prefers a quantized one, which is
+// smaller and faster.
 func findONNXFile(dir string) (string, error) {
 	files, err := os.ReadDir(dir)
 	if err != nil {
@@ -109,6 +125,7 @@ func findONNXFile(dir string) (string, error) {
 	return filepath.Join(dir, first), nil
 }
 
+// readJSON reads a file into target.
 func readJSON(path string, target any) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -120,11 +137,13 @@ func readJSON(path string, target any) error {
 	return nil
 }
 
+// openSession starts ONNX Runtime if necessary and loads the encoder.
+// runtimeLibrary is empty for the default library of the system.
 func openSession(modelPath, runtimeLibrary string) (*ort.Session, error) {
 	runtimeMu.Lock()
 	if os.Getenv("ORT_DISABLE_TELEMETRY") == "" {
-		// Native telemetry can start during initialization, before the C API
-		// offers a chance to disable it.
+		// Telemetry can start with the library, before there is a function to
+		// disable it.
 		_ = os.Setenv("ORT_DISABLE_TELEMETRY", "1")
 	}
 	if runtimeLibrary != "" {
@@ -152,9 +171,10 @@ func openSession(modelPath, runtimeLibrary string) (*ort.Session, error) {
 	return ort.NewSession(modelPath, options)
 }
 
+// encode returns the token IDs of a query and a mask that is 1 for each token.
 func (m *nativeModel) encode(query string) (ids, mask []int64, err error) {
-	// The tokenizer C interface ends its string at NUL. The pinned tokenizer
-	// turns NUL and U+FFFF into the same unknown token without losing the suffix.
+	// The interface of the tokenizer ends a text at a zero byte. This tokenizer
+	// treats both characters as the same unknown token, so nothing is lost.
 	query = strings.ReplaceAll(query, "\x00", "\uffff")
 	encoded, err := m.tokenizer.EncodeWithOptionsErr(query, true, tokenizers.WithReturnAttentionMask())
 	if err != nil {
@@ -172,6 +192,7 @@ func (m *nativeModel) encode(query string) (ids, mask []int64, err error) {
 	return ids, mask, nil
 }
 
+// classify implements [model].
 func (m *nativeModel) classify(ctx context.Context, query string) (Intent, error) {
 	ids, mask, err := m.encode(query)
 	if err != nil {
@@ -184,6 +205,8 @@ func (m *nativeModel) classify(ctx context.Context, query string) (Intent, error
 	return intentForLogit(logit), nil
 }
 
+// intentForLogit returns the intent for the result of the regression. Zero is
+// the border, which is a probability of one half.
 func intentForLogit(logit float64) Intent {
 	if logit > 0 {
 		return TriggerAI
@@ -191,6 +214,8 @@ func intentForLogit(logit float64) Intent {
 	return SkipAI
 }
 
+// logit runs the encoder and the regression. A positive result means
+// [TriggerAI].
 func (m *nativeModel) logit(ctx context.Context, ids, mask []int64) (float64, error) {
 	inputs := make(map[string]*ort.Tensor, len(m.inputs))
 	for _, input := range m.inputs {
@@ -239,6 +264,8 @@ func (m *nativeModel) logit(ctx context.Context, ids, mask []int64) (float64, er
 	return logit, nil
 }
 
+// meanPool returns the average of the token vectors that the mask selects.
+// width is the length of a vector.
 func meanPool(embeddings []float32, mask []int64, width int) []float32 {
 	pooled := make([]float32, width)
 	var count int64
@@ -259,6 +286,7 @@ func meanPool(embeddings []float32, mask []int64, width int) []float32 {
 	return pooled
 }
 
+// close implements [model].
 func (m *nativeModel) close() error {
 	return errors.Join(m.tokenizer.Close(), m.session.Close())
 }

@@ -1,5 +1,7 @@
 package search
 
+// This file reads rows by their identity.
+
 import (
 	"context"
 	"slices"
@@ -8,17 +10,24 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// maxSearchRows is the largest number of rows that Weaviate returns for a
+// query, including the skipped ones.
 const maxSearchRows = 10_000
 
+// unitsFilter returns a filter for the rows of the given units. IDs of other
+// installations can match as well, so the rows have to be compared with the
+// keys.
 func (s *Service) unitsFilter(collection, baseURL string, keys map[material.UnitKey]bool) vector.Filter {
 	return vector.And(s.db.InstanceFilter(collection, baseURL),
 		vector.ContainsAny("lecture_unit_id", material.UnitIDs(keys)))
 }
 
+// unitRowsByKey returns the row in LectureUnits for each unit. A unit without a
+// row is missing in the result.
 func (s *Service) unitRowsByKey(ctx context.Context, baseURL string, keys map[material.UnitKey]bool, properties []string) (map[material.UnitKey]vector.Hit, error) {
 	metadata := make(map[material.UnitKey]vector.Hit, len(keys))
-	// Legacy word-tokenized instance fields may match extra rows. Read beyond
-	// the expected one row per key without exceeding Weaviate's row ceiling.
+	// Each ID should have one row. More are requested, because rows of other
+	// installations can match.
 	for batch := range slices.Chunk(material.UnitIDs(keys), maxSearchRows/10) {
 		rows, err := s.db.Search(ctx, vector.LectureUnits, vector.Query{
 			Filter:     vector.And(s.db.InstanceFilter(vector.LectureUnits, baseURL), vector.ContainsAny("lecture_unit_id", batch)),
@@ -36,6 +45,9 @@ func (s *Service) unitRowsByKey(ctx context.Context, baseURL string, keys map[ma
 	return metadata, nil
 }
 
+// slidesByDisplayPage returns the slides with the given printed numbers.
+// Several slides can have the same number, for example when a slide is built up
+// step by step. Only the properties for the visibility are read.
 func (s *Service) slidesByDisplayPage(ctx context.Context, baseURL string, positions map[material.PageKey]bool) (map[material.PageKey][]vector.Hit, error) {
 	result := make(map[material.PageKey][]vector.Hit)
 	if len(positions) == 0 {
@@ -63,6 +75,7 @@ func (s *Service) slidesByDisplayPage(ctx context.Context, baseURL string, posit
 	return result, nil
 }
 
+// scopeFilter returns the filter for a scope.
 func (s *Service) scopeFilter(collection string, scope material.Scope) vector.Filter {
 	filters := []vector.Filter{
 		s.db.InstanceFilter(collection, scope.BaseURL),

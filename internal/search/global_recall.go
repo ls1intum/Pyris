@@ -1,5 +1,11 @@
 package search
 
+// This file finds passages for a global search and turns rows into results.
+//
+// Two collections are searched: summaries of slides, and transcripts of videos
+// without slides. The slides themselves are not searched, because the summaries
+// contain their text and what was said about them.
+
 import (
 	"context"
 	"fmt"
@@ -12,10 +18,23 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// globalRowsPerCollection is the smallest number of rows that a search asks a
+// collection for.
 const globalRowsPerCollection = 25
 
+// uselessSummary matches sentences that the summary model writes for an empty
+// slide or a silent part of a video.
 var uselessSummary = regexp.MustCompile(`(?i)^(?:there is no content|no spoken content|solely of repeated|single (?:word|phrase|character|letter)\s*:)`)
 
+// findVisibleCandidates searches until enough candidates are found that the
+// user may see, or until there are no more rows. hybrid contains the question,
+// its vector and the weight.
+//
+// The rights cannot be part of the database query completely. If many of the
+// best rows are hidden, a single search could return nothing although there is
+// something to find. The number of rows is therefore doubled until each
+// collection has given enough. An answer first tries only the rows before the
+// score drops, see [vector.Query].
 func (s *Service) findVisibleCandidates(ctx context.Context, query globalQuery, hybrid vector.Hybrid) ([]searchCandidate, error) {
 	depth := max(query.limit, globalRowsPerCollection)
 	useAutocut := query.forAnswer
@@ -46,8 +65,9 @@ func (s *Service) findVisibleCandidates(ctx context.Context, query globalQuery, 
 			(transcriptsExhausted || videoCount >= query.limit) {
 			return distinct, nil
 		}
+		// A short result does not mean that there are no more rows. The
+		// database has only cut it.
 		if useAutocut {
-			// A short autocut result is not proof the lane is exhausted.
 			useAutocut = false
 			continue
 		}
@@ -58,6 +78,8 @@ func (s *Service) findVisibleCandidates(ctx context.Context, query globalQuery, 
 	}
 }
 
+// searchGlobalCollections searches both collections at the same time and
+// returns summaries and transcripts.
 func (s *Service) searchGlobalCollections(ctx context.Context, policy visibilityPolicy, hybrid *vector.Hybrid, depth int, useAutocut bool) ([]vector.Hit, []vector.Hit, error) {
 	var courseFilter vector.Filter
 	if len(policy.allowedCourses) > 0 {
@@ -92,6 +114,8 @@ func (s *Service) searchGlobalCollections(ctx context.Context, policy visibility
 	return segments, transcripts, err
 }
 
+// permittedHits keeps the rows of permitted courses in the right installation.
+// It reuses the memory of hits.
 func permittedHits(hits []vector.Hit, policy visibilityPolicy, allowed, excluded map[int]bool) []vector.Hit {
 	permitted := hits[:0]
 	for _, hit := range hits {
@@ -103,6 +127,9 @@ func permittedHits(hits []vector.Hit, policy visibilityPolicy, allowed, excluded
 	return permitted
 }
 
+// candidatesFromHits turns rows into results and drops those that the user may
+// not see or that say nothing. It reads the names of the units, and for a slide
+// the time at which it is shown in the video.
 func (s *Service) candidatesFromHits(ctx context.Context, policy visibilityPolicy, segments, transcripts []vector.Hit) ([]searchCandidate, error) {
 	allUnits := material.UnitsOf(policy.baseURL, segments, transcripts)
 	pages := make(map[material.PageKey]bool)
@@ -141,6 +168,8 @@ func (s *Service) candidatesFromHits(ctx context.Context, policy visibilityPolic
 	if err := group.Wait(); err != nil {
 		return nil, err
 	}
+	// A slide with a video gets the first moment at which it is explained. The
+	// moment is left out if this part of the video is hidden.
 	startTimes := make(map[material.PageKey]float64)
 	for _, hit := range spokenHits {
 		key, hasUnit := material.UnitOf(hit)
@@ -203,6 +232,7 @@ func (s *Service) candidatesFromHits(ctx context.Context, policy visibilityPolic
 	return candidates, nil
 }
 
+// lectureResult builds a result in the form that Artemis expects.
 func lectureResult(key material.UnitKey, unit vector.Hit, location api.LectureUnitInfo, snippet string) *api.LectureSearchResultDTO {
 	metadata := unit.Properties
 	lectureName := material.Text(metadata, "lecture_name")
@@ -221,11 +251,14 @@ func lectureResult(key material.UnitKey, unit vector.Hit, location api.LectureUn
 	}
 }
 
+// isUsableSnippet reports whether a text says something about the topic.
 func isUsableSnippet(snippet string) bool {
 	snippet = strings.TrimSpace(snippet)
 	return snippet != "" && !uselessSummary.MatchString(snippet)
 }
 
+// formatVideoPosition returns seconds as minutes and seconds, for example
+// "3:07".
 func formatVideoPosition(seconds float64) string {
 	return fmt.Sprintf("%d:%02d", int(seconds)/60, int(seconds)%60)
 }
