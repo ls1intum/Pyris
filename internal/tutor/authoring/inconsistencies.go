@@ -110,9 +110,10 @@ dispatch:
 	return run.WithUsage(callback.Fields{"result": result}), nil
 }
 
+// Patterns for the headings that a model puts above the summary. The result is
+// sent without them.
 var (
 	// topHeadingPattern matches a heading of the first level at the beginning.
-	// The result is sent without it.
 	topHeadingPattern = regexp.MustCompile("^#\\s.*?\\n")
 	// summaryHeadingPattern matches the heading "Summary of Consistency Issues"
 	// on any level.

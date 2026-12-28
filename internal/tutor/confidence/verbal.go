@@ -11,6 +11,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/pythontext"
 )
 
+// Patterns for the name of a model and for its answer.
 var (
 	// modelSizePattern finds the number of parameters in the name of a model,
 	// for example 70 in "llama-3-70b".

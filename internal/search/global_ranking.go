@@ -12,6 +12,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/pythontext"
 )
 
+// Limits of the ranking.
 const (
 	// maxRerankedCandidates limits one request to the reranker. The entities
 	// always get their places, passages fill the rest.
@@ -42,8 +43,8 @@ func (s *Service) rankCandidates(ctx context.Context, query globalQuery, recalle
 	role := llm.Role{Pipeline: globalPipeline, Name: "reranker", Local: query.local}
 	model, err := s.models.Resolve(role)
 	if err != nil {
-		// The global search may use its own reranker, but usually shares that
-		// of the lecture search.
+		// Without a reranker of its own, the global search uses that of the
+		// lecture search.
 		role.Pipeline = lecturePipeline
 		model, err = s.models.Resolve(role)
 	}

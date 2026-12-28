@@ -71,7 +71,7 @@ type Model struct {
 	// Completions.
 	UseResponsesAPI bool `yaml:"use_responses_api"`
 	// ExtraBody is copied into every chat request and replaces fields of the
-	// same name.
+	// same name. Ollama models ignore it, see Options.
 	ExtraBody map[string]any `yaml:"extra_body"`
 	// LeadingSystemMessageOnly is set for chat templates that accept a system
 	// message only at the beginning. Later ones are sent as user messages.

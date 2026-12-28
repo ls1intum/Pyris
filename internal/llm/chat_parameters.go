@@ -74,9 +74,10 @@ func withLeadingSystemMessageOnly(messages []Message) []Message {
 
 // chatParameters returns the route and the JSON body of a chat request.
 //
-// This is the only place that decides what a model gets. Capabilities that the
-// model entry denies are left out or replaced. [Model].ExtraBody is applied
-// last, so an operator can override everything.
+// Every chat request goes through this function, so callers do not have to know
+// what a model accepts. Capabilities that the model entry denies are left out
+// or replaced. [Model].ExtraBody is applied last, so an operator can override
+// everything. Ollama has Options instead and ignores it.
 func chatParameters(model Model, request ChatRequest) (string, map[string]any) {
 	messages, format := request.Messages, request.ResponseFormat
 	// A model that cannot enforce a schema gets it as a message.

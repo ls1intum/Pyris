@@ -31,7 +31,7 @@ func Call[T any](ctx context.Context, fn func() (T, error)) (value T, err error)
 	return fn()
 }
 
-// Do runs work that has no result to fail. A panic is only visible in the log.
+// Do is [Call] for work without a result. A panic is only visible in the log.
 func Do(ctx context.Context, fn func()) {
 	_, _ = Call(ctx, func() (struct{}, error) { fn(); return struct{}{}, nil })
 }

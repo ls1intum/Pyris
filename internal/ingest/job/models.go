@@ -20,6 +20,7 @@ const MaxOutputTokens = 16000
 // SlidePipeline is the pipeline in llm_configuration that reads slides.
 const SlidePipeline = "lecture_unit_page_ingestion_pipeline"
 
+// Names for the models that work on a video.
 const (
 	// TranscriptPipeline is the pipeline in llm_configuration for transcripts
 	// and for the slide numbers in a video.

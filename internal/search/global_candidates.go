@@ -20,6 +20,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// The models and the first limit of the global search.
 const (
 	// globalPipeline is the name of the pipeline in llm_configuration.
 	globalPipeline = "global_search_pipeline"

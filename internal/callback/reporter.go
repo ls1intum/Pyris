@@ -31,9 +31,8 @@ type Reporter interface {
 	ResetDraft()
 	// Flush waits until all messages in the queue have been handled.
 	Flush()
-	// SendCommand asks the client of the user to do something, for example to
-	// point at a line of code. It returns whether this happened. The command
-	// does not go through the queue. Call [Reporter.Flush] first if the order
-	// matters.
+	// SendCommand asks the browser of the user to do something, for example to
+	// open a slide. It returns whether this happened. The command does not go
+	// through the queue. Call [Reporter.Flush] first if the order matters.
 	SendCommand(Fields) (bool, error)
 }

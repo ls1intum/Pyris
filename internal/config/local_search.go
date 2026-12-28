@@ -30,20 +30,23 @@ func (c *Config) localSearchUsesKeywordsOnly(searchPipeline string, indexPipelin
 	return false
 }
 
-// LocalFAQSearchUsesKeywordsOnly reports it for the FAQ search of the chat.
+// LocalFAQSearchUsesKeywordsOnly reports whether the FAQ search of the chat
+// must compare words only if the user selected local models. The reason is
+// explained at [Config.localSearchUsesKeywordsOnly].
 func (c *Config) LocalFAQSearchUsesKeywordsOnly() bool {
 	return c.localSearchUsesKeywordsOnly("faq_retrieval_pipeline", "faq_ingestion_pipeline")
 }
 
-// LocalLectureSearchUsesKeywordsOnly reports it for the lecture search of the
-// chat, which reads slides, segment summaries and transcripts.
+// LocalLectureSearchUsesKeywordsOnly is
+// [Config.LocalFAQSearchUsesKeywordsOnly] for the lecture search of the chat,
+// which reads slides, segment summaries and transcripts.
 func (c *Config) LocalLectureSearchUsesKeywordsOnly() bool {
 	return c.localSearchUsesKeywordsOnly("lecture_retrieval_pipeline", "lecture_unit_page_ingestion_pipeline",
 		"lecture_unit_segment_summary_pipeline", "transcription_ingestion_pipeline")
 }
 
-// LocalGlobalSearchUsesKeywordsOnly reports it for the global search. The
-// slides do not count, because global search does not use their vectors.
+// LocalGlobalSearchUsesKeywordsOnly is
+// [Config.LocalFAQSearchUsesKeywordsOnly] for the global search.
 func (c *Config) LocalGlobalSearchUsesKeywordsOnly() bool {
 	// Global search uses segment summaries and transcripts, not page vectors.
 	return c.localSearchUsesKeywordsOnly("global_search_pipeline", "lecture_unit_segment_summary_pipeline", "transcription_ingestion_pipeline")
