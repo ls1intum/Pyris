@@ -90,7 +90,7 @@ services:
       - /bin/sh
       - -ec
       - |
-        for test in intent vector ingest job slides transcript summary video \
+        for test in llm pythontext intent vector ingest job slides transcript summary video \
           search answer citation entity; do
           /tests/$$test.test -test.v -test.timeout=5m
         done
