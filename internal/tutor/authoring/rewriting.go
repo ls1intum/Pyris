@@ -1,5 +1,7 @@
 package authoring
 
+// This file rewrites texts.
+
 import (
 	"context"
 	"encoding/json"
@@ -16,10 +18,18 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// rewritingBilling is the name under which Artemis books the cost.
 const rewritingBilling = "IRIS_REWRITING_PIPELINE"
 
+// Service contains the pipelines. It is [agent.Clients] under another name, so
+// that methods can be added to it.
 type Service agent.Clients
 
+// Rewrite returns the improved text in the field result. The variant of the
+// request, "faq" or "problem_statement", chooses the prompt.
+//
+// An FAQ is also compared with the FAQs of the course. Contradictions are
+// returned in inconsistencies, together with a better version and suggestions.
 func (s *Service) Rewrite(ctx context.Context, request api.RewritingPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
 	run := agent.Run{Clients: (*agent.Clients)(s), Settings: request.Execution.Settings, Reporter: reporter}
 	if request.ToBeRewritten == "" {
@@ -81,15 +91,19 @@ func (s *Service) Rewrite(ctx context.Context, request api.RewritingPipelineExec
 	return run.WithUsage(fields), nil
 }
 
-// The details matter only for an inconsistent answer. For a consistent one,
-// models fill them with "" or "none".
+// faqConsistency is the answer of the model to the comparison. The details
+// matter only if there is a contradiction. Otherwise models fill them with ""
+// or "none", so they are read later.
 type faqConsistency struct {
+	// Type is "consistent" or "inconsistent".
 	Type        string          `json:"type"`
 	FAQs        json.RawMessage `json:"faqs"`
 	Suggestions json.RawMessage `json:"suggestion"`
-	Improved    any             `json:"improved version"`
+	// Improved is a string if there is a better version.
+	Improved any `json:"improved version"`
 }
 
+// checkFAQConsistency asks a model whether answer contradicts the given FAQs.
 func checkFAQConsistency(ctx context.Context, run *agent.Run, faqs []material.FAQ, answer string) (faqConsistency, error) {
 	promptFAQs := make([]map[string]any, len(faqs))
 	for i, faq := range faqs {

@@ -1,5 +1,7 @@
 package chat
 
+// This file turns source markers into citations.
+
 import (
 	"context"
 	"encoding/json"
@@ -15,6 +17,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/quiz"
 )
 
+// cleanDraft returns the part of a streamed text that can be shown. It removes
+// markers and the placeholder for a quiz, also an unfinished one at the end.
 func cleanDraft(text string) string {
 	draft := strings.ReplaceAll(citation.CleanDraft(text), quiz.Placeholder, "")
 	for size := min(len(quiz.Placeholder)-1, len(draft)); size > 0; size-- {
@@ -26,10 +30,15 @@ func cleanDraft(text string) string {
 	return strings.TrimRight(draft, " \t")
 }
 
+// cleanCitationLabel replaces the characters that separate the fields of a
+// citation.
 func cleanCitationLabel(text string) string {
 	return strings.Join(strings.Fields(strings.NewReplacer(":", " -", "]", ")", "[", "(").Replace(text)), " ")
 }
 
+// addCitations returns the answer with citations. A model writes a keyword and
+// a summary for all cited sources in one request, in the given language. If it
+// fails, the citations have no labels.
 func (c *chatRun) addCitations(ctx context.Context, answer, language string) string {
 	registry := c.material.Citations
 	ids := citation.CitedIDs(answer, registry)

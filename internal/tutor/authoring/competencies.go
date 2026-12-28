@@ -1,5 +1,7 @@
 package authoring
 
+// This file suggests competencies.
+
 import (
 	"context"
 	"encoding/json"
@@ -15,8 +17,13 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// competencyBilling is the name under which Artemis books the cost.
 const competencyBilling = "IRIS_COMPETENCY_GENERATION"
 
+// ExtractCompetencies returns competencies for the description of a course in
+// the field result. The request limits their number, which is 10 by default,
+// and the levels of the taxonomy. Competencies that the course already has are
+// part of the prompt, so that the model does not repeat them.
 func (s *Service) ExtractCompetencies(ctx context.Context, request api.CompetencyExtractionPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
 	run := agent.Run{Clients: (*agent.Clients)(s), Reporter: reporter, Settings: request.Execution.Settings}
 	maxCount := 10
@@ -55,6 +62,8 @@ func (s *Service) ExtractCompetencies(ctx context.Context, request api.Competenc
 	return run.WithUsage(callback.Fields{"result": parseCompetencies(result.Text, maxCount)}), nil
 }
 
+// parseCompetencies returns up to maxCount competencies from text. Objects
+// without a title, a description or a known level are left out.
 func parseCompetencies(text string, maxCount int) []api.Competency {
 	competencies := []api.Competency{}
 	for len(competencies) < maxCount {

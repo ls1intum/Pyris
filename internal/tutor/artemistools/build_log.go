@@ -1,5 +1,7 @@
 package artemistools
 
+// This file shows the output of a failed build.
+
 import (
 	"fmt"
 	"regexp"
@@ -12,11 +14,14 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// logRedaction replaces a secret in a build log.
 type logRedaction struct {
 	pattern     *regexp.Regexp
 	replacement string
 }
 
+// logRedactions are applied to every line in this order. A build can print
+// passwords and keys, and they must not be sent to a model.
 var logRedactions = []logRedaction{
 	{regexp.MustCompile(`(?i)(api[_-]?key|apikey|api[_-]?secret)['"]?\s*[:=]\s*['"]?[\p{L}\p{N}_\-]+`), "[REDACTED_API_KEY]"},
 	{regexp.MustCompile(`(?i)(password|passwd|pwd)['"]?\s*[:=]\s*['"]?[^\s'"]+`), "[REDACTED_PASSWORD]"},
@@ -30,6 +35,8 @@ var logRedactions = []logRedaction{
 	{regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9_]{8,}\b`), "[REDACTED_TOKEN]"},
 }
 
+// BuildLogs returns the tool for the build log of a submission, which can be
+// nil. The model reads at most 200 lines with 500 characters each.
 func BuildLogs(submission *api.ProgrammingSubmissionDTO) agent.Tool {
 	const name = "get_build_logs_analysis_tool"
 	return agent.ToolWithoutArguments(name, prompts.ToolDescription(name), func() any {
@@ -47,6 +54,7 @@ func BuildLogs(submission *api.ProgrammingSubmissionDTO) agent.Tool {
 			if entry.Message == nil {
 				message = modeltext.JSON(entry)
 			}
+			// Compilers underline a position with these characters.
 			if strings.Contains(message, "~~~~~~~~~") {
 				continue
 			}

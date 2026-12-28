@@ -1,5 +1,7 @@
 package chat
 
+// This file chooses the tools for an answer.
+
 import (
 	"context"
 	"fmt"
@@ -10,6 +12,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// chatTools returns the tools for this request. Searches, the position in a
+// lecture and the files of a submission are offered only if there is something
+// to find. The other tools tell the model when data is missing.
 func (c *chatRun) chatTools(history []api.PyrisMessage) []agent.Tool {
 	tools := make([]agent.Tool, 0, 16)
 	if c.material.HasLectures {
@@ -47,6 +52,9 @@ func (c *chatRun) chatTools(history []api.PyrisMessage) []agent.Tool {
 	return append(tools, c.contextSwitchTool())
 }
 
+// onlyInOriginalContext returns a tool that refuses to work after a switch. The
+// request contains only the submission for the original exercise, and the model
+// must not show it as that of another one.
 func (c *chatRun) onlyInOriginalContext(tool agent.Tool) agent.Tool {
 	invoke := tool.Invoke
 	tool.Invoke = func(ctx context.Context, arguments agent.Arguments) (any, error) {
@@ -60,6 +68,7 @@ func (c *chatRun) onlyInOriginalContext(tool agent.Tool) agent.Tool {
 	return tool
 }
 
+// findExercise returns an exercise of the course.
 func (c *chatRun) findExercise(id int) (api.ExerciseWithSubmissionsDTO, bool) {
 	for _, exercise := range api.Value(c.request.Course.Exercises) {
 		if exercise.Id == id {
@@ -69,6 +78,8 @@ func (c *chatRun) findExercise(id int) (api.ExerciseWithSubmissionsDTO, bool) {
 	return api.ExerciseWithSubmissionsDTO{}, false
 }
 
+// exerciseChatMode returns the kind of chat for an exercise, or an empty string
+// if there is none for its type.
 func exerciseChatMode(exercise api.ExerciseWithSubmissionsDTO) api.IrisChatMode {
 	switch artemistools.NormalizeExerciseType(exercise.Type) {
 	case "PROGRAMMING":
@@ -80,6 +91,8 @@ func exerciseChatMode(exercise api.ExerciseWithSubmissionsDTO) api.IrisChatMode 
 	}
 }
 
+// problemStatementTool returns the tool for the task of any exercise in the
+// course. If it is not the active one, the result reminds the model to switch.
 func (c *chatRun) problemStatementTool() agent.Tool {
 	const name = "get_exercise_problem_statement"
 	return agent.Tool{

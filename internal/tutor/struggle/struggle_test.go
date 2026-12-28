@@ -1,5 +1,7 @@
 package struggle
 
+// This file tests the pipeline and the reading of answers.
+
 import (
 	"context"
 	"encoding/json"
@@ -18,6 +20,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/tutortest"
 )
 
+// TestStruggleRoutesDecideHelpRequestAndClose protects the three tasks with
+// good and bad answers of the model, and that it can read the code before it
+// decides.
 func TestStruggleRoutesDecideHelpRequestAndClose(t *testing.T) {
 	tests := []struct {
 		intent   api.StruggleInterventionPipelineExecutionDTOIntent
@@ -71,6 +76,9 @@ func TestStruggleRoutesDecideHelpRequestAndClose(t *testing.T) {
 	}
 }
 
+// TestTeachingPythonParity compares the results with those of the Python
+// service for decisions, closed problems, confidences, changes and numbered
+// files.
 func TestTeachingPythonParity(t *testing.T) {
 	// Captured directly from 8bc9473 Python parsers, confidence scoring and
 	// exercise tools using synthetic submissions and known model outputs.

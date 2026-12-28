@@ -1,5 +1,7 @@
 package materialtools
 
+// This file moves the view of the student to another position.
+
 import (
 	"context"
 	"fmt"
@@ -14,6 +16,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// PointOut returns the tool that opens a slide, a moment of the video, or both.
+// searchTools contains the results of the searches so far.
 func (v *LectureView) PointOut(searchTools *SearchTools) agent.Tool {
 	const name = "point_out_relevant_lecture_position"
 	return agent.Tool{
@@ -26,10 +30,17 @@ func (v *LectureView) PointOut(searchTools *SearchTools) agent.Tool {
 	}
 }
 
+// segmentContains reports whether a moment belongs to a part of the transcript.
+// The end belongs to the next part.
 func segmentContains(segment material.Passage, timestamp float64) bool {
 	return segment.SegmentStartTime <= timestamp && timestamp < segment.SegmentEndTime
 }
 
+// moveView checks the target, sends it to Artemis, waits until the browser has
+// moved, and returns what the model may tell the student. page is the position
+// in the PDF, not the printed number.
+//
+// One answer can move the student once. A failed attempt does not count.
 func (v *LectureView) moveView(searchTools *SearchTools, page *int, timestamp *float64) string {
 	switch {
 	case v.wasMoved:
@@ -40,6 +51,8 @@ func (v *LectureView) moveView(searchTools *SearchTools, page *int, timestamp *f
 		return "No lecture content has been retrieved yet, so there is nothing to point to. Call the lecture content retrieval tool first, then point the student to a page or timestamp from its results."
 	}
 	target := conversation.PointOut{LectureUnitID: v.CombinedUnitID}
+	// Both parts are checked before the answer, so the model can correct both
+	// at once.
 	var problems []string
 	if page != nil {
 		passage, found := findRetrievedPage(searchTools.Found, v.CombinedUnitID, *page)
@@ -60,6 +73,7 @@ func (v *LectureView) moveView(searchTools *SearchTools, page *int, timestamp *f
 		switch {
 		case !found:
 			problems = append(problems, fmt.Sprintf("the video timestamp %gs does not fall within any retrieved video segment of the lecture unit the student is viewing", *timestamp))
+		// Half a second is not visible as a difference.
 		case v.Combined.Video == nil || math.Abs(v.Combined.Video.Timestamp-*timestamp) > 0.5:
 			target.Timestamp = timestamp
 		}
@@ -88,6 +102,8 @@ func (v *LectureView) moveView(searchTools *SearchTools, page *int, timestamp *f
 		"you just opened naturally in your answer (e.g. \"as you can see on the slide I just opened ...\")."
 }
 
+// findRetrievedPage returns the passage of a slide from the results of the
+// searches. Transcripts are left out, because their page is the printed number.
 func findRetrievedPage(content material.LectureContent, unitID, page int) (material.Passage, bool) {
 	for _, passages := range [][]material.Passage{content.PageChunks, content.Segments} {
 		for _, passage := range passages {

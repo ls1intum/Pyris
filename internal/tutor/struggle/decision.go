@@ -1,5 +1,7 @@
 package struggle
 
+// This file reads the decision about a hint.
+
 import (
 	"encoding/json"
 	"math"
@@ -12,6 +14,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/modeltext"
 )
 
+// nonBlankText returns a JSON string, or nil if it is something else or empty.
 func nonBlankText(raw json.RawMessage) *string {
 	var text string
 	if err := json.Unmarshal(raw, &text); err != nil || strings.TrimSpace(text) == "" {
@@ -20,21 +23,35 @@ func nonBlankText(raw json.RawMessage) *string {
 	return &text
 }
 
+// decision is the checked answer of the model.
 type decision struct {
-	action      string
-	message     *string
-	confidence  float64
-	rationale   *string
-	file        *string
-	line        *int
-	inlineHint  *string
+	// action is "active" for a hint that reaches out to the student, "ambient"
+	// for one that waits to be seen, or "silent".
+	action string
+	// message is the hint. It is nil if action is "silent".
+	message *string
+	// confidence is from 0 to 1. Artemis can require a minimum.
+	confidence float64
+	// rationale is the reason for a log. The student does not see it.
+	rationale *string
+	// file, line and inlineHint mark a line in the editor. They are either all
+	// set or all nil.
+	file *string
+	// line starts at 1.
+	line       *int
+	inlineHint *string
+	// parseFailed is true if the answer could not be used. The action is
+	// "silent" then, although the model has not chosen it.
 	parseFailed bool
 }
 
+// isValidAction reports whether action is one of the three values.
 func isValidAction(action string) bool {
 	return action == "active" || action == "ambient" || action == "silent"
 }
 
+// parseDecision reads the answer in text. repository contains the files that
+// the model could see. Everything that is not clear results in "silent".
 func parseDecision(text string, repository map[string]string) decision {
 	failed := func(rationale string) decision {
 		return decision{action: "silent", rationale: nilIfEmpty(rationale), parseFailed: true}
@@ -65,6 +82,7 @@ func parseDecision(text string, repository map[string]string) decision {
 	return result
 }
 
+// nilIfEmpty returns nil for an empty string.
 func nilIfEmpty(text string) *string {
 	if text == "" {
 		return nil
@@ -72,6 +90,8 @@ func nilIfEmpty(text string) *string {
 	return &text
 }
 
+// parseConfidence accepts a number or a number in a string. Everything else is
+// 0. A boolean in particular must not become 1.
 func parseConfidence(raw json.RawMessage) float64 {
 	var number float64
 	if err := json.Unmarshal(raw, &number); err != nil {
@@ -87,6 +107,10 @@ func parseConfidence(raw json.RawMessage) float64 {
 	return confidence.ClampProbability(number)
 }
 
+// shortenHint prepares a hint for the editor, which shows it as plain text
+// behind the line. It removes backticks and line breaks and cuts the hint after
+// a word, so that it has at most 60 characters. It returns an empty string if
+// this is not possible.
 func shortenHint(hint string) string {
 	text := strings.Join(strings.Fields(strings.ReplaceAll(hint, "`", "")), " ")
 	shortened := pythontext.Prefix(text, 60)
@@ -99,6 +123,9 @@ func shortenHint(hint string) string {
 	return ""
 }
 
+// parseAnchor returns the file and the line to mark, or an empty string and 0.
+// The path must be relative, and the line must exist in a file that the model
+// could see.
 func parseAnchor(raw json.RawMessage, repository map[string]string) (string, int) {
 	var anchor struct {
 		File string

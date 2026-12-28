@@ -1,5 +1,7 @@
 package chat
 
+// This file protects students from getting the solution.
+
 import (
 	"context"
 	"strings"
@@ -9,6 +11,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// activeProblemStatement returns the task of the exercise after a switch, or an
+// empty string.
 func (c *chatRun) activeProblemStatement() string {
 	if c.switchTo != nil {
 		exercise, _ := c.findExercise(c.switchTo.EntityID)
@@ -18,6 +22,12 @@ func (c *chatRun) activeProblemStatement() string {
 	return statement
 }
 
+// reviewDraft lets a second model check an answer about a programming exercise.
+// It returns the draft if the model accepts it, and otherwise the version of
+// the model without the code that a student could copy.
+//
+// If the review fails, the draft is returned. The model that has written it was
+// told not to give a solution either.
 func (c *chatRun) reviewDraft(ctx context.Context, draft string) string {
 	prompt := prompts.Render("exercise_chat_guide_prompt", prompts.Data{
 		"problem_statement": c.activeProblemStatement(), "support_level": supportLevel(c.Settings),
@@ -48,8 +58,7 @@ func (c *chatRun) reviewDraft(ctx context.Context, draft string) string {
 		return draft
 	}
 	if err != nil || strings.TrimSpace(review.Text) == "" {
-		// If a small guide model is unavailable the earlier valid answer
-		// can still go to the client, and billed usage survives.
+		// A part of the review can already be visible as the draft.
 		if modelRequest.OnReset != nil {
 			modelRequest.OnReset()
 		}

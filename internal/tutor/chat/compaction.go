@@ -1,5 +1,10 @@
 package chat
 
+// This file summarizes the older part of a long conversation.
+//
+// A summary makes the next requests shorter. It is written while the answer is
+// finished, and Artemis stores it. The next request begins with it.
+
 import (
 	"context"
 	"fmt"
@@ -14,6 +19,10 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/conversation"
 )
 
+// compactionBoundary returns the index of the first message that stays as it
+// is. The last four messages of the student stay, with everything between them.
+// It returns 0 if there is nothing to summarize, or if the message before the
+// boundary has no ID to refer to.
 func compactionBoundary(history []api.PyrisMessage) int {
 	userTurns := 0
 	for i := len(history) - 1; i > 0; i-- {
@@ -33,11 +42,22 @@ func compactionBoundary(history []api.PyrisMessage) int {
 	return 0
 }
 
+// Patterns for texts in the request and its answer.
 var (
+	// excerptMarkupPattern matches space and the marks that enclose the excerpt
+	// or the summary.
 	excerptMarkupPattern = regexp.MustCompile("[<>«»\\s]+")
-	summaryPattern       = regexp.MustCompile("(?s:<summary>(.*?)</summary>)")
+	// summaryPattern finds the summary in the answer of the model.
+	summaryPattern = regexp.MustCompile("(?s:<summary>(.*?)</summary>)")
 )
 
+// compactionInstruction returns the last message of the request for a summary.
+// excerpt is the beginning of the last answer that has to be included, or
+// empty.
+//
+// The conversation can contain attempts to change the behavior of the model.
+// The summary must record them as wishes, because it will be read as a fact
+// later.
 func compactionInstruction(excerpt string) string {
 	var lastMessageHint string
 	if excerpt != "" {
@@ -63,17 +83,29 @@ func compactionInstruction(excerpt string) string {
 		" summary between <summary> and </summary>, and write nothing else."
 }
 
+// compactionResult is the result of the request. summary is nil if it has
+// failed.
 type compactionResult struct {
 	summary *conversation.Summary
 	usage   []llm.Usage
 }
 
+// startCompaction starts to write a summary if the conversation has become too
+// long, and returns nil otherwise. The channel delivers exactly one result, so
+// the caller has to read it once.
+//
+// The request is the same as that for the answer except for its last message. A
+// provider can reuse what it has already read, which costs less than a short
+// request of its own. The tools are sent for the same reason, although the
+// model must not use them.
 func (c *chatRun) startCompaction(ctx context.Context, model llm.Model, result agent.Result, history []api.PyrisMessage,
 	systemPrompt, summary string, tools []agent.Tool,
 ) <-chan compactionResult {
 	if model.MaxInputTokens <= 0 || result.InputTokens == 0 {
 		return nil
 	}
+	// The threshold can be set for each model. Without one, it is half of the
+	// context.
 	threshold := model.CompactionThresholdTokens
 	if threshold <= 0 {
 		threshold = model.MaxInputTokens / 2
@@ -89,8 +121,8 @@ func (c *chatRun) startCompaction(ctx context.Context, model llm.Model, result a
 	if boundary == 0 {
 		return nil
 	}
-	// The estimate is four characters per token, and only compact when at
-	// least one quarter of the threshold can be summarized.
+	// The older part must have at least a quarter of the threshold. A token is
+	// estimated as four bytes, so the bytes are compared with the threshold.
 	compactableBytes := 0
 	for _, message := range history[:boundary] {
 		compactableBytes += conversation.Size(message)

@@ -1,5 +1,7 @@
 package conversation
 
+// This file tests how stored messages are read and described.
+
 import (
 	"encoding/json"
 	"strings"
@@ -10,6 +12,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/tutortest"
 )
 
+// TestOnlyAnswersLoseSourceMarkers makes sure that code of a student stays as
+// it is, even if it looks like a source marker.
 func TestOnlyAnswersLoseSourceMarkers(t *testing.T) {
 	message := func(sender api.IrisMessageRole) string {
 		var contents []api.PyrisMessage_Contents_Item
@@ -27,6 +31,8 @@ func TestOnlyAnswersLoseSourceMarkers(t *testing.T) {
 	}
 }
 
+// TestStoredHistoryAcceptsLegacyJSONAndDropsMalformedContent makes sure that
+// old or damaged messages in a stored conversation do not stop the chat.
 func TestStoredHistoryAcceptsLegacyJSONAndDropsMalformedContent(t *testing.T) {
 	const input = `{
 		"settings":{"authenticationToken":"test","artemisBaseUrl":"https://example.test"},
@@ -59,6 +65,9 @@ func TestStoredHistoryAcceptsLegacyJSONAndDropsMalformedContent(t *testing.T) {
 	}
 }
 
+// TestStoredQuizAndMarkersInHistory protects the words for quizzes, changes of
+// the context, commands and suggestions, and makes sure that no internal number
+// reaches the model.
 func TestStoredQuizAndMarkersInHistory(t *testing.T) {
 	history := tutortest.Decode[[]api.PyrisMessage](t, `[
 		{"id":10,"sender":"USER","contents":[{"textContent":"Can you quiz me?"}]},

@@ -1,18 +1,26 @@
 package conversation
 
+// This file reads the content of a message.
+
 import (
 	"encoding/json"
 
 	"github.com/ls1intum/Pyris/internal/api"
 )
 
+// Content is one part of a message. Usually only one field is set.
 type Content struct {
-	Text     *string
-	JSON     json.RawMessage
-	Image    string
+	Text *string
+	// JSON is structured content, for example a quiz.
+	JSON json.RawMessage
+	// Image is a JPEG in Base64. The field on the wire is called pdfFile.
+	Image string
+	// ToolText is the result of a tool from an earlier answer.
 	ToolText *string
 }
 
+// ReadContent reads one part of a message. Unknown content results in empty
+// fields.
 func ReadContent(content api.PyrisMessage_Contents_Item) Content {
 	raw, _ := content.MarshalJSON()
 	var wire struct {
@@ -32,6 +40,7 @@ func ReadContent(content api.PyrisMessage_Contents_Item) Content {
 	return Content{wire.Text, wire.JSON, wire.Image, wire.ToolText}
 }
 
+// FirstContent returns the first part, or an empty one.
 func FirstContent(message api.PyrisMessage) Content {
 	contents := api.Value(message.Contents)
 	if len(contents) == 0 {

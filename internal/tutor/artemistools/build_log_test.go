@@ -1,5 +1,7 @@
 package artemistools
 
+// This file tests [BuildLogs].
+
 import (
 	"context"
 	"testing"
@@ -7,6 +9,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/api"
 )
 
+// TestBuildLogRedactsCredentialsWithoutChangingEmptyMessages makes sure that no
+// secret in a build log reaches the model. Empty lines stay, because they
+// separate the parts of a log.
 func TestBuildLogRedactsCredentialsWithoutChangingEmptyMessages(t *testing.T) {
 	submission := api.ProgrammingSubmissionDTO{BuildFailed: true, BuildLogEntries: &[]api.BuildLogEntryDTO{
 		{Message: api.Ptr("first line")},

@@ -1,5 +1,7 @@
 package conversation
 
+// This file describes a quiz with the answers of the student.
+
 import (
 	"encoding/json"
 	"fmt"
@@ -9,26 +11,42 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/modeltext"
 )
 
+// QuizOption is a possible answer.
 type QuizOption struct {
 	Text    string `json:"text"`
 	Correct bool   `json:"correct"`
 }
 
+// quizResponse is what a student has chosen.
 type quizResponse struct {
+	// QuestionIndex is the number of the question in a quiz with several,
+	// starting at 0.
 	QuestionIndex *int `json:"questionIndex"`
+	// SelectedIndex is the number of the option, starting at 0.
 	SelectedIndex *int `json:"selectedIndex"`
-	Submitted     bool `json:"submitted"`
+	// Submitted is false while the student can still change the choice.
+	Submitted bool `json:"submitted"`
 }
 
+// QuizQuestion is a multiple-choice question in the form in which Artemis
+// stores and shows it.
 type QuizQuestion struct {
-	Type        string        `json:"type,omitempty"`
-	Question    *string       `json:"question"`
-	Options     []QuizOption  `json:"options"`
-	Explanation string        `json:"explanation"`
-	Source      *string       `json:"source,omitempty"`
-	Response    *quizResponse `json:"response,omitempty"`
+	// Type is "mcq". Artemis finds a quiz in an answer by this field, so it has
+	// to come first.
+	Type string `json:"type,omitempty"`
+	// Question is nil if the stored content is not a question.
+	Question    *string      `json:"question"`
+	Options     []QuizOption `json:"options"`
+	Explanation string       `json:"explanation"`
+	// Source is where the question comes from according to the model. It is
+	// removed before the quiz is sent.
+	Source *string `json:"source,omitempty"`
+	// Response is set in a stored quiz with a single question.
+	Response *quizResponse `json:"response,omitempty"`
 }
 
+// describeJSON describes structured content. A quiz is described in words,
+// everything else is shortened to 2000 characters.
 func describeJSON(raw json.RawMessage) string {
 	var widget struct {
 		Type string `json:"type"`
@@ -73,6 +91,7 @@ func describeJSON(raw json.RawMessage) string {
 	return pythontext.Prefix(string(raw), 2000)
 }
 
+// clipQuizDescription shortens the description of a very long quiz.
 func clipQuizDescription(text string) string {
 	shortened := pythontext.Prefix(text, 12000)
 	if len(shortened) != len(text) {
@@ -81,6 +100,8 @@ func clipQuizDescription(text string) string {
 	return text
 }
 
+// describeQuizQuestion describes a question, its options and the answer. number
+// is 0 if the quiz has only one question.
 func describeQuizQuestion(question QuizQuestion, number int, response *quizResponse) string {
 	label := "Quiz question"
 	if number > 0 {

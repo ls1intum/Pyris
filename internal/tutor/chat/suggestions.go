@@ -1,5 +1,7 @@
 package chat
 
+// This file suggests what the student could ask next.
+
 import (
 	"context"
 	"encoding/json"
@@ -12,6 +14,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// followUpQuestions returns up to two questions that the student can click.
+// variant is "course" or "exercise". The list is empty if the request fails,
+// but never nil.
 func (c *chatRun) followUpQuestions(ctx context.Context, variant string, history []api.PyrisMessage, answer, language string) []string {
 	problemStatement := c.activeProblemStatement()
 	if problemStatement == "" {

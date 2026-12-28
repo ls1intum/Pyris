@@ -1,5 +1,7 @@
 package agent
 
+// This file contains the loop between the model and its tools.
+
 import (
 	"context"
 	"fmt"
@@ -12,23 +14,46 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/modeltext"
 )
 
+// finalAnswerInstruction is sent after the last round to a model that cannot be
+// told to stop calling tools.
 const finalAnswerInstruction = "You have used the maximum number of tool calls for this message. Do not call any more tools. Answer the student now with the information you already have."
 
+// Options are the parameters of [Run.RunTools]. The fields after Tools can be
+// empty.
 type Options struct {
-	Request           llm.ChatRequest
-	Model             llm.Model
-	Tools             []Tool
-	Activity          *ActivityTracker
+	// Request contains the messages and the settings. Its tools are replaced by
+	// Tools.
+	Request llm.ChatRequest
+	// Model is the model behind the role of Request. The caller has already
+	// resolved it for its own decisions.
+	Model llm.Model
+	Tools []Tool
+	// Activity shows the calls to the student.
+	Activity *ActivityTracker
+	// ObserveToolOutput gets every result exactly as the model reads it. The
+	// chat uses it to find out which sources the model knows.
 	ObserveToolOutput func(string)
-	Narrate           func(string)
-	Budget            *OutputBudget
+	// Narrate gets the text that a model writes before it calls a tool. The
+	// same text is passed on only once.
+	Narrate func(string)
+	// Budget limits the results of the tools.
+	Budget *OutputBudget
 }
 
+// Result is the result of the loop.
 type Result struct {
-	Final       llm.ChatResult
+	// Final is the last reply. With an error, it is the reply until then.
+	Final llm.ChatResult
+	// InputTokens is the size of the first request, which contains the whole
+	// history. It is 0 if the provider does not report it.
 	InputTokens int
 }
 
+// RunTools asks the model and runs its tools until it answers.
+//
+// A tool that fails does not end the loop. The model gets a message instead and
+// can try something else. The method returns an error if a request to the model
+// fails or if the context ends. The usage is in [Run.Usage] in both cases.
 func (r *Run) RunTools(ctx context.Context, options Options) (Result, error) {
 	modelRequest := options.Request
 	messages := append([]llm.Message(nil), modelRequest.Messages...)
@@ -44,12 +69,15 @@ func (r *Run) RunTools(ctx context.Context, options Options) (Result, error) {
 		response, err := r.Chat(ctx, modelRequest)
 		result.Final = response
 		if step == 0 && len(response.Usage) != 0 {
-			// A billed retry may accompany the successful attempt.
+			// There is a record for each billed attempt. The last one belongs to
+			// the attempt that succeeded.
 			result.InputTokens = response.Usage[len(response.Usage)-1].NumInputTokens
 		}
 		if err != nil || len(response.Calls) == 0 {
 			return result, err
 		}
+		// The streamed text was not the answer. It is sent as a separate
+		// message below.
 		if modelRequest.OnReset != nil {
 			modelRequest.OnReset()
 		}
@@ -57,6 +85,8 @@ func (r *Run) RunTools(ctx context.Context, options Options) (Result, error) {
 			options.Narrate(narration)
 			seenNarration[narration] = true
 		}
+		// The original message can contain the reasoning of the model. Some
+		// providers need it back.
 		message := response.Message
 		if message == nil {
 			message = AssistantToolMessage(response)
@@ -88,6 +118,8 @@ func (r *Run) RunTools(ctx context.Context, options Options) (Result, error) {
 	return result, err
 }
 
+// AssistantToolMessage returns the message of a model that has called tools,
+// for a provider that does not return it itself.
 func AssistantToolMessage(response llm.ChatResult) llm.Message {
 	calls := make([]any, len(response.Calls))
 	for i, call := range response.Calls {
@@ -100,6 +132,9 @@ func AssistantToolMessage(response llm.ChatResult) llm.Message {
 	return message
 }
 
+// executeTool runs one call and returns the message with its result. Wrong
+// arguments and failures are described in the message. An error means that the
+// context has ended.
 func executeTool(ctx context.Context, call llm.ToolCall, toolsByName map[string]Tool, options Options) (llm.Message, error) {
 	message := llm.Message{"role": "tool", "tool_call_id": call.ID, "name": call.Name}
 	tool, found := toolsByName[call.Name]
@@ -128,7 +163,7 @@ func executeTool(ctx context.Context, call llm.ToolCall, toolsByName map[string]
 			return nil, ctx.Err()
 		}
 		slog.WarnContext(ctx, "Tool failed", "tool", call.Name, "error", err)
-		// Retrieval/model errors may contain requests or provider credentials.
+		// The error can contain a request or a credential.
 		message["content"] = "The tool could not complete its request."
 		return message, nil
 	}

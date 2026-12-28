@@ -1,7 +1,11 @@
 package replylanguage
 
+// This file contains the names of languages.
+
 import "strings"
 
+// languageNames contains the English name for every code that internal/language
+// can return.
 var languageNames = map[string]string{
 	"af": "Afrikaans", "ar": "Arabic", "bg": "Bulgarian", "bn": "Bengali",
 	"ca": "Catalan", "cs": "Czech", "cy": "Welsh", "da": "Danish",
@@ -19,6 +23,8 @@ var languageNames = map[string]string{
 	"vi": "Vietnamese", "zh-cn": "Chinese", "zh-tw": "Chinese",
 }
 
+// Name returns the English name for a stored language, or an empty string if it
+// is unknown. Old rows contain names such as "Deutsch." instead of codes.
 func Name(value string) string {
 	switch code := strings.ToLower(strings.TrimSpace(strings.Trim(strings.TrimSpace(value), "."))); code {
 	case "englisch", "english":
@@ -30,6 +36,8 @@ func Name(value string) string {
 	}
 }
 
+// settingName returns the name for the language setting of a user. Artemis has
+// German and English.
 func settingName(code string) string {
 	if code == "de" {
 		return "German"

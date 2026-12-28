@@ -1,5 +1,7 @@
 package quiz
 
+// This file tests [parseQuestion].
+
 import (
 	"encoding/json"
 	"os"
@@ -8,6 +10,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/modeltext"
 )
 
+// TestQuizParserPythonParity compares the results with those of the Python
+// service for right and wrong answers of a model.
 func TestQuizParserPythonParity(t *testing.T) {
 	// Captured from McqGenerationPipeline._extract_and_validate_json at 8bc9473.
 	var fixtures []struct {

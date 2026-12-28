@@ -1,12 +1,20 @@
 package agent
 
+// This file limits what the model has to read.
+
 import "unicode/utf8"
 
+// OutputBudget limits the size of tool results in bytes. A model has a limited
+// context, and a large repository file could fill it. Nil means no limit.
 type OutputBudget struct {
+	// MaxResult is the limit for one result.
 	MaxResult int
+	// Remaining is what is left for all further results.
 	Remaining int
 }
 
+// shorten returns the part of a result that still fits, with a note for the
+// model if something is missing. It cuts between characters.
 func (b *OutputBudget) shorten(text string) string {
 	if b == nil {
 		return text

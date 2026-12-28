@@ -1,5 +1,7 @@
 package artemistools
 
+// This file shows the result of a submission.
+
 import (
 	"fmt"
 	"strings"
@@ -11,6 +13,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// SubmissionDetails returns the tool for the date and the result of a
+// submission, which can be nil.
 func SubmissionDetails(submission *api.ProgrammingSubmissionDTO) agent.Tool {
 	return agent.ToolWithoutArguments("get_submission_details", prompts.ToolDescription("get_submission_details"), func() any {
 		result := map[string]string{
@@ -32,6 +36,8 @@ func SubmissionDetails(submission *api.ProgrammingSubmissionDTO) agent.Tool {
 	})
 }
 
+// Feedback returns the tool for the results of the tests. It says explicitly
+// whether an entry is a test and whether it has passed.
 func Feedback(submission *api.ProgrammingSubmissionDTO) agent.Tool {
 	return agent.ToolWithoutArguments("get_feedbacks", prompts.ToolDescription("get_feedbacks"), func() any {
 		if submission == nil || submission.LatestResult == nil {

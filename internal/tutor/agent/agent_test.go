@@ -1,5 +1,7 @@
 package agent
 
+// This file tests the loop with prepared replies of the model.
+
 import (
 	"context"
 	"encoding/json"
@@ -12,6 +14,10 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/tutortest"
 )
 
+// TestAgentForceAnswerAndToolValidation protects the end of the loop and the
+// errors for the model. A wrong call must not run a tool. After 15 rounds, the
+// model must be unable to call tools, also if its provider does not know
+// tool_choice.
 func TestAgentForceAnswerAndToolValidation(t *testing.T) {
 	tests := []struct{ supportsChoice bool }{{true}, {false}}
 	for _, tc := range tests {
@@ -65,6 +71,8 @@ func TestAgentForceAnswerAndToolValidation(t *testing.T) {
 	}
 }
 
+// TestSchemaKeepsDeclaredOrder protects the order of the parameters in the
+// request. A model that has to follow a schema writes the values in this order.
 func TestSchemaKeepsDeclaredOrder(t *testing.T) {
 	schema, err := json.Marshal(Tool{Name: "switch_chat_context", Parameters: []Parameter{
 		{Name: "mode", Type: "string"}, {Name: "entity_id", Type: "integer", Optional: true},

@@ -1,5 +1,7 @@
 package chat
 
+// This file collects the values for the prompts.
+
 import (
 	"strings"
 	"time"
@@ -9,6 +11,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// exerciseDetails returns the values of the exercise in the request. All are
+// empty in a chat without one. language is the programming language in lower
+// case.
 func (c *chatRun) exerciseDetails() (id int, title, statement, language string, start, end *time.Time) {
 	switch {
 	case c.request.ProgrammingExercise != nil:
@@ -23,6 +28,8 @@ func (c *chatRun) exerciseDetails() (id int, title, statement, language string, 
 	}
 }
 
+// supportLevel returns how much help the student may get: "low", "moderate" or
+// "high".
 func supportLevel(settings api.PipelineExecutionSettingsDTO) string {
 	level := string(api.Value(settings.SupportLevel))
 	if level == "" {
@@ -31,6 +38,9 @@ func supportLevel(settings api.PipelineExecutionSettingsDTO) string {
 	return level
 }
 
+// systemPrompt returns the first message. It contains only what stays the same
+// during a conversation, because a provider can then reuse it. Everything else
+// belongs in [chatRun.turnPrompt].
 func (c *chatRun) systemPrompt() string {
 	id, title, statement, language, start, end := c.exerciseDetails()
 	return prompts.Render("chat_system_prompt", prompts.Data{
@@ -43,6 +53,9 @@ func (c *chatRun) systemPrompt() string {
 	})
 }
 
+// turnPrompt returns the last message with everything that can be different
+// next time: the date, the position in the lecture, the text of the student,
+// and the event.
 func (c *chatRun) turnPrompt(event string, positions []string) string {
 	id, _, _, language, _, _ := c.exerciseDetails()
 	return prompts.Render("chat_turn_context", prompts.Data{

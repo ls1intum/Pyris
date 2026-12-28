@@ -1,5 +1,7 @@
 package authoring
 
+// This file compares the parts of a programming exercise.
+
 import (
 	"context"
 	"fmt"
@@ -18,8 +20,13 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// inconsistencyBilling is the name under which Artemis books the cost.
 const inconsistencyBilling = "IRIS_INCONSISTENCY_CHECK"
 
+// FindInconsistencies returns a description of the contradictions in the field
+// result. A model checks every file of the template and the solution on its
+// own, and another request summarizes the findings. A failure of one check
+// fails the whole run, because the result would look complete.
 func (s *Service) FindInconsistencies(ctx context.Context, request api.InconsistencyCheckPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
 	run := agent.Run{Clients: (*agent.Clients)(s), Reporter: reporter, Settings: request.Execution.Settings}
 	reporter.Update(nil)
@@ -44,7 +51,7 @@ func (s *Service) FindInconsistencies(ctx context.Context, request api.Inconsist
 	jobs := make(chan int)
 	solverRole := run.Role("inconsistency_check_pipeline", "solver")
 	var workers guard.WaitGroup
-	// Use the same bounded fanout as LangChain's Python thread pool.
+	// This is the default number of threads of a Python ThreadPoolExecutor.
 	for range min(len(paths), runtime.GOMAXPROCS(0)+4, 32) {
 		workers.Go(ctx, func() {
 			for i := range jobs {
@@ -104,10 +111,16 @@ dispatch:
 }
 
 var (
-	topHeadingPattern     = regexp.MustCompile("^#\\s.*?\\n")
+	// topHeadingPattern matches a heading of the first level at the beginning.
+	// The result is sent without it.
+	topHeadingPattern = regexp.MustCompile("^#\\s.*?\\n")
+	// summaryHeadingPattern matches the heading "Summary of Consistency Issues"
+	// on any level.
 	summaryHeadingPattern = regexp.MustCompile("^#+.*?Summary of Consistency Issues\\s*\\n")
 )
 
+// fileOrNotice returns the content of a file, or a note for the model that it
+// does not exist.
 func fileOrNotice(files map[string]string, path string) string {
 	if file, ok := files[path]; ok {
 		return file

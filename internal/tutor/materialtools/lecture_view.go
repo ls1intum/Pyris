@@ -1,5 +1,7 @@
 package materialtools
 
+// This file reads what the student sees.
+
 import (
 	"encoding/json"
 	"fmt"
@@ -13,15 +15,28 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// LectureView is the position of a student in the lecture material during one
+// answer.
 type LectureView struct {
-	Slides         []material.SlidePosition
-	Videos         []material.VideoPosition
-	Combined       *api.CombinedViewContextDTO
+	// Slides are the pages that are open.
+	Slides []material.SlidePosition
+	// Videos are the moments at which a video stands.
+	Videos []material.VideoPosition
+	// Combined is the view with slides and video next to each other, or nil.
+	// Only this view can be moved.
+	Combined *api.CombinedViewContextDTO
+	// CombinedUnitID is the lecture unit of this view. It is 0 if the view
+	// shows neither slides nor a video.
 	CombinedUnitID int
-	wasMoved       bool
-	Contents       []string
+	// wasMoved is true after the student was moved. The position in the request
+	// is no longer true then.
+	wasMoved bool
+	// Contents is the content at the positions in a form for the model.
+	Contents []string
 }
 
+// ParseLectureView reads the field context of a chat request. Entries of an
+// unknown type are ignored.
 func ParseLectureView(contexts []api.ChatPipelineExecutionDTO_Context_Item) LectureView {
 	var view LectureView
 	add := func(slides *api.SlidesContextDTO, video *api.VideoContextDTO) {
@@ -63,6 +78,13 @@ func ParseLectureView(contexts []api.ChatPipelineExecutionDTO_Context_Item) Lect
 	return view
 }
 
+// DescribePositions returns one sentence for each position and stores the
+// content in [LectureView.Contents]. registry gives the content its source IDs.
+//
+// The sentences are always part of the prompt. The model reads the content only
+// when it needs it, so a question about something else does not get distracted.
+// A position without content is left out. The model could only guess what is on
+// such a slide.
 func (v *LectureView) DescribePositions(content material.LectureContent, registry *citation.Registry) []string {
 	var sentences []string
 	pageChunks := make(map[material.SlidePosition][]material.Passage)
@@ -113,6 +135,8 @@ func (v *LectureView) DescribePositions(content material.LectureContent, registr
 	return sentences
 }
 
+// CurrentPosition returns the tool that reads the content at the position.
+// After a move, it only explains that the position has changed.
 func (v *LectureView) CurrentPosition() agent.Tool {
 	const name = "read_students_current_position"
 	return agent.ToolWithoutArguments(name, prompts.ToolDescription(name), func() any {

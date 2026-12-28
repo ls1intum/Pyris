@@ -1,5 +1,7 @@
 package prompts
 
+// This file tests the filled templates.
+
 import (
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,6 +10,9 @@ import (
 	"testing"
 )
 
+// TestPromptParity compares the checksums of filled templates with those of the
+// Python service. If you change a prompt on purpose, update
+// testdata/prompt-parity.json.
 func TestPromptParity(t *testing.T) {
 	// Captured from Python 8bc9473, using the original Jinja environment or
 	// str.format with the same arguments. SHA-256 covers the entire prompt,

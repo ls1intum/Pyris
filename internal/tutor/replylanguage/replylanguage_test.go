@@ -1,11 +1,15 @@
 package replylanguage
 
+// This file tests the decisions.
+
 import (
 	"encoding/json"
 	"os"
 	"testing"
 )
 
+// TestReplyLanguageParity compares the results with those of the Python
+// service.
 func TestReplyLanguageParity(t *testing.T) {
 	// Results captured from iris.common.reply_language on Python 8bc9473.
 	var cases struct {

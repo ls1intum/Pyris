@@ -1,5 +1,7 @@
 package chat
 
+// This file contains the steps of an answer.
+
 import (
 	"context"
 	"strings"
@@ -17,19 +19,43 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/replylanguage"
 )
 
+// chatRun is the state of one answer. It is used by one goroutine, except for
+// the preparation and the summary.
 type chatRun struct {
 	agent.Run
-	request       api.ChatPipelineExecutionDTO
-	material      materialtools.SearchTools
-	view          materialtools.LectureView
-	switchTo      *suggestedContext
+	// request is the message with everything that Artemis knows about the
+	// course and the student.
+	request api.ChatPipelineExecutionDTO
+	// material contains the searches and their results.
+	material materialtools.SearchTools
+	// view is what the student is looking at.
+	view materialtools.LectureView
+	// switchTo is the exercise, the lecture or the course to which the model
+	// has switched, or nil.
+	switchTo *suggestedContext
+	// quizQuestions are the questions that were generated so far.
 	quizQuestions []conversation.QuizQuestion
-	isQuizSet     bool
-	activity      agent.ActivityTracker
+	// isQuizSet is true if the quiz has to be shown as a set, see
+	// [quiz.Insert].
+	isQuizSet bool
+	// activity contains the calls of the tools for the student.
+	activity agent.ActivityTracker
 }
 
+// Service contains the pipeline. It is [agent.Clients] under another name, so
+// that a method can be added to it.
 type Service agent.Clients
 
+// Answer writes the answer to the last message in request. It sends the answer
+// with reporter and returns the fields of the last callback, which follows
+// after it.
+//
+// event is empty for an ordinary message. Otherwise Artemis has started the
+// chat because something has happened, for example a failed build, and the
+// prompt tells the model so.
+//
+// An error means that there is no answer. What fails after the answer was sent,
+// for example the title, is left out.
 func (s *Service) Answer(ctx context.Context, request api.ChatPipelineExecutionDTO, event string, reporter callback.Reporter) (callback.Fields, error) {
 	run := chatRun{
 		Run:     agent.Run{Clients: (*agent.Clients)(s), Reporter: reporter, Settings: request.Settings},
@@ -45,6 +71,9 @@ func (s *Service) Answer(ctx context.Context, request api.ChatPipelineExecutionD
 		return run.Failed(ctx, failureMessage, err)
 	}
 
+	// A model with a known context size reads as much of the conversation as
+	// fits, beginning with the last summary. Other models read the last
+	// messages.
 	visible := conversation.WithoutSummaries(api.Value(request.ChatHistory))
 	history := conversation.Recent(visible)
 	var summary string
@@ -72,6 +101,8 @@ func (s *Service) Answer(ctx context.Context, request api.ChatPipelineExecutionD
 	}
 
 	narrated := map[string]bool{}
+	// A model often says what it is going to do before it calls a tool. This is
+	// sent as a message of its own.
 	narrate := func(text string) {
 		text = strings.TrimSpace(citation.StripSourceMarkers(text))
 		if text == "" || narrated[text] {
@@ -94,8 +125,8 @@ func (s *Service) Answer(ctx context.Context, request api.ChatPipelineExecutionD
 		return fields, failure
 	}
 
-	// Compaction and the answer's post-processing do not depend on one
-	// another. Take a separate copy of the usage result from the background call.
+	// The summary is written while the answer is finished. It returns its usage
+	// separately, because the run is used by this goroutine.
 	compaction := run.startCompaction(ctx, model, answer, history, systemPrompt, summary, tools)
 	result := answer.Final.Text
 	if run.activeMode() == api.PROGRAMMINGEXERCISECHAT {
@@ -103,6 +134,7 @@ func (s *Service) Answer(ctx context.Context, request api.ChatPipelineExecutionD
 	}
 	answerLanguage := replylanguage.Of(result, conversation.LatestUserText(history), conversation.LanguageTurns(visible), api.Value(request.User.LangKey))
 	result = run.addCitations(ctx, result, answerLanguage)
+	// The title is made from the answer without the JSON of the quiz.
 	answerWithoutQuiz := result
 	result = quiz.Insert(result, run.quizQuestions, run.isQuizSet)
 
@@ -134,6 +166,7 @@ func (s *Service) Answer(ctx context.Context, request api.ChatPipelineExecutionD
 		if title != "" {
 			suggestionFields["sessionTitle"] = title
 		}
+		// What Artemis has not received is sent again with the last callback.
 		if reporter.Update(suggestionFields) {
 			delete(finalFields, "sessionTitle")
 		} else {
@@ -150,6 +183,7 @@ func (s *Service) Answer(ctx context.Context, request api.ChatPipelineExecutionD
 	return run.WithUsage(finalFields), ctx.Err()
 }
 
+// chatBilling returns the name under which Artemis books the cost of an answer.
 func chatBilling(mode api.IrisChatMode) string {
 	switch mode {
 	case api.COURSECHAT:
@@ -163,6 +197,10 @@ func chatBilling(mode api.IrisChatMode) string {
 	}
 }
 
+// prepareMaterial asks the database at the same time what the student sees,
+// whether the course has lectures and FAQs, and in which language they are. It
+// returns the sentences about the position for the prompt. If something cannot
+// be found out, the chat works without it.
 func (c *chatRun) prepareMaterial(ctx context.Context) []string {
 	scope := c.CourseScope(c.request.Course.Id)
 	var content material.LectureContent

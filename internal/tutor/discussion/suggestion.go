@@ -1,5 +1,7 @@
 package discussion
 
+// This file helps a tutor to answer.
+
 import (
 	"context"
 	"encoding/json"
@@ -16,8 +18,12 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// Service contains the pipelines. It is [agent.Clients] under another name, so
+// that methods can be added to it.
 type Service agent.Clients
 
+// SuggestReply returns an answer to the tutor in the field result, a new
+// suggestion in artifact, or both.
 func (s *Service) SuggestReply(ctx context.Context, request api.CommunicationTutorSuggestionPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
 	run := agent.Run{Clients: (*agent.Clients)(s), Settings: request.Settings, Reporter: reporter}
 	reporter.Update(nil)
@@ -70,6 +76,7 @@ func (s *Service) SuggestReply(ctx context.Context, request api.CommunicationTut
 	return run.WithUsage(suggestionFields(result.Final.Text)), nil
 }
 
+// describeThread returns the post and its answers for the prompt.
 func describeThread(post api.PostDTO) string {
 	if post.Content == "" {
 		return "No post content available."
@@ -89,6 +96,12 @@ func describeThread(post api.PostDTO) string {
 	return text.String()
 }
 
+// suggestionFields reads the JSON of the model. The prompt allows an answer
+// without a new suggestion. Artemis shows every artifact as a new suggestion,
+// so the field must be null in this case.
+//
+// A text that is not JSON is used as the suggestion. An answer without any
+// content gets a message that asks to try again.
 func suggestionFields(text string) callback.Fields {
 	const unavailable = "No suggestions generated, please try again."
 	var response struct {
@@ -104,8 +117,6 @@ func suggestionFields(text string) callback.Fields {
 	}
 	if reply, _ := response.Reply.(string); strings.TrimSpace(reply) != "" {
 		fields["result"] = reply
-		// The pipeline prompt explicitly allows a reply without a new
-		// suggestion. Artemis displays any artifact as a new suggestion.
 		fields["artifact"] = nil
 	}
 	if len(response.Suggestions) != 0 && string(response.Suggestions) != "null" {

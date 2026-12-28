@@ -1,5 +1,7 @@
 package chat
 
+// This file lets the model generate a quiz.
+
 import (
 	"context"
 	"errors"
@@ -14,6 +16,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/replylanguage"
 )
 
+// quizTool returns the tool for a quiz.
 func (c *chatRun) quizTool(history []api.PyrisMessage) agent.Tool {
 	const name = "generate_mcq_questions"
 	return agent.Tool{
@@ -25,6 +28,9 @@ func (c *chatRun) quizTool(history []api.PyrisMessage) agent.Tool {
 	}
 }
 
+// generateQuiz adds questions to the quiz of this answer and returns what the
+// model has to write into its text. Several calls in one answer extend the same
+// quiz.
 func (c *chatRun) generateQuiz(ctx context.Context, history []api.PyrisMessage, command string, count int) (string, error) {
 	remaining := quiz.MaxQuestions - len(c.quizQuestions)
 	if remaining <= 0 {
@@ -69,6 +75,7 @@ func (c *chatRun) generateQuiz(ctx context.Context, history []api.PyrisMessage, 
 	return quiz.Placeholder, nil
 }
 
+// recentMessages returns the last five messages as text.
 func recentMessages(history []api.PyrisMessage) string {
 	var lines []string
 	for _, message := range history[max(0, len(history)-5):] {

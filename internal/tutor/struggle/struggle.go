@@ -1,5 +1,7 @@
 package struggle
 
+// This file runs the pipeline.
+
 import (
 	"context"
 	"errors"
@@ -15,8 +17,13 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// Service contains the pipeline. It is [agent.Clients] under another name, so
+// that a method can be added to it.
 type Service agent.Clients
 
+// Intervene returns the decision of the model as the fields of the last
+// callback. If the student has asked for help and there is no hint, it returns
+// an error, because Artemis would otherwise show nothing.
 func (s *Service) Intervene(ctx context.Context, request api.StruggleInterventionPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
 	run := agent.Run{Clients: (*agent.Clients)(s), Settings: request.Settings, Reporter: reporter}
 	reporter.Update(nil)
@@ -48,6 +55,8 @@ func (s *Service) Intervene(ctx context.Context, request api.StruggleInterventio
 		}
 		episode = prompts.Data{"hints": hints}
 	}
+	// Every hint may say more than the one before. The third level is only for
+	// students who have asked. Artemis sends the hints that were already given.
 	hintLevel := min(2, len(hints)+1)
 	if intent == api.HelpRequest {
 		hintLevel = min(3, len(hints)+1)
@@ -91,6 +100,9 @@ func (s *Service) Intervene(ctx context.Context, request api.StruggleInterventio
 	}), nil
 }
 
+// summarizeSignal describes the signal for the prompt. Only the last six
+// measurements are included. The name TPS is explained, because a model cannot
+// know it.
 func summarizeSignal(signal api.StruggleSignal) string {
 	alert := signal.Alert
 	trajectory := signal.Trajectory[max(0, len(signal.Trajectory)-6):]

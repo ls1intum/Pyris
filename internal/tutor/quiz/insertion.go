@@ -1,5 +1,7 @@
 package quiz
 
+// This file puts the questions into the answer.
+
 import (
 	"strings"
 
@@ -9,8 +11,16 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/modeltext"
 )
 
+// Placeholder is the word that the chat model writes where the quiz belongs. It
+// must not reach the student.
 const Placeholder = "[MCQ_RESULT]"
 
+// Insert returns the answer with the questions as JSON, where Artemis finds and
+// shows them. If the model has forgotten the placeholder, they come at the end.
+// Without questions, only the placeholder is removed.
+//
+// asSet is true if the student asked for several questions. They are shown as a
+// set even if only one could be generated.
 func Insert(answer string, questions []conversation.QuizQuestion, asSet bool) string {
 	if len(questions) == 0 {
 		// A model may echo the placeholder even when no quiz was generated.

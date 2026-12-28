@@ -1,5 +1,7 @@
 package discussion
 
+// This file tests both pipelines with prepared answers of a model.
+
 import (
 	"context"
 	"strings"
@@ -11,6 +13,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/tutortest"
 )
 
+// TestTutorSuggestionReplyDoesNotCreateAnotherArtifact makes sure that an
+// answer to the tutor is not shown as a new suggestion, that a request for a
+// new one returns it, and that a hidden answer stays hidden.
 func TestTutorSuggestionReplyDoesNotCreateAnotherArtifact(t *testing.T) {
 	request := tutortest.Decode[api.CommunicationTutorSuggestionPipelineExecutionDTO](t, `{
 		"chatMode":"COURSE_CHAT", "course":{"id":7,"name":"Computing"},
@@ -49,6 +54,8 @@ func TestTutorSuggestionReplyDoesNotCreateAnotherArtifact(t *testing.T) {
 	}
 }
 
+// TestAutonomousConfidenceModesAndNoResponse protects both ways to get the
+// confidence, and that no answer is returned if none is needed.
 func TestAutonomousConfidenceModesAndNoResponse(t *testing.T) {
 	request := tutortest.Decode[api.AutonomousTutorPipelineExecutionDTO](t, `{
 		"course":{"id":7,"name":"Computing"}, "user":{"id":1},
@@ -96,6 +103,8 @@ func TestAutonomousConfidenceModesAndNoResponse(t *testing.T) {
 	}
 }
 
+// TestTutorSuggestionShapes protects the forms in which a model returns its
+// answer.
 func TestTutorSuggestionShapes(t *testing.T) {
 	for _, tc := range []struct{ text, result, artifact string }{
 		{`{"reply":"a","suggestions":"b"}`, "a", "b"},

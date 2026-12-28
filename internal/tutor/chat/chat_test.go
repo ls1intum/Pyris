@@ -1,5 +1,7 @@
 package chat
 
+// This file tests whole answers with prepared replies of the models.
+
 import (
 	"context"
 	"errors"
@@ -21,6 +23,10 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/tutortest"
 )
 
+// TestCourseChatRAGAndStreaming follows a question in a course through two
+// searches to the answer with citations, the title and the follow-up questions.
+// It protects the order of the callbacks, the cost, and that no marker appears
+// in a draft.
 func TestCourseChatRAGAndStreaming(t *testing.T) {
 	request := tutortest.Decode[api.ChatPipelineExecutionDTO](t, `{
 		"chatMode":"COURSE_CHAT","course":{"id":7,"name":"Algorithms"},
@@ -131,6 +137,9 @@ func TestCourseChatRAGAndStreaming(t *testing.T) {
 	}
 }
 
+// TestLecturePointOutUsesDeckIndexAndInvalidatesLiveView makes sure that the
+// position in the PDF is used to move the view and the printed number to talk
+// about it, and that the old position is not used after a move.
 func TestLecturePointOutUsesDeckIndexAndInvalidatesLiveView(t *testing.T) {
 	request := tutortest.Decode[api.ChatPipelineExecutionDTO](t, `{
 		"chatMode":"LECTURE_CHAT", "course":{"id":7,"name":"Algorithms"},
@@ -201,6 +210,9 @@ func TestLecturePointOutUsesDeckIndexAndInvalidatesLiveView(t *testing.T) {
 	}
 }
 
+// TestChatSwitchToExerciseUsesTargetGuideWithoutDraft makes sure that a switch
+// to a programming exercise has the same protection as a chat in the exercise:
+// no draft is shown, and the review knows the right task.
 func TestChatSwitchToExerciseUsesTargetGuideWithoutDraft(t *testing.T) {
 	request := tutortest.Decode[api.ChatPipelineExecutionDTO](t, `{
 		"chatMode":"COURSE_CHAT", "course":{"id":7,"name":"Algorithms","exercises":[{"id":8,"type":"programming","title":"Manage lists","problemStatement":"Refactor List<T>."}]},
@@ -257,6 +269,8 @@ func TestChatSwitchToExerciseUsesTargetGuideWithoutDraft(t *testing.T) {
 	}
 }
 
+// TestChatGuideStreamsOnlyRevisedDraftAndBatchesUsage makes sure that only the
+// reviewed text is streamed, and never the word for an accepted draft.
 func TestChatGuideStreamsOnlyRevisedDraftAndBatchesUsage(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -316,6 +330,9 @@ func TestChatGuideStreamsOnlyRevisedDraftAndBatchesUsage(t *testing.T) {
 	}
 }
 
+// TestChatCompactsInParallelAndUsesLatestCoverage makes sure that the summary
+// does not delay the answer, that it covers the right messages, and that a
+// summary of another conversation is ignored.
 func TestChatCompactsInParallelAndUsesLatestCoverage(t *testing.T) {
 	var history []api.PyrisMessage
 	messageText := "Walk through the recursive method and describe the base case clearly."
@@ -384,6 +401,8 @@ func TestChatCompactsInParallelAndUsesLatestCoverage(t *testing.T) {
 	}
 }
 
+// TestChatFailureIncludesBillableRetriesAndCompletedActivity makes sure that a
+// failed answer reports its cost and the calls of its tools.
 func TestChatFailureIncludesBillableRetriesAndCompletedActivity(t *testing.T) {
 	model := tutortest.Models{OnChat: func(_ context.Context, modelRequest llm.ChatRequest) (llm.ChatResult, error) {
 		if strings.Contains(modeltext.JSON(modelRequest.Messages), "tool_call_id") {
@@ -407,6 +426,8 @@ func TestChatFailureIncludesBillableRetriesAndCompletedActivity(t *testing.T) {
 	}
 }
 
+// TestChatDoesNotCiteToolContentCutByBudget makes sure that a source is not
+// cited if the model could read only a part of it.
 func TestChatDoesNotCiteToolContentCutByBudget(t *testing.T) {
 	model := tutortest.Models{
 		Model: llm.Model{MaxInputTokens: 700},
@@ -439,6 +460,9 @@ func TestChatDoesNotCiteToolContentCutByBudget(t *testing.T) {
 	}
 }
 
+// TestLectureRetrievalSearchLimitResetsWhenChangingContext makes sure that the
+// model can search again after a switch and cannot use the results from before
+// it.
 func TestLectureRetrievalSearchLimitResetsWhenChangingContext(t *testing.T) {
 	calls := 0
 	retrieval := tutortest.Retrieval{Lectures: true, OnRetrieveLecture: func(_ context.Context, scope material.Scope, _ string, _ bool) (material.LectureContent, error) {
@@ -478,6 +502,8 @@ func TestLectureRetrievalSearchLimitResetsWhenChangingContext(t *testing.T) {
 	}
 }
 
+// TestChatCancellationDoesNotInvokeTools makes sure that a canceled run stops
+// before the next tool.
 func TestChatCancellationDoesNotInvokeTools(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -493,6 +519,9 @@ func TestChatCancellationDoesNotInvokeTools(t *testing.T) {
 	}
 }
 
+// TestQuizGeneratesParallelGroundedQuestionsAndMergesLaterCall protects a quiz
+// from the material of the lecture, two calls in one answer, the limit of ten
+// questions, and the form in which Artemis finds the quiz.
 func TestQuizGeneratesParallelGroundedQuestionsAndMergesLaterCall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

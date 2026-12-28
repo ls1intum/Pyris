@@ -1,5 +1,7 @@
 package artemistools
 
+// This file shows the course with its exercises and lectures.
+
 import (
 	"strings"
 	"time"
@@ -9,6 +11,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// CourseDetails returns the tool for the course. The short form has only the
+// name and the description.
 func CourseDetails(course api.CourseDTO, isShort bool) agent.Tool {
 	if isShort {
 		return agent.ToolWithoutArguments("get_simple_course_details", prompts.ToolDescription("get_simple_course_details"), func() any {
@@ -28,6 +32,7 @@ func CourseDetails(course api.CourseDTO, isShort bool) agent.Tool {
 	})
 }
 
+// formatDate returns a date in the time zone in which it was sent.
 func formatDate(date *time.Time) string {
 	if date == nil {
 		return "No date provided"
@@ -35,10 +40,14 @@ func formatDate(date *time.Time) string {
 	return date.Format("2006-01-02 15:04:05")
 }
 
+// NormalizeExerciseType returns the type in capital letters, for example
+// "FILE_UPLOAD". Artemis versions spell it differently.
 func NormalizeExerciseType(exerciseType api.ExerciseType) string {
 	return strings.ReplaceAll(strings.ToUpper(string(exerciseType)), "-", "_")
 }
 
+// ExerciseList returns the tool for all exercises of the course with the
+// submissions of the student.
 func ExerciseList(exercises []api.ExerciseWithSubmissionsDTO) agent.Tool {
 	return agent.ToolWithoutArguments("get_exercise_list", prompts.ToolDescription("get_exercise_list"), func() any {
 		now := time.Now()
@@ -60,6 +69,7 @@ func ExerciseList(exercises []api.ExerciseWithSubmissionsDTO) agent.Tool {
 	})
 }
 
+// LectureList returns the tool for all lectures with the names of their units.
 func LectureList(lectures []api.PyrisLectureDTO) agent.Tool {
 	return agent.ToolWithoutArguments("get_lecture_list", prompts.ToolDescription("get_lecture_list"), func() any {
 		list := make([]map[string]any, 0, len(lectures))

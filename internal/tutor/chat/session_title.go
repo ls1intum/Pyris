@@ -1,5 +1,7 @@
 package chat
 
+// This file keeps the title of a chat up to date.
+
 import (
 	"context"
 	"encoding/json"
@@ -14,6 +16,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// newSessionTitle returns a new title, or an empty string if the present one
+// still fits or if the request fails. Only messages after the last change of
+// the context count.
 func (c *chatRun) newSessionTitle(ctx context.Context, current string, history []api.PyrisMessage, answer, language string) string {
 	if answer == "" || ctx.Err() != nil {
 		return ""

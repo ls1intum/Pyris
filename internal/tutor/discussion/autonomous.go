@@ -1,5 +1,7 @@
 package discussion
 
+// This file answers a question on its own.
+
 import (
 	"context"
 	"strings"
@@ -14,6 +16,12 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// AnswerPost returns an answer in the field result and how certain it is in
+// confidence. The result is null if the model finds that no answer is needed.
+//
+// The confidence is calculated from the probabilities of the words if the
+// provider returns them. Otherwise the prompt asks the model for it, see
+// package confidence.
 func (s *Service) AnswerPost(ctx context.Context, request api.AutonomousTutorPipelineExecutionDTO, reporter callback.Reporter) (callback.Fields, error) {
 	run := agent.Run{Clients: (*agent.Clients)(s), Settings: request.Settings, Reporter: reporter}
 	reporter.Update(nil)
@@ -74,6 +82,7 @@ func (s *Service) AnswerPost(ctx context.Context, request api.AutonomousTutorPip
 	return run.WithUsage(callback.Fields{"result": result, "confidence": certainty}), nil
 }
 
+// listAnswers returns the answers to the post for the prompt, one per line.
 func listAnswers(answers []api.AnswerPostDTO) string {
 	var lines []string
 	for _, answer := range answers {

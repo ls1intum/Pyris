@@ -1,5 +1,7 @@
 package agent
 
+// This file reports to the student what the model is doing.
+
 import (
 	"strconv"
 	"strings"
@@ -9,24 +11,42 @@ import (
 	"github.com/ls1intum/Pyris/internal/pythontext"
 )
 
+// Activity is one call of a tool as Artemis shows it.
 type Activity struct {
-	ID             string `json:"id"`
-	Kind           string `json:"kind"`
-	Name           string `json:"name"`
-	State          string `json:"state"`
-	Detail         string `json:"detail,omitempty"`
-	Result         string `json:"result,omitempty"`
+	// ID is unique within one answer.
+	ID string `json:"id"`
+	// Kind is always "TOOL" at present.
+	Kind string `json:"kind"`
+	// Name is the name of the tool.
+	Name string `json:"name"`
+	// State is "RUNNING", "FINISHED" or "FAILED".
+	State string `json:"state"`
+	// Detail is the search query for a search, otherwise empty.
+	Detail string `json:"detail,omitempty"`
+	// Result is a short count such as "3 FAQs", otherwise empty.
+	Result string `json:"result,omitempty"`
+	// DurationMillis is nil while the tool is running.
 	DurationMillis *int64 `json:"durationMillis,omitempty"`
 }
 
+// ActivityTracker collects the activities of one answer and sends the whole
+// list after every change. Pipelines without such a list use a nil tracker,
+// whose methods do nothing. It is used by one goroutine.
 type ActivityTracker struct {
-	Reporter      callback.Reporter
-	Activities    []Activity
-	started       []time.Time
-	Sequence      int
+	Reporter callback.Reporter
+	// Activities are in the order in which the calls began.
+	Activities []Activity
+	// started contains the start of each activity.
+	started []time.Time
+	// Sequence grows with every message, so that Artemis can tell which list is
+	// newer. Increase it before you send a list yourself.
+	Sequence int
+	// assignedCount is the number of activities that already belong to a
+	// message.
 	assignedCount int
 }
 
+// start adds a running activity and returns its index for finish.
 func (a *ActivityTracker) start(kind, name, detail string) int {
 	if a == nil {
 		return -1
@@ -40,6 +60,7 @@ func (a *ActivityTracker) start(kind, name, detail string) int {
 	return index
 }
 
+// finish ends an activity. state is "FINISHED" or "FAILED".
 func (a *ActivityTracker) finish(index int, state, result string) {
 	if a == nil || index < 0 {
 		return
@@ -50,11 +71,13 @@ func (a *ActivityTracker) finish(index int, state, result string) {
 	a.report()
 }
 
+// report sends the list.
 func (a *ActivityTracker) report() {
 	a.Sequence++
 	a.Reporter.Progress(callback.Fields{"activities": append([]Activity{}, a.Activities...), "activitySeq": a.Sequence})
 }
 
+// ToolActivities returns all calls of tools.
 func (a *ActivityTracker) ToolActivities() []Activity {
 	toolActivities := make([]Activity, 0, len(a.Activities))
 	for _, activity := range a.Activities {
@@ -65,6 +88,8 @@ func (a *ActivityTracker) ToolActivities() []Activity {
 	return toolActivities
 }
 
+// NextToolActivities returns the calls since the last time it was called. An
+// answer can consist of several messages, and each shows the calls before it.
 func (a *ActivityTracker) NextToolActivities() []Activity {
 	toolActivities := make([]Activity, 0, len(a.Activities)-a.assignedCount)
 	for _, activity := range a.Activities[a.assignedCount:] {
@@ -76,6 +101,9 @@ func (a *ActivityTracker) NextToolActivities() []Activity {
 	return toolActivities
 }
 
+// toolDetail returns what a student may see of the arguments: the query of a
+// search, up to 120 characters. The search tools declare only query, and two
+// other names are read as well.
 func toolDetail(name string, arguments Arguments) string {
 	switch name {
 	case "lecture_content_retrieval", "faq_content_retrieval":
@@ -88,6 +116,8 @@ func toolDetail(name string, arguments Arguments) string {
 	return ""
 }
 
+// resultSummary counts what a search has found. The format of the text comes
+// from package citation.
 func resultSummary(name, text string) string {
 	var marker, suffix string
 	switch name {

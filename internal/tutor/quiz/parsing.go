@@ -1,5 +1,7 @@
 package quiz
 
+// This file reads a question from the answer of a model.
+
 import (
 	"encoding/json"
 	"errors"
@@ -8,6 +10,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/modeltext"
 )
 
+// parseQuestion returns the first question in text. It must have an explanation
+// and four options, one of which is right.
 func parseQuestion(text string) (conversation.QuizQuestion, error) {
 	var candidate struct {
 		Type        string            `json:"type"`
@@ -26,6 +30,7 @@ func parseQuestion(text string) (conversation.QuizQuestion, error) {
 	}
 	var parseErr error
 	found := modeltext.ScanJSON(text, func(value json.RawMessage) bool {
+		// Models sometimes return a list or a set with one question.
 		if value[0] == '[' {
 			var values []json.RawMessage
 			if json.Unmarshal(value, &values) != nil || len(values) == 0 {

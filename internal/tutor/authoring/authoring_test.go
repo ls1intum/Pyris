@@ -1,5 +1,7 @@
 package authoring
 
+// This file tests the pipelines with prepared answers of a model.
+
 import (
 	"context"
 	"errors"
@@ -15,6 +17,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/tutortest"
 )
 
+// TestFAQRewriteRetrievesCourseMaterialAndBillsConsistency protects the
+// comparison of a rewritten FAQ: the search, the choice of the local model, the
+// fields for Artemis, and the cost of both requests.
 func TestFAQRewriteRetrievesCourseMaterialAndBillsConsistency(t *testing.T) {
 	model := tutortest.Models{OnChat: func(_ context.Context, modelRequest llm.ChatRequest) (llm.ChatResult, error) {
 		if modelRequest.Role.Variant != "faq" || !modelRequest.Role.Local || modelRequest.PipelineID != rewritingBilling {
@@ -63,6 +68,8 @@ func TestFAQRewriteRetrievesCourseMaterialAndBillsConsistency(t *testing.T) {
 	}
 }
 
+// TestConsistentFAQIgnoresUnusedFields makes sure that an FAQ without a
+// conflict succeeds, whatever the model writes into the fields for conflicts.
 func TestConsistentFAQIgnoresUnusedFields(t *testing.T) {
 	for _, check := range []string{
 		`{"type":"consistent","suggestion":"","faqs":"none","improved version":null}`,
@@ -85,6 +92,8 @@ func TestConsistentFAQIgnoresUnusedFields(t *testing.T) {
 	}
 }
 
+// TestProblemStatementRewriteMaintainsMarkdown makes sure that the syntax for
+// tasks and characters such as < stay as they are.
 func TestProblemStatementRewriteMaintainsMarkdown(t *testing.T) {
 	model := tutortest.Models{OnChat: func(_ context.Context, modelRequest llm.ChatRequest) (llm.ChatResult, error) {
 		if modelRequest.Role.Name != "rewriting" || modelRequest.Role.Variant != "problem_statement" {
@@ -103,6 +112,8 @@ func TestProblemStatementRewriteMaintainsMarkdown(t *testing.T) {
 	}
 }
 
+// TestCompetencyExtractionKeepsValidObjectsAfterProse protects the reading of
+// competencies between other text, and the limit for their number.
 func TestCompetencyExtractionKeepsValidObjectsAfterProse(t *testing.T) {
 	model := tutortest.Models{OnChat: func(_ context.Context, modelRequest llm.ChatRequest) (llm.ChatResult, error) {
 		tutortest.AssertContains(t, modeltext.JSON(modelRequest.Messages), "Do not repeat these competencies.")
@@ -129,6 +140,10 @@ func TestCompetencyExtractionKeepsValidObjectsAfterProse(t *testing.T) {
 	}
 }
 
+// TestInconsistencyReviewsEachUnionPathAndBillsPartialFailures makes sure that
+// a file is checked even if it exists only in the template or only in the
+// solution, that the order is always the same, and that a failure still reports
+// all cost.
 func TestInconsistencyReviewsEachUnionPathAndBillsPartialFailures(t *testing.T) {
 	request := tutortest.Decode[api.InconsistencyCheckPipelineExecutionDTO](t, `{
 		"execution":{"settings":{}}, "exercise":{"id":8,"problemStatement":"Sort a list",
@@ -178,6 +193,8 @@ func TestInconsistencyReviewsEachUnionPathAndBillsPartialFailures(t *testing.T) 
 	}
 }
 
+// TestCompetenciesFromLooseJSON protects the reading of objects that are not
+// quite valid.
 func TestCompetenciesFromLooseJSON(t *testing.T) {
 	const text = `Here are {two} suggestions:
 

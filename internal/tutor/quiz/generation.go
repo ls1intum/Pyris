@@ -1,5 +1,7 @@
 package quiz
 
+// This file asks a model for questions.
+
 import (
 	"context"
 	"encoding/json"
@@ -16,16 +18,24 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/prompts"
 )
 
+// MaxQuestions is the largest number of questions in one answer.
 const MaxQuestions = 10
 
-// quizGenerator writes questions for one tool call of a chat answer.
+// Generator writes questions for one call of the tool.
 type Generator struct {
-	Run          *agent.Run
-	Language     string
+	// Run provides the model and records the usage.
+	Run *agent.Run
+	// Language is the English name of the language of the questions.
+	Language string
+	// Conversation contains the last messages, so that a request such as "more
+	// of these" is understood. It can be empty.
 	Conversation string
-	Material     string
+	// Material is the text of the slides from which the questions are made. It
+	// can be empty.
+	Material string
 }
 
+// request returns a request with the settings for quizzes.
 func (g Generator) request(prompt string) llm.ChatRequest {
 	return llm.ChatRequest{
 		Role: g.Run.VariantRole("mcq_generation_pipeline", "default", "chat"), PipelineID: "IRIS_MCQ_GENERATION_PIPELINE",
@@ -33,12 +43,16 @@ func (g Generator) request(prompt string) llm.ChatRequest {
 	}
 }
 
+// generatedQuestion is the result of one request. The usage is also valid with
+// an error.
 type generatedQuestion struct {
 	question conversation.QuizQuestion
 	usage    []llm.Usage
 	err      error
 }
 
+// generate asks for one question. It does not record the usage, so it can run
+// several times at once.
 func (g Generator) generate(ctx context.Context, command string) generatedQuestion {
 	prompt := prompts.Render("mcq_generation_prompt", prompts.Data{
 		"command": command, "language": g.Language, "chat_history_text": g.Conversation, "lecture_content": g.Material,
@@ -53,12 +67,20 @@ func (g Generator) generate(ctx context.Context, command string) generatedQuesti
 	return generated
 }
 
+// GenerateOne returns one question. command is the wish of the student in the
+// words of the chat model.
 func (g Generator) GenerateOne(ctx context.Context, command string) (conversation.QuizQuestion, error) {
 	result := g.generate(ctx, command)
 	g.Run.Usage = append(g.Run.Usage, result.usage...)
 	return result.question, result.err
 }
 
+// GenerateSeveral returns up to count questions. The result can be shorter,
+// because a question in a wrong form is dropped.
+//
+// The model names different topics first, so that the questions do not repeat
+// each other. A question for each topic is then written at the same time, and
+// what is still missing is requested one by one.
 func (g Generator) GenerateSeveral(ctx context.Context, command string, count int) []conversation.QuizQuestion {
 	prompt := fmt.Sprintf("You are a teaching assistant preparing quiz questions.\nStudent request: \"%s\"\n", command)
 	if g.Conversation != "" {
@@ -118,6 +140,7 @@ func (g Generator) GenerateSeveral(ctx context.Context, command string, count in
 	return questions
 }
 
+// parseSubtopics returns the first list of strings in the answer.
 func parseSubtopics(text string) []string {
 	var subtopics []string
 	modeltext.ScanJSON(text, func(value json.RawMessage) bool {
@@ -137,6 +160,8 @@ func parseSubtopics(text string) []string {
 	return subtopics
 }
 
+// generateOneByOne is used if the model has named no topics. Each request
+// contains the questions so far.
 func (g Generator) generateOneByOne(ctx context.Context, command string, count int) []conversation.QuizQuestion {
 	var generated []conversation.QuizQuestion
 	for i := 1; i <= count && ctx.Err() == nil; i++ {
