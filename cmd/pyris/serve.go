@@ -1,5 +1,7 @@
 package main
 
+// This file creates the services and controls start and shutdown.
+
 import (
 	"context"
 	"errors"
@@ -25,25 +27,38 @@ import (
 	"github.com/ls1intum/Pyris/internal/watchdog"
 )
 
+// serve runs the service on address until shutdown ends or the server fails. It
+// returns nil after an orderly shutdown.
+//
+// The shutdown has a fixed order. First, no new requests and no new lectures
+// are accepted. Then the running requests, such as chats, have 30 seconds to
+// finish. After that, the remaining runs are reported as failed, their context
+// is canceled, and serve waits until everything has stopped. Lectures are not
+// waited for, because Artemis gives them to a worker again.
 func serve(shutdown context.Context, cfg *config.Config, address string) error {
 	if err := api.CompileSchemas(); err != nil {
 		return err
 	}
+	// Open the port first, so that a second instance fails before it connects
+	// to anything.
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
 	ctx, cancel := context.WithCancel(context.Background())
+	// The end of the context stops the lectures and all runs that are still
+	// open.
 	defer cancel()
 
-	// Keep connection pools warm across runs, but never forward credentials
-	// through redirects. Individual calls own their own deadlines.
+	// All packages share the connections. A redirect is not followed, because
+	// it would send the credentials to another address. There is no common time
+	// limit, each call has its own.
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = 100
 	transport.MaxIdleConns = 256
 	// A stalled HTTP/2 connection would otherwise take every new request to the
-	// same model gateway and let it time out.
+	// same model provider and let it time out.
 	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -61,6 +76,8 @@ func serve(shutdown context.Context, cfg *config.Config, address string) error {
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 
+	// Pyris also starts without its database. Only the features that need it
+	// fail until it is there.
 	var background guard.WaitGroup
 	background.Go(ctx, func() { application.RunWorker(ctx, shutdown) })
 	background.Go(ctx, func() { retrieval.WarmUp(ctx) })
@@ -92,7 +109,8 @@ func serve(shutdown context.Context, cfg *config.Config, address string) error {
 			err = nil
 		}
 	}
-	// Stop taking requests before waiting for accepted asynchronous work.
+	// Stop taking requests before waiting for the runs that were already
+	// accepted.
 	grace, stop := context.WithTimeout(context.Background(), 30*time.Second)
 	defer stop()
 	if shutdownErr := httpServer.Shutdown(grace); shutdownErr != nil {

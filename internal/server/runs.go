@@ -1,5 +1,7 @@
 package server
 
+// This file starts runs, which continue after the response.
+
 import (
 	"context"
 	"errors"
@@ -12,6 +14,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/watchdog"
 )
 
+// decode reads the body and answers the request itself if it is invalid. The
+// caller must stop if the second result is false.
 func decode[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 	decoded, err := api.Decode[T](r.Body)
 	if err != nil {
@@ -21,10 +25,18 @@ func decode[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 	return decoded, true
 }
 
+// pipelineRun executes a pipeline and returns the fields of the last callback.
 type pipelineRun func(context.Context, callback.Reporter) (callback.Fields, error)
 
-// An accepted run outlives the incoming connection. Keep its ownership
-// with the process until the terminal update has been delivered.
+// startRun checks a request, answers it and runs the pipeline in the
+// background.
+//
+// feature selects the models to check and is empty for the global search.
+// pipeline is the name in the callback address. contentID is the FAQ of the
+// run, or nil.
+//
+// The run belongs to the process and not to the request. It goes on after the
+// connection has been closed and ends with the last callback.
 func (s *Server) startRun(w http.ResponseWriter, r *http.Request, feature, pipeline string, settings api.PipelineExecutionSettingsDTO, contentID *int, run pipelineRun) {
 	if !permitsInstallation(w, r, settings.ArtemisBaseUrl) {
 		return
@@ -38,7 +50,11 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request, feature, pipel
 		defer cancel()
 		ctx, finish := telemetry.StartRun(ctx, pipeline, callback.RunID(settings))
 		sender := callback.NewSender(ctx, s.httpClient, pipeline, settings, contentID)
+		// If the process has to end, the user gets an error instead of waiting
+		// forever.
 		defer watchdog.TrackRun(ctx, func() { sender.Finish(nil, callback.Failure("restart", "Iris had to restart. Please try again.", nil)) })()
+		// A search waits here for a free slot. The pipelines of the chat have
+		// no such limit.
 		if pipeline == callback.PipelineGlobalSearch {
 			select {
 			case s.globalSearchSlots <- struct{}{}:
@@ -54,6 +70,9 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request, feature, pipel
 	respondJSON(w, 202, nil)
 }
 
+// rejectFailure answers a direct request that failed. Artemis repeats the
+// request later for an overloaded database (503), but not for another error
+// (500). The error itself only appears in the log.
 func rejectFailure(w http.ResponseWriter, err error) {
 	if errors.Is(err, vector.ErrRateLimited) {
 		reject(w, 503, map[string]string{"errorMessage": "Weaviate is temporarily rate-limited; retry later"})

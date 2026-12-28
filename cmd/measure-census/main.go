@@ -1,6 +1,6 @@
-// Command measure-census times a course census against a disposable local Weaviate.
-// No configured provider is invoked. Rows are scoped to a dedicated test installation.
 package main
+
+// This file contains the whole command.
 
 import (
 	"context"
@@ -25,24 +25,41 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// courseID is the artificial course. The number is far away from the courses in
+// a test database.
 const courseID = 987654321
+
+// baseURL is the artificial installation. The domain "invalid" can never exist.
 const baseURL = "http://census-measurement.invalid"
+
+// limitSeconds is the longest average time for which the measurement passes.
 const limitSeconds = 30
 
+// options are the values of the flags.
 type options struct {
-	pdfUnits        int
-	pagesPerUnit    int
-	chunksPerPage   int
-	videoUnits      int
-	transcriptRows  int
-	concurrency     int
-	repeats         int
+	// pdfUnits is the number of lecture units with slides.
+	pdfUnits      int
+	pagesPerUnit  int
+	chunksPerPage int
+	// videoUnits is the number of lecture units with only a video.
+	videoUnits int
+	// transcriptRows is the total for all videos.
+	transcriptRows int
+	// concurrency is the number of rows that the parallel census checks at the
+	// same time.
+	concurrency int
+	// repeats is the number of measurements for each of the two ways.
+	repeats int
+	// latencySamples is the number of single rows that are read to measure the
+	// database itself.
 	latencySamples  int
 	vectorDimension int
-	keepRows        bool
-	outputFile      string
+	// keepRows leaves the rows in the database.
+	keepRows   bool
+	outputFile string
 }
 
+// main reads the flags and reports an error.
 func main() {
 	var settings options
 	flag.IntVar(&settings.pdfUnits, "pdf-units", 50, "number of PDF units")
@@ -63,6 +80,8 @@ func main() {
 	}
 }
 
+// run writes the rows, measures and prints the report. It returns an error if
+// the measurement does not pass.
 func run(settings options) error {
 	if min(settings.pdfUnits, settings.pagesPerUnit, settings.chunksPerPage, settings.videoUnits, settings.concurrency, settings.repeats, settings.latencySamples, settings.vectorDimension) < 1 || settings.transcriptRows < settings.videoUnits {
 		return errors.New("sizes and parallelism must be positive, with at least one row per video")
@@ -71,6 +90,7 @@ func run(settings options) error {
 	if err != nil {
 		return err
 	}
+	// The command writes and deletes, so it must never reach a shared database.
 	switch cfg.Weaviate.Host {
 	case "127.0.0.1", "localhost", "::1":
 	default:
@@ -122,6 +142,8 @@ func run(settings options) error {
 		}
 	}
 	latency := time.Since(start).Seconds() * 1000 / float64(len(samples))
+	// The function runs the census several times and returns the times and the
+	// last result.
 	measure := func(concurrency int) ([]float64, api.IngestionCensusDTO, error) {
 		cfg.LectureIngestion.CensusConfirmConcurrency = concurrency
 		service := ingest.New(cfg, db, nil)
@@ -182,6 +204,8 @@ func run(settings options) error {
 	return nil
 }
 
+// syntheticRows returns the rows of the course for each collection. The
+// contents are the same in every run, but the IDs are not.
 func (o options) syntheticRows() map[string][]vector.Object {
 	random := rand.New(rand.NewPCG(0, 0))
 	rows := map[string][]vector.Object{}

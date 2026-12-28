@@ -1,5 +1,7 @@
 package integration
 
+// This file compares the ingestion of a lecture and everything that reads it.
+
 import (
 	"fmt"
 	"net/url"
@@ -8,8 +10,10 @@ import (
 	"testing"
 )
 
-// Both servers talk to the same Weaviate collections. A code rollback has
-// to leave Python able to read everything Go has just written.
+// lectureRoundtrip lets the Python service index a lecture and the Go service
+// replace it. After each step, both services must be able to read the result,
+// change it, hide a slide and answer a question from it. At the end, the Go
+// service deletes the lecture.
 func lectureRoundtrip(t *testing.T, artemis *fakeArtemis) {
 	censusPath := "/courses/42/ingestion-census?base_url=" + url.QueryEscape(artemisURL)
 	statePath := "/courses/42/lectures/11/lectureUnits/23/ingestion-state?base_url=" + url.QueryEscape(artemisURL)
@@ -70,7 +74,7 @@ func lectureRoundtrip(t *testing.T, artemis *fakeArtemis) {
 				t.Fatalf("incomplete content: %v", row)
 			}
 		}
-		// A metadata-only edit must not start a fresh model pipeline or lose rows.
+		// A change of the names must not start a model or lose a row.
 		call(t, server, "/webhooks/lectures/metadata", "limited", object{"baseUrl": artemisURL, "courseId": 42, "lectureId": 11, "lectureUnitId": 23, "courseName": "Algorithms", "lectureName": "Course notes", "lectureUnitName": "Recursion", "lectureUnitLink": "https://example.test/lectures/23"}, 202)
 		call(t, server, "/webhooks/lectures/visibility", "limited", object{"baseUrl": artemisURL, "courseId": 42, "lectureId": 11, "lectureUnitId": 23, "slides": []object{{"slideNumber": 1, "hiddenUntil": "2099-01-01T00:00:00Z"}}}, 202)
 		scope := object{"courseIds": []int{42}, "studentCourseIds": []int{42}, "now": "2026-01-01T00:00:00Z"}

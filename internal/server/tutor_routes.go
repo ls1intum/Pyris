@@ -1,5 +1,8 @@
 package server
 
+// This file contains the routes for all pipelines of [Tutor]. Each one reads
+// its request and starts a run.
+
 import (
 	"context"
 	"net/http"
@@ -9,6 +12,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/config"
 )
 
+// RunChat starts the answer to a chat message.
 func (s *Server) RunChat(w http.ResponseWriter, r *http.Request, parameters api.RunChatParams) {
 	request, ok := decode[api.RunChatJSONRequestBody](w, r)
 	if !ok {
@@ -19,6 +23,7 @@ func (s *Server) RunChat(w http.ResponseWriter, r *http.Request, parameters api.
 	})
 }
 
+// RunCompetencyExtraction starts the extraction of competencies.
 func (s *Server) RunCompetencyExtraction(w http.ResponseWriter, r *http.Request) {
 	request, ok := decode[api.RunCompetencyExtractionJSONRequestBody](w, r)
 	if !ok {
@@ -29,6 +34,7 @@ func (s *Server) RunCompetencyExtraction(w http.ResponseWriter, r *http.Request)
 	})
 }
 
+// RunRewriting starts the improvement of a text.
 func (s *Server) RunRewriting(w http.ResponseWriter, r *http.Request) {
 	request, ok := decode[api.RunRewritingJSONRequestBody](w, r)
 	if !ok {
@@ -39,6 +45,7 @@ func (s *Server) RunRewriting(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// RunInconsistencyCheck starts the check of an exercise.
 func (s *Server) RunInconsistencyCheck(w http.ResponseWriter, r *http.Request) {
 	request, ok := decode[api.RunInconsistencyCheckJSONRequestBody](w, r)
 	if !ok {
@@ -49,6 +56,7 @@ func (s *Server) RunInconsistencyCheck(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// RunTutorSuggestion starts a suggestion for a tutor.
 func (s *Server) RunTutorSuggestion(w http.ResponseWriter, r *http.Request) {
 	request, ok := decode[api.RunTutorSuggestionJSONRequestBody](w, r)
 	if !ok {
@@ -59,6 +67,7 @@ func (s *Server) RunTutorSuggestion(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// RunAutonomousTutor starts an answer without a tutor.
 func (s *Server) RunAutonomousTutor(w http.ResponseWriter, r *http.Request) {
 	request, ok := decode[api.RunAutonomousTutorJSONRequestBody](w, r)
 	if !ok {
@@ -69,6 +78,7 @@ func (s *Server) RunAutonomousTutor(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// RunStruggleIntervention starts the decision about help for a student.
 func (s *Server) RunStruggleIntervention(w http.ResponseWriter, r *http.Request) {
 	request, ok := decode[api.RunStruggleInterventionJSONRequestBody](w, r)
 	if !ok {

@@ -1,5 +1,8 @@
 package server
 
+// This file contains the routes for lectures and FAQs. The ingestion of a
+// lecture has no route, because internal/worker fetches it.
+
 import (
 	"context"
 	"net/http"
@@ -11,6 +14,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/config"
 )
 
+// IngestFaq starts the ingestion of an FAQ.
 func (s *Server) IngestFaq(w http.ResponseWriter, r *http.Request) {
 	request, ok := decode[api.IngestFaqJSONRequestBody](w, r)
 	if !ok {
@@ -21,6 +25,7 @@ func (s *Server) IngestFaq(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// DeleteFaqs starts the deletion of an FAQ.
 func (s *Server) DeleteFaqs(w http.ResponseWriter, r *http.Request) {
 	request, ok := decode[api.DeleteFaqsJSONRequestBody](w, r)
 	if !ok {
@@ -31,6 +36,8 @@ func (s *Server) DeleteFaqs(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// DeleteLectures stops running ingestions of the lecture units and then deletes
+// them.
 func (s *Server) DeleteLectures(w http.ResponseWriter, r *http.Request) {
 	request, ok := decode[api.DeleteLecturesJSONRequestBody](w, r)
 	if !ok {
@@ -42,6 +49,8 @@ func (s *Server) DeleteLectures(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// respondUpdated answers a change of a lecture unit. The status 404 means that
+// the unit is not indexed.
 func respondUpdated(w http.ResponseWriter, updated bool, err error) {
 	switch {
 	case err != nil:
@@ -53,6 +62,8 @@ func respondUpdated(w http.ResponseWriter, updated bool, err error) {
 	}
 }
 
+// UpdateLectureMetadata changes the names and links of a lecture unit without a
+// new ingestion.
 func (s *Server) UpdateLectureMetadata(w http.ResponseWriter, r *http.Request) {
 	request, ok := decode[api.UpdateLectureMetadataJSONRequestBody](w, r)
 	if !ok || !permitsInstallation(w, r, request.BaseUrl) {
@@ -62,6 +73,8 @@ func (s *Server) UpdateLectureMetadata(w http.ResponseWriter, r *http.Request) {
 	respondUpdated(w, updated, err)
 }
 
+// UpdateLectureVisibility changes when a lecture unit and its slides are
+// visible to students.
 func (s *Server) UpdateLectureVisibility(w http.ResponseWriter, r *http.Request) {
 	request, ok := decode[api.UpdateLectureVisibilityJSONRequestBody](w, r)
 	if !ok || !permitsInstallation(w, r, request.BaseUrl) {
@@ -71,6 +84,8 @@ func (s *Server) UpdateLectureVisibility(w http.ResponseWriter, r *http.Request)
 	respondUpdated(w, updated, err)
 }
 
+// FaqCensus lists the stored FAQs of an installation. Artemis compares the list
+// with its own data.
 func (s *Server) FaqCensus(w http.ResponseWriter, r *http.Request, parameters api.FaqCensusParams) {
 	if !permitsInstallation(w, r, parameters.BaseUrl) {
 		return
@@ -83,6 +98,8 @@ func (s *Server) FaqCensus(w http.ResponseWriter, r *http.Request, parameters ap
 	respondJSON(w, 200, result)
 }
 
+// IngestionCensus lists the stored lecture units of a course and how complete
+// they are.
 func (s *Server) IngestionCensus(w http.ResponseWriter, r *http.Request, courseID int, parameters api.IngestionCensusParams) {
 	if !permitsInstallation(w, r, parameters.BaseUrl) {
 		return
@@ -95,6 +112,7 @@ func (s *Server) IngestionCensus(w http.ResponseWriter, r *http.Request, courseI
 	respondJSON(w, 200, result)
 }
 
+// respondState answers whether something is indexed.
 func respondState(w http.ResponseWriter, found bool, err error) {
 	if err != nil {
 		rejectFailure(w, err)
@@ -107,10 +125,11 @@ func respondState(w http.ResponseWriter, found bool, err error) {
 	respondJSON(w, 200, result)
 }
 
+// FaqIngestionState reports whether an FAQ is indexed.
 func (s *Server) FaqIngestionState(w http.ResponseWriter, r *http.Request, courseID, faqID int, parameters api.FaqIngestionStateParams) {
-	// Older Artemis clients ran URLEncoder before RestClient encoded this
-	// query a second time. Only unwrap a fully encoded URL and then check
-	// the installation key. Never unescape a path inside a regular URL.
+	// Older Artemis versions encode this address twice. It is decoded again
+	// only if it is encoded as a whole. An encoded character in the path of an
+	// ordinary address belongs to the address.
 	if !strings.Contains(parameters.BaseUrl, "://") {
 		if decoded, err := url.QueryUnescape(parameters.BaseUrl); err == nil {
 			parameters.BaseUrl = decoded
@@ -123,6 +142,7 @@ func (s *Server) FaqIngestionState(w http.ResponseWriter, r *http.Request, cours
 	respondState(w, found, err)
 }
 
+// LectureIngestionState reports whether a lecture unit is indexed.
 func (s *Server) LectureIngestionState(w http.ResponseWriter, r *http.Request, courseID, lectureID, unitID int, parameters api.LectureIngestionStateParams) {
 	if !permitsInstallation(w, r, parameters.BaseUrl) {
 		return

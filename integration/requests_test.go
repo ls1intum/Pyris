@@ -1,5 +1,8 @@
 package integration
 
+// This file compares the requests that the two services send to the models. A
+// different prompt could change the answers without any visible error.
+
 import (
 	"encoding/json"
 	"fmt"
@@ -11,8 +14,9 @@ import (
 	"time"
 )
 
-// checkMessages applies the rules of the real providers, which reject a whole
-// conversation because of one wrong part in an earlier turn.
+// findInvalidMessagePart applies the rules of the real providers and returns
+// the first violation, or an empty string. A provider refuses a whole
+// conversation because of a single wrong part in an earlier message.
 func findInvalidMessagePart(path string, body object) string {
 	allowed := map[string][]string{"user": {"text", "image_url"}, "assistant": {"text", "refusal"}, "system": {"text"}, "tool": {"text"}}
 	messages, _ := body["messages"].([]any)
@@ -38,12 +42,13 @@ func findInvalidMessagePart(path string, body object) string {
 	return ""
 }
 
+// currentTime matches the time that some prompts contain.
 var currentTime = regexp.MustCompile(`\d{4}-\d\d-\d\d \d\d:\d\d:\d\d`)
 
-// plain removes the differences that do not matter to a model: absent and
-// null fields, one text part instead of a string, JSON spacing in tool
-// results, line breaks and indentation of prompts, the time of the request
-// and the bytes of a rendered page.
+// withoutHarmlessDifferences removes what does not matter to a model: missing
+// and null fields, a list with one text instead of a string, spaces in JSON,
+// line breaks and indentation, the current time, and the bytes of a rendered
+// page.
 func withoutHarmlessDifferences(value any) any {
 	switch value := value.(type) {
 	case object:
@@ -85,6 +90,8 @@ func withoutHarmlessDifferences(value any) any {
 	return value
 }
 
+// recordModelRequest stores a request and returns the result of
+// [findInvalidMessagePart].
 func (a *fakeArtemis) recordModelRequest(path string, raw []byte) string {
 	var body object
 	if err := json.Unmarshal(raw, &body); err != nil {
@@ -97,8 +104,8 @@ func (a *fakeArtemis) recordModelRequest(path string, raw []byte) string {
 	return findInvalidMessagePart(path, body)
 }
 
-// takeRequests returns what the last run sent to chat models. Independent
-// requests of one run can arrive in any order.
+// takeModelRequests returns the recorded requests and forgets them. They are
+// sorted, because the independent requests of a run can arrive in any order.
 func (a *fakeArtemis) takeModelRequests() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -108,6 +115,8 @@ func (a *fakeArtemis) takeModelRequests() []string {
 	return requests
 }
 
+// requireSameModelRequests fails the test at the first different line of each
+// request.
 func requireSameModelRequests(t *testing.T, fromPython, fromGo []string) {
 	t.Helper()
 	if len(fromPython) == 0 || len(fromPython) != len(fromGo) {
@@ -131,6 +140,8 @@ func requireSameModelRequests(t *testing.T, fromPython, fromGo []string) {
 	}
 }
 
+// writeResponsesReply answers in the form of the Responses API, at once or in
+// parts.
 func (a *fakeArtemis) writeResponsesReply(w http.ResponseWriter, model, text string, stream bool) {
 	message := object{"id": "message", "type": "message", "role": "assistant", "status": "completed",
 		"content": []object{{"type": "output_text", "text": text, "annotations": []any{}}}}
@@ -163,8 +174,8 @@ func (a *fakeArtemis) writeResponsesReply(w http.ResponseWriter, model, text str
 	send("response.completed", object{"response": full})
 }
 
-// The second question of a chat repeats the first answer. Providers accept
-// that answer only in the form of their own protocol.
+// followUps compares the second question of a chat. The request then contains
+// an earlier answer, and each provider accepts that only in its own form.
 func followUps(t *testing.T, artemis *fakeArtemis) {
 	history := []object{
 		{"id": 1, "sender": "USER", "contents": []object{{"textContent": "How does recursion stop?"}}},

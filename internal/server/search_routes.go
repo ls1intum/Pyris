@@ -1,5 +1,7 @@
 package server
 
+// This file contains the two routes for searching.
+
 import (
 	"context"
 	"net/http"
@@ -9,6 +11,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/telemetry"
 )
 
+// RunGlobalSearch starts a run that answers a question from the whole
+// installation.
 func (s *Server) RunGlobalSearch(w http.ResponseWriter, r *http.Request) {
 	request, ok := decode[api.RunGlobalSearchJSONRequestBody](w, r)
 	if !ok {
@@ -19,6 +23,7 @@ func (s *Server) RunGlobalSearch(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// SearchLectures searches lecture content and returns the results directly.
 func (s *Server) SearchLectures(w http.ResponseWriter, r *http.Request) {
 	request, ok := decode[api.SearchLecturesJSONRequestBody](w, r)
 	if !ok || !permitsInstallation(w, r, request.ArtemisBaseUrl) {

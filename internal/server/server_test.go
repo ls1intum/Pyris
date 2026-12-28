@@ -1,5 +1,7 @@
 package server
 
+// This file tests the routes with replaced pipelines.
+
 import (
 	"bytes"
 	"context"
@@ -21,6 +23,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/watchdog"
 )
 
+// TestHTTPBoundary protects the status of every kind of request: without a key,
+// with a wrong one, for a foreign installation, with a wrong parameter, and
+// with an invalid body. An unavailable database must not make Pyris unhealthy.
 func TestHTTPBoundary(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.APIDocsEnabled = false
@@ -57,6 +62,8 @@ func TestHTTPBoundary(t *testing.T) {
 	}
 }
 
+// TestHealthReportsTheImageVersion protects the version in the health response.
+// Without a version, the field must be missing.
 func TestHealthReportsTheImageVersion(t *testing.T) {
 	for _, version := range []string{"v3.10.0", ""} {
 		t.Setenv("PYRIS_VERSION", version)
@@ -72,6 +79,8 @@ func TestHealthReportsTheImageVersion(t *testing.T) {
 	}
 }
 
+// TestRequestLog protects the log: harmless requests do not appear, refused
+// ones appear with a reason, and no credential appears at all.
 func TestRequestLog(t *testing.T) {
 	var log bytes.Buffer
 	previous := slog.Default()
@@ -103,6 +112,10 @@ func TestRequestLog(t *testing.T) {
 	}
 }
 
+// TestInstallationURLDecodedOnce protects the address of an installation, which
+// is a key in the database. It must arrive unchanged, also from older Artemis
+// versions. The test also covers the documentation pages and the answers to a
+// visibility change.
 func TestInstallationURLDecodedOnce(t *testing.T) {
 	cfg := testConfig(t)
 	probe := &probeIngestion{}
@@ -133,6 +146,8 @@ func TestInstallationURLDecodedOnce(t *testing.T) {
 	}
 }
 
+// TestRunOutlivesIncomingRequest protects the background run: the request is
+// answered at once, and the result arrives later as a callback.
 func TestRunOutlivesIncomingRequest(t *testing.T) {
 	cfg := testConfig(t)
 	reply := make(chan string, 1)
@@ -166,6 +181,8 @@ func TestRunOutlivesIncomingRequest(t *testing.T) {
 	}
 }
 
+// BenchmarkAuthenticatedVariants measures the handler with a route that does
+// nearly nothing.
 func BenchmarkAuthenticatedVariants(b *testing.B) {
 	cfg := config.Defaults()
 	cfg.APIKeys = []config.APIKey{{Token: "test"}}
@@ -182,6 +199,8 @@ func BenchmarkAuthenticatedVariants(b *testing.B) {
 	}
 }
 
+// TestRestartReportsInFlightRunOnceWhenWatchdogIsDisabled makes sure that an
+// open chat gets exactly one error message when the process ends.
 func TestRestartReportsInFlightRunOnceWhenWatchdogIsDisabled(t *testing.T) {
 	cfg := testConfig(t)
 	ctx, cancel := context.WithCancel(watchdog.WithContext(t.Context(), false))
@@ -213,6 +232,9 @@ func TestRestartReportsInFlightRunOnceWhenWatchdogIsDisabled(t *testing.T) {
 	}
 }
 
+// TestGlobalSearchNeverFallsBackToCloudWhenLocalIsDisabled protects users who
+// selected local models. Both searches must refuse the request instead of using
+// the cloud.
 func TestGlobalSearchNeverFallsBackToCloudWhenLocalIsDisabled(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.LocalLLMEnabled = false

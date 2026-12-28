@@ -1,5 +1,7 @@
 package main
 
+// This file tests the check of the configuration and the shutdown.
+
 import (
 	"context"
 	"testing"
@@ -8,6 +10,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/config"
 )
 
+// TestCheckConfiguration protects -check-config, which operators run before an
+// update. It must fail without a Whisper model and without a model for the
+// chat.
 func TestCheckConfiguration(t *testing.T) {
 	t.Setenv("APPLICATION_YML_PATH", "../../integration/application.yml")
 	t.Setenv("LLM_CONFIG_PATH", "../../integration/models.yml")
@@ -32,6 +37,8 @@ func TestCheckConfiguration(t *testing.T) {
 	}
 }
 
+// TestShutdownWithoutDatabase makes sure that Pyris stops quickly even if the
+// database was never reachable.
 func TestShutdownWithoutDatabase(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Weaviate = config.Weaviate{Host: "127.0.0.1", Port: 1, GRPCPort: 1}

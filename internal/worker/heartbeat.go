@@ -1,5 +1,7 @@
 package worker
 
+// This file renews the leases and stops jobs.
+
 import (
 	"context"
 	"maps"
@@ -9,8 +11,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/api"
 )
 
-// Cancel stops an older ingestion before deletion, so a slow vision request
-// cannot finish later and recreate the material.
+// CancelUnits stops the running jobs for the given lecture units. Call it
+// before the units are deleted. A slow model call could otherwise finish later
+// and create the content again.
 func (w *Worker) CancelUnits(baseURL string, units []api.LectureUnitPageDTO) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -24,6 +27,11 @@ func (w *Worker) CancelUnits(baseURL string, units []api.LectureUnitPageDTO) {
 	}
 }
 
+// sendHeartbeats renews the leases at every known installation, in parallel. An
+// installation whose last heartbeat is still on its way is skipped.
+//
+// An installation without jobs that has not announced itself for a while is
+// forgotten.
 func (w *Worker) sendHeartbeats(ctx context.Context) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -45,8 +53,8 @@ func (w *Worker) sendHeartbeats(ctx context.Context) {
 		slices.Sort(runIDs)
 		w.pendingHeartbeats[baseURL] = true
 		w.tasks.Go(ctx, func() {
-			// Older Artemis versions read only activeJobTokens. In both
-			// fields send run IDs, never callback credentials of new jobs.
+			// Older Artemis versions only read activeJobTokens. Both fields
+			// contain run IDs, never the credential of a new job.
 			body := map[string]any{"bootId": w.bootID, "activeRunIds": runIDs, "activeJobTokens": runIDs}
 			var reply struct {
 				RevokedRunIDs []string `json:"revokedRunIds"`
@@ -62,6 +70,7 @@ func (w *Worker) sendHeartbeats(ctx context.Context) {
 			if err != nil {
 				return
 			}
+			// Older versions use the other name in the reply as well.
 			if len(reply.RevokedRunIDs) == 0 {
 				reply.RevokedRunIDs = reply.Legacy
 			}

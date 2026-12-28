@@ -1,5 +1,6 @@
-// Command pyris runs the Iris tutoring and ingestion service.
 package main
+
+// This file reads the flags and the configuration.
 
 import (
 	"context"
@@ -17,6 +18,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/telemetry"
 )
 
+// main starts the service, or only checks the configuration. It warns if local
+// searches cannot use vectors, because an operator would otherwise only notice
+// worse results.
 func main() {
 	host := flag.String("host", "0.0.0.0", "address to bind")
 	port := flag.Int("port", 8000, "HTTP port")
@@ -52,6 +56,8 @@ func main() {
 	}
 }
 
+// checkConfig reports what the start would not refuse: a missing Whisper model
+// or a chat without models. It logs a summary of all features.
 func checkConfig(cfg *config.Config) error {
 	if cfg.Transcription.Enabled {
 		model, ok := cfg.Models[cfg.Transcription.WhisperModel]

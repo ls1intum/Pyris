@@ -1,5 +1,7 @@
 package worker
 
+// This file tests the worker with small Artemis servers.
+
 import (
 	"context"
 	"encoding/json"
@@ -20,12 +22,16 @@ import (
 	"github.com/ls1intum/Pyris/internal/config"
 )
 
+// processorFunc is a function that takes the place of the ingestion.
 type processorFunc func(context.Context, api.IngestionPipelineExecutionDto, callback.Reporter) (callback.Fields, error)
 
+// IngestLecture calls the function.
 func (fn processorFunc) IngestLecture(ctx context.Context, request api.IngestionPipelineExecutionDto, reporter callback.Reporter) (callback.Fields, error) {
 	return fn(ctx, request, reporter)
 }
 
+// testWorker returns a worker with short intervals. It uses the configuration
+// of the integration tests.
 func testWorker(t *testing.T, process processorFunc) *Worker {
 	t.Helper()
 	t.Setenv("APPLICATION_YML_PATH", "../../integration/application.yml")
@@ -40,10 +46,12 @@ func testWorker(t *testing.T, process processorFunc) *Worker {
 	return New(settings.IngestionWorker, "boot", settings.CheckFeatures(), http.DefaultClient, process)
 }
 
+// rawJob returns a job as Artemis sends it.
 func rawJob(base, id string, unit int) json.RawMessage {
 	return json.RawMessage(fmt.Sprintf(`{"settings":{"artemisBaseUrl":%q,"authenticationToken":"job-token","runId":%q},"pyrisLectureUnit":{"lectureUnitId":%d,"lectureId":2,"courseId":1}}`, base, id, unit))
 }
 
+// receive waits for a value and fails the test after 4 seconds.
 func receive[T any](t *testing.T, channel <-chan T) T {
 	t.Helper()
 	select {
@@ -56,6 +64,9 @@ func receive[T any](t *testing.T, channel <-chan T) T {
 	}
 }
 
+// TestClaimHeartbeatAndRevocation protects the life of a job: the number of
+// slots, the lease of every running job, and the two ways in which Artemis can
+// stop one.
 func TestClaimHeartbeatAndRevocation(t *testing.T) {
 	started := make(chan string, 2)
 	canceled := make(chan string, 2)
@@ -140,7 +151,8 @@ func TestClaimHeartbeatAndRevocation(t *testing.T) {
 	}
 }
 
-// A restart waits for open chats. A job claimed in that time would end
+// TestShutdownStopsClaimsBeforeHeartbeats protects jobs during a restart. The
+// restart waits for open chats. A job that is claimed in this time would end
 // unfinished and use up one of its attempts in Artemis.
 func TestShutdownStopsClaimsBeforeHeartbeats(t *testing.T) {
 	var closing atomic.Bool
@@ -185,6 +197,9 @@ func TestShutdownStopsClaimsBeforeHeartbeats(t *testing.T) {
 	receive(t, done)
 }
 
+// TestAnnouncementScopeRotationAndExpiry protects which installations are
+// served: only valid and allowed ones, each in turn, and only as long as they
+// announce themselves.
 func TestAnnouncementScopeRotationAndExpiry(t *testing.T) {
 	worker := testWorker(t, nil)
 	key := &config.APIKey{Token: "key"}
@@ -213,6 +228,7 @@ func TestAnnouncementScopeRotationAndExpiry(t *testing.T) {
 	}
 }
 
+// TestOutageIsLoggedOnce protects the log during an outage of Artemis.
 func TestOutageIsLoggedOnce(t *testing.T) {
 	var log strings.Builder
 	previous := slog.Default()
@@ -237,6 +253,9 @@ func TestOutageIsLoggedOnce(t *testing.T) {
 	}
 }
 
+// TestInvalidClaimFailsOnlyAtAnnouncingInstance makes sure that a job with a
+// foreign address is refused, that the foreign address is not contacted, and
+// that the other jobs of the same reply still run.
 func TestInvalidClaimFailsOnlyAtAnnouncingInstance(t *testing.T) {
 	var calls atomic.Int32
 	var reports atomic.Int32
@@ -271,6 +290,9 @@ func TestInvalidClaimFailsOnlyAtAnnouncingInstance(t *testing.T) {
 	}
 }
 
+// TestNewerClaimSupersedesOnlyMatchingUnit makes sure that a newer job stops
+// the older one for the same unit, but not a job of another installation with
+// the same IDs.
 func TestNewerClaimSupersedesOnlyMatchingUnit(t *testing.T) {
 	started, canceled := make(chan string, 4), make(chan string, 4)
 	worker := testWorker(t, func(ctx context.Context, request api.IngestionPipelineExecutionDto, reporter callback.Reporter) (callback.Fields, error) {

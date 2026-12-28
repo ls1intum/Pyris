@@ -1,5 +1,7 @@
 package integration
 
+// This file contains the replacement for Artemis and the model provider.
+
 import (
 	"bytes"
 	"encoding/base64"
@@ -14,22 +16,34 @@ import (
 	"time"
 )
 
-// Both real containers call this deterministic provider and the same
-// Artemis-compatible callback receiver, with synthetic records only.
+// artemisURL is the address under which both services reach [fakeArtemis].
 const artemisURL = "http://parity:19091"
 
+// object is any JSON object.
 type object = map[string]any
 
+// fakeArtemis answers both services in the same way and records what they send.
+// All content is artificial.
 type fakeArtemis struct {
-	t             *testing.T
-	mu            sync.Mutex
-	frames        map[string]chan object
-	claims        map[string][]object
-	heartbeats    map[string][]object
-	modelCalls    map[string]int
+	// t is the test of the whole run. Handlers report wrong requests to it.
+	t *testing.T
+	// mu protects all fields below. The two services and the test use them at
+	// the same time.
+	mu sync.Mutex
+	// frames contains a channel with the callbacks for each expected run ID.
+	frames map[string]chan object
+	// claims contains the lecture jobs that wait for a worker, by its boot ID.
+	claims map[string][]object
+	// heartbeats contains the received heartbeats by boot ID.
+	heartbeats map[string][]object
+	// modelCalls counts the requests for each model.
+	modelCalls map[string]int
+	// modelRequests contains the requests to chat models since the last call of
+	// [fakeArtemis.takeModelRequests].
 	modelRequests []string
 }
 
+// startFakeArtemis starts the server and stops it at the end of the test.
 func startFakeArtemis(t *testing.T) *fakeArtemis {
 	created := &fakeArtemis{t: t, frames: map[string]chan object{}, claims: map[string][]object{}, heartbeats: map[string][]object{}, modelCalls: map[string]int{}}
 	listener, err := net.Listen("tcp", ":19091")
@@ -46,6 +60,8 @@ func startFakeArtemis(t *testing.T) *fakeArtemis {
 	return created
 }
 
+// expectRun returns the channel for the callbacks of a run. Call it before the
+// run starts, because an unknown run is an error.
 func (a *fakeArtemis) expectRun(runID string) <-chan object {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -54,6 +70,9 @@ func (a *fakeArtemis) expectRun(runID string) <-chan object {
 	return frames
 }
 
+// serveCallback receives a callback and checks its address and its credential.
+// Run IDs that begin with "legacy-" stand for an older Artemis, where the ID
+// and the credential are the same.
 func (a *fakeArtemis) serveCallback(w http.ResponseWriter, r *http.Request) {
 	_, suffix, ok := strings.Cut(r.URL.Path, "/runs/")
 	runID, action, _ := strings.Cut(suffix, "/")
@@ -86,6 +105,7 @@ func (a *fakeArtemis) serveCallback(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, `{"applied":true}`)
 }
 
+// serveWorker plays the queue of lecture jobs.
 func (a *fakeArtemis) serveWorker(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "limited" {
 		a.t.Error("worker lost the announcing key")
@@ -120,6 +140,9 @@ func (a *fakeArtemis) serveWorker(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// serveModel plays all model providers. The answer depends only on the name of
+// the model and the content of the request. It also fails the test if the
+// credential of a run appears in a request.
 func (a *fakeArtemis) serveModel(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "Bearer fixture" {
 		a.t.Error("provider authorization mismatch")
@@ -204,6 +227,7 @@ func (a *fakeArtemis) serveModel(w http.ResponseWriter, r *http.Request) {
 	case "search":
 		text = "The base case stops recursion.[1]"
 	case "slides":
+		// The pause makes the ingestion long enough for a heartbeat.
 		if bytes.Contains(raw, []byte(`"image_url"`)) {
 			text = `{"display_page_number":1,"academic_description":"Every recursive function needs a base case."}`
 			time.Sleep(650 * time.Millisecond)
@@ -221,6 +245,8 @@ func (a *fakeArtemis) serveModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
+	// The pause between the two parts is longer than the interval between
+	// drafts, so at least one draft must be sent.
 	for i, chunk := range []string{text[:10], text[10:]} {
 		event := object{"model": request.Model, "id": "response-id", "object": "chat.completion.chunk", "created": 1,
 			"choices": []object{{"index": 0, "delta": object{"role": "assistant", "content": chunk}}}}
@@ -238,8 +264,9 @@ func (a *fakeArtemis) serveModel(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, "data: [DONE]\n\n")
 }
 
-// A one-page PDF with selectable text and one visible slide number. Use
-// the real PDF tools in each image without keeping a binary test file.
+// lecturePDF returns a PDF with one page in base64. The page has text and a
+// printed number. Building it here tests the PDF tools of both images without a
+// binary file in the repository.
 func lecturePDF() string {
 	content := "BT /F1 14 Tf 50 130 Td (Recursion needs a base case.) Tj 210 -100 Td (1) Tj ET"
 	objects := []string{

@@ -1,5 +1,8 @@
 package integration
 
+// This file contains the comparison of all routes and pipelines, and the
+// helpers for it.
+
 import (
 	"bytes"
 	"encoding/json"
@@ -15,13 +18,19 @@ import (
 	"time"
 )
 
+// The addresses of the two services.
 const (
+	// reference is the Python service.
 	reference = "http://reference:8000/api/v1"
+	// candidate is the Go service.
 	candidate = "http://candidate:8000/api/v1"
 )
 
+// client calls the two services.
 var client = &http.Client{Timeout: 20 * time.Second}
 
+// call sends a request, checks the status and returns the decoded JSON. It
+// sends a POST if there is a body, otherwise a GET.
 func call(t *testing.T, server, route, token string, body object, expected int) any {
 	t.Helper()
 	method := "GET"
@@ -57,6 +66,7 @@ func call(t *testing.T, server, route, token string, body object, expected int) 
 	return value
 }
 
+// requireEqual fails the test if the two values differ.
 func requireEqual(t *testing.T, fromPython, fromGo any) {
 	t.Helper()
 	if !reflect.DeepEqual(fromPython, fromGo) {
@@ -66,6 +76,9 @@ func requireEqual(t *testing.T, fromPython, fromGo any) {
 	}
 }
 
+// waitUntilHealthy waits until a service and its database are ready and returns
+// the health response. If announce is true, the request also announces
+// [fakeArtemis], and the service starts to ask it for lectures.
 func waitUntilHealthy(t *testing.T, server string, announce bool) object {
 	t.Helper()
 	deadline := time.Now().Add(90 * time.Second)
@@ -93,10 +106,15 @@ func waitUntilHealthy(t *testing.T, server string, announce bool) object {
 	return nil
 }
 
+// settings returns the settings of a run: its ID, its credential and the
+// address for callbacks.
 func settings(runID string) object {
 	return object{"runId": runID, "authenticationToken": runID + "-token", "artemisBaseUrl": artemisURL}
 }
 
+// waitForRun collects the callbacks of a run until it ends, and fails the test
+// if it does not end with wantState. route is the expected part of the callback
+// address.
 func waitForRun(t *testing.T, received <-chan object, route string, wantState string) []object {
 	t.Helper()
 	deadline := time.After(45 * time.Second)
@@ -122,6 +140,8 @@ func waitForRun(t *testing.T, received <-chan object, route string, wantState st
 	}
 }
 
+// runPipeline starts a run and returns its callbacks after it has finished
+// successfully.
 func runPipeline(t *testing.T, artemis *fakeArtemis, server, route, runID string, body object) []object {
 	t.Helper()
 	frames := artemis.expectRun(runID)
@@ -139,6 +159,8 @@ func runPipeline(t *testing.T, artemis *fakeArtemis, server, route, runID string
 	return waitForRun(t, frames, callbackPath(route), "FINISHED")
 }
 
+// callbackPath returns the part of the callback address that belongs to a
+// route.
 func callbackPath(route string) string {
 	if strings.HasPrefix(route, "faqs/") {
 		return "webhooks/ingestion/faqs"
@@ -149,6 +171,8 @@ func callbackPath(route string) string {
 	return "pipelines/" + route
 }
 
+// TestParity runs all comparisons. They share one database and depend on their
+// order, therefore they are parts of one test.
 func TestParity(t *testing.T) {
 	if os.Getenv("PYRIS_PARITY") != "true" {
 		t.Skip("run with integration/compose.yml")
@@ -321,6 +345,7 @@ func TestParity(t *testing.T) {
 	t.Run("lecture-upgrade-rollback", func(t *testing.T) { lectureRoundtrip(t, artemis) })
 }
 
+// pipelineRequest returns a small valid request for a pipeline.
 func pipelineRequest(name, runID string) object {
 	runSettings := settings(runID)
 	body := object{"settings": runSettings}
@@ -359,8 +384,9 @@ func pipelineRequest(name, runID string) object {
 	return body
 }
 
-// Compare persisted results and billed usage. The number of ephemeral
-// activity snapshots and the timing of partial updates can differ.
+// summarizeRun returns what a run has produced: the results that Artemis stores
+// and the billed tokens. The number of activities and drafts depends on the
+// timing and is not compared. Their order is checked here.
 func summarizeRun(t *testing.T, frames []object, name string) object {
 	t.Helper()
 	result := object{}
@@ -400,6 +426,9 @@ func summarizeRun(t *testing.T, frames []object, name string) object {
 	return result
 }
 
+// faqRoundtrip lets the Python service store an FAQ and the Go service replace
+// it. Both must report the same content each time. A failed update must keep
+// the old FAQ, and another installation must not see it.
 func faqRoundtrip(t *testing.T, artemis *fakeArtemis) {
 	censusPath := "/faq-census?base_url=" + url.QueryEscape(artemisURL)
 	statePath := "/courses/42/faqs/17/ingestion-state?base_url=" + url.QueryEscape(artemisURL)
