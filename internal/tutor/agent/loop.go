@@ -42,7 +42,7 @@ type Options struct {
 }
 
 // Result is what [Run.RunTools] returns to a pipeline: the last reply of the
-// model and the size of the conversation.
+// model and the size of the first request.
 type Result struct {
 	// Final is the last reply. With an error, it is the reply until then.
 	Final llm.ChatResult

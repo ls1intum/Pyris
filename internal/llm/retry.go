@@ -34,7 +34,8 @@ func lostConnection(err error) error {
 // if there is none. It accepts milliseconds, seconds and a date.
 //
 // A number above 30 seconds is returned as 31 seconds, and a date as the time
-// until then. [providerRequest.retryDelay] refuses every pause of more than 30
+// until then. If a request follows the wish of the provider,
+// [providerRequest.retryDelay] gives up when the pause is longer than 30
 // seconds.
 func retryAfter(header http.Header) time.Duration {
 	for _, field := range []string{"Retry-After-Ms", "Retry-After"} {

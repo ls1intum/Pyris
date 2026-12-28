@@ -26,9 +26,10 @@
 // writes before it calls a tool is sent as a message of its own, without the
 // source numbers.
 //
-// An answer about a programming exercise can contain a solution. It is not
-// streamed, but goes to [chatRun.reviewDraft] first. The student only gets the
-// original text if the second model accepts it or if the review fails.
+// An answer about a programming exercise can contain a solution. The first draft
+// is not streamed, but goes to [chatRun.reviewDraft]. The student only gets it
+// if the second model accepts it or if the review fails. A new version by the
+// second model can be streamed.
 //
 // # Neighbors
 //

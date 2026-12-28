@@ -21,7 +21,7 @@ Artemis receives HTTP 202 after admission. The run has its own context so closin
 
 ### Chat modes
 
-All chat modes use `POST /api/v1/pipelines/chat/run`. The mode is `COURSE_CHAT`, `LECTURE_CHAT`, `PROGRAMMING_EXERCISE_CHAT` or `TEXT_EXERCISE_CHAT`. Artemis can also supply an `event` query parameter. A programming exercise answer is not streamed. The exercise guide checks it first and can replace it. The student gets the original answer if the guide accepts it or if the check fails.
+All chat modes use `POST /api/v1/pipelines/chat/run`. The mode is `COURSE_CHAT`, `LECTURE_CHAT`, `PROGRAMMING_EXERCISE_CHAT` or `TEXT_EXERCISE_CHAT`. Artemis can also supply an `event` query parameter. The first draft of a programming exercise answer is not streamed. The exercise guide checks it and can write a new version, which can be streamed. The student gets the first draft if the guide accepts it or if the check fails.
 
 ### The agent loop
 

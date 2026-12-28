@@ -64,9 +64,9 @@ func Prefix(text string, limit int) string {
 // Float returns the shortest notation that still identifies value. A whole
 // number gets the ending ".0", which Go would leave out.
 //
-// The result is the same as in Python for values below one million. From there
-// on, Go writes an exponent, for example "1e+06", and Python only does so from
-// 1e16. The callers pass seconds of a video and points of a test.
+// The result is the same as in Python between minus one million and one million.
+// Beyond that, Go writes an exponent, for example "1e+06", and Python only does
+// so from 1e16. The callers pass seconds of a video and points of a test.
 func Float(value float64) string {
 	text := strconv.FormatFloat(value, 'g', -1, 64)
 	if !strings.ContainsAny(text, ".e") {

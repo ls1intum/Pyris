@@ -15,12 +15,14 @@ import (
 // with this fingerprint. No summary can be missing or empty, because Artemis
 // would not repeat a finished unit.
 //
-// The record of the unit is written last. If it has a fingerprint, only this
-// one is compared, and a summary may be without one. A record without a
-// fingerprint was written before fingerprints existed. It is accepted only if
-// no slide and no part of the transcript has the ID of a run, and no summary
-// has a fingerprint. Otherwise, an unfinished run could have changed the
-// content.
+// Every fingerprint that is stored has to be the same, in the record of the unit
+// and in the summaries. A summary may be without one.
+//
+// The record can be without a fingerprint for two reasons: it is older than the
+// fingerprints, or a job has removed it before it changed the content and did
+// not finish. The record is therefore accepted only if nothing in the unit comes
+// from a newer job: no slide and no part of the transcript has the ID of a run,
+// and no summary has a fingerprint.
 func canReuseSummary(storedUnit vector.Hit, slidePlan slides.Plan, transcriptPlan transcript.Plan, plan Plan, fingerprint *string) bool {
 	if storedUnit.ID == "" || fingerprint == nil || *fingerprint == "" ||
 		!IsComplete(plan.Segments.Stored, plan, fingerprint, slidePlan.DisplayNumbers) || slices.ContainsFunc(plan.Segments.Stored, hasNoSummary) {
