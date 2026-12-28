@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ls1intum/Pyris/internal/telemetry"
+	"github.com/ls1intum/Pyris/internal/watchdog"
 )
 
 // responseBody reports progress so that a long answer does not time out while
@@ -114,7 +115,7 @@ func (c *Client) exchange(ctx context.Context, m Model, r request, progress func
 	} else if m.Type == "ollama" && m.Username != "" && m.Password != "" {
 		req.SetBasicAuth(m.Username, m.Password)
 	}
-	stopWatch := telemetry.WatchModel(ctx)
+	stopWatch := watchdog.WatchModelCall(ctx)
 	defer stopWatch()
 	res, err := c.http.Do(req)
 	if err != nil {

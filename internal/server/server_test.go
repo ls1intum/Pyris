@@ -18,6 +18,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/api"
 	"github.com/ls1intum/Pyris/internal/config"
 	"github.com/ls1intum/Pyris/internal/telemetry"
+	"github.com/ls1intum/Pyris/internal/watchdog"
 )
 
 func TestHTTPBoundary(t *testing.T) {
@@ -183,7 +184,7 @@ func BenchmarkAuthenticatedVariants(b *testing.B) {
 
 func TestRestartReportsInFlightRunOnceWhenWatchdogIsDisabled(t *testing.T) {
 	cfg := testConfig(t)
-	ctx, cancel := context.WithCancel(telemetry.WithWatchdog(t.Context(), false))
+	ctx, cancel := context.WithCancel(watchdog.WithContext(t.Context(), false))
 	defer cancel()
 	frames := make(chan string, 2)
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -200,7 +201,7 @@ func TestRestartReportsInFlightRunOnceWhenWatchdogIsDisabled(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no active run")
 	}
-	telemetry.NotifyRestart(ctx)
+	watchdog.NotifyRestart(ctx)
 	close(p.release)
 	s.Drain()
 	if len(frames) != 1 {

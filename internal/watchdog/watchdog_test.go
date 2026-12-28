@@ -1,9 +1,9 @@
-package telemetry
+package watchdog
 
 import "testing"
 
 func TestWatchdogNotifiesOpenRunsAndHonorsRestartInterval(t *testing.T) {
-	ctx := WithWatchdog(t.Context(), true)
+	ctx := WithContext(t.Context(), true)
 	w := ctx.Value(watchdogKey{}).(*watchdog)
 	w.lastRestart = t.TempDir() + "/restart"
 	var exits, notified int

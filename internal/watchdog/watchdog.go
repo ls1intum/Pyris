@@ -1,4 +1,4 @@
-package telemetry
+package watchdog
 
 import (
 	"context"
@@ -30,7 +30,7 @@ type watchdogKey struct{}
 
 // WithWatchdog tracks accepted runs for graceful shutdown even when the
 // operator has disabled automatic restarts for stuck model requests.
-func WithWatchdog(parent context.Context, enabled bool) context.Context {
+func WithContext(parent context.Context, enabled bool) context.Context {
 	w := &watchdog{
 		enabled:     enabled,
 		lastRestart: filepath.Join(os.TempDir(), "pyris-watchdog-last-restart"),
@@ -51,7 +51,7 @@ func TrackRun(ctx context.Context, fail func()) func() {
 	return func() { w.open.Delete(token) }
 }
 
-func WatchModel(ctx context.Context) func() {
+func WatchModelCall(ctx context.Context) func() {
 	w, _ := ctx.Value(watchdogKey{}).(*watchdog)
 	if w == nil || !w.enabled {
 		return func() {}

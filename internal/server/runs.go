@@ -9,6 +9,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/callback"
 	"github.com/ls1intum/Pyris/internal/telemetry"
 	"github.com/ls1intum/Pyris/internal/vector"
+	"github.com/ls1intum/Pyris/internal/watchdog"
 )
 
 func decode[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
@@ -37,7 +38,7 @@ func (s *Server) accept(w http.ResponseWriter, r *http.Request, feature, route s
 		defer cancel()
 		ctx, finish := telemetry.Start(ctx, route, callback.RunID(settings))
 		cb := callback.New(ctx, s.http, route, settings, id)
-		defer telemetry.TrackRun(ctx, func() { cb.Finish(nil, callback.Failure("restart", "Iris had to restart. Please try again.", nil)) })()
+		defer watchdog.TrackRun(ctx, func() { cb.Finish(nil, callback.Failure("restart", "Iris had to restart. Please try again.", nil)) })()
 		if route == callback.GlobalSearch {
 			select {
 			case s.globalSlots <- struct{}{}:

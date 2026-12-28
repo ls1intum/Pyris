@@ -22,6 +22,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/telemetry"
 	"github.com/ls1intum/Pyris/internal/tutor"
 	"github.com/ls1intum/Pyris/internal/vector"
+	"github.com/ls1intum/Pyris/internal/watchdog"
 )
 
 func serve(shutdown context.Context, cfg *config.Config, addr string) error {
@@ -48,7 +49,7 @@ func serve(shutdown context.Context, cfg *config.Config, addr string) error {
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	ctx, flush := telemetry.Init(ctx, cfg.Langfuse, client)
 	defer flush()
-	ctx = telemetry.WithWatchdog(ctx, cfg.WatchdogEnabled)
+	ctx = watchdog.WithContext(ctx, cfg.WatchdogEnabled)
 	db := vector.New(cfg.Weaviate, client)
 	defer db.Close()
 	models := llm.New(cfg, client)
@@ -102,7 +103,7 @@ func serve(shutdown context.Context, cfg *config.Config, addr string) error {
 	select {
 	case <-drained:
 	case <-grace.Done():
-		telemetry.NotifyRestart(ctx)
+		watchdog.NotifyRestart(ctx)
 	}
 	cancel()
 	background.Wait()
