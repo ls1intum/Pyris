@@ -21,7 +21,7 @@ Artemis receives HTTP 202 after admission. The run has its own context so closin
 
 ### Chat modes
 
-All chat modes use `POST /api/v1/pipelines/chat/run`. The mode is `COURSE_CHAT`, `LECTURE_CHAT`, `PROGRAMMING_EXERCISE_CHAT` or `TEXT_EXERCISE_CHAT`. Artemis can also supply an `event` query parameter. A programming exercise answer passes through the exercise guide before delivery, so the model's first draft stays private.
+All chat modes use `POST /api/v1/pipelines/chat/run`. The mode is `COURSE_CHAT`, `LECTURE_CHAT`, `PROGRAMMING_EXERCISE_CHAT` or `TEXT_EXERCISE_CHAT`. Artemis can also supply an `event` query parameter. A programming exercise answer is not streamed. The exercise guide checks it first and can replace it. The student gets the original answer if the guide accepts it or if the check fails.
 
 ### The agent loop
 
@@ -31,7 +31,7 @@ When streaming is enabled, the sender coalesces partial text and sends numbered 
 
 ### Structured outputs
 
-Use `modeltext.ResponseFormat` in `internal/tutor` for a structured chat request and check the response before using it. For models with `supports_structured_output: false`, the provider adapter includes the schema in the prompt and requests a JSON object. Tool argument validation also runs locally.
+Use `ResponseFormat` in `internal/tutor/modeltext` for a structured chat request and check the response before using it. For models with `supports_structured_output: false`, the provider adapter includes the schema in the prompt and requests a JSON object. Tool argument validation also runs locally.
 
 ### Context switching
 

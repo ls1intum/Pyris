@@ -11,7 +11,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/modeltext"
 )
 
-// Parameter is an argument of a tool.
+// Parameter describes one argument that the model has to pass to a tool.
 type Parameter struct {
 	// Name is the name in the schema.
 	Name string
@@ -53,7 +53,8 @@ func (t Tool) schema(strict bool) map[string]any {
 	return map[string]any{"type": "function", "function": function}
 }
 
-// ToolSchemas returns the definitions of all tools.
+// ToolSchemas returns the definitions of tools for the field Tools of a request.
+// strict asks the provider to accept only arguments that fit the definition.
 func ToolSchemas(tools []Tool, strict bool) []map[string]any {
 	schemas := make([]map[string]any, 0, len(tools))
 	for _, tool := range tools {

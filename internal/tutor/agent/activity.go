@@ -71,13 +71,14 @@ func (a *ActivityTracker) finish(index int, state, result string) {
 	a.report()
 }
 
-// report sends the list.
+// report sends the whole list with the next number, and does not wait until
+// Artemis has it.
 func (a *ActivityTracker) report() {
 	a.Sequence++
 	a.Reporter.Progress(callback.Fields{"activities": append([]Activity{}, a.Activities...), "activitySeq": a.Sequence})
 }
 
-// ToolActivities returns all calls of tools.
+// ToolActivities returns all calls of tools in this answer so far.
 func (a *ActivityTracker) ToolActivities() []Activity {
 	toolActivities := make([]Activity, 0, len(a.Activities))
 	for _, activity := range a.Activities {

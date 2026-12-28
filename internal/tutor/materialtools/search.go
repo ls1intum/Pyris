@@ -86,7 +86,9 @@ func (s *SearchTools) LectureSearch() agent.Tool {
 	}
 }
 
-// FAQSearch returns the tool for FAQs.
+// FAQSearch returns the tool with which the model searches the FAQs of the
+// course. In contrast to [SearchTools.LectureSearch], the number of searches is
+// not limited here.
 func (s *SearchTools) FAQSearch() agent.Tool {
 	const name = "faq_content_retrieval"
 	return agent.Tool{

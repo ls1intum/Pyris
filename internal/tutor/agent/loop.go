@@ -30,7 +30,8 @@ type Options struct {
 	Tools []Tool
 	// Activity shows the calls to the student.
 	Activity *ActivityTracker
-	// ObserveToolOutput gets every result exactly as the model reads it. The
+	// ObserveToolOutput gets the result of every successful call exactly as the
+	// model reads it. The messages about failed calls are not passed on. The
 	// chat uses it to find out which sources the model knows.
 	ObserveToolOutput func(string)
 	// Narrate gets the text that a model writes before it calls a tool. The
@@ -40,7 +41,8 @@ type Options struct {
 	Budget *OutputBudget
 }
 
-// Result is the result of the loop.
+// Result is what [Run.RunTools] returns to a pipeline: the last reply of the
+// model and the size of the conversation.
 type Result struct {
 	// Final is the last reply. With an error, it is the reply until then.
 	Final llm.ChatResult

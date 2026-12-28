@@ -16,7 +16,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/tutor/replylanguage"
 )
 
-// quizTool returns the tool for a quiz.
+// quizTool returns the tool with which the model adds questions to the quiz of
+// its answer. history is the conversation that the questions can refer to.
 func (c *chatRun) quizTool(history []api.PyrisMessage) agent.Tool {
 	const name = "generate_mcq_questions"
 	return agent.Tool{

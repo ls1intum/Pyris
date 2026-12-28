@@ -32,9 +32,10 @@ import (
 //
 // The shutdown has a fixed order. First, no new requests and no new lectures
 // are accepted. Then the running requests, such as chats, have 30 seconds to
-// finish. After that, the remaining runs are reported as failed, their context
-// is canceled, and serve waits until everything has stopped. Lectures are not
-// waited for, because Artemis gives them to a worker again.
+// finish. Runs that need longer are reported as failed. As soon as no request
+// has to be waited for, the context of the process is canceled, and serve waits
+// until everything has stopped. Lectures end here in the middle of their work,
+// because Artemis gives them to a worker again.
 func serve(shutdown context.Context, cfg *config.Config, address string) error {
 	if err := api.CompileSchemas(); err != nil {
 		return err

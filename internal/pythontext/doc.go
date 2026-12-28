@@ -1,4 +1,5 @@
-// Package pythontext writes and splits text exactly as Python does.
+// Package pythontext writes and splits text as Python does. [Float] and
+// [DateTime] name the values for which the result is different.
 //
 // Pyris was a Python service before. Three things still depend on the text that
 // Python produced:

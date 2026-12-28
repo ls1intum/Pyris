@@ -63,6 +63,10 @@ func Prefix(text string, limit int) string {
 
 // Float returns the shortest notation that still identifies value. A whole
 // number gets the ending ".0", which Go would leave out.
+//
+// The result is the same as in Python for values below one million. From there
+// on, Go writes an exponent, for example "1e+06", and Python only does so from
+// 1e16. The callers pass seconds of a video and points of a test.
 func Float(value float64) string {
 	text := strconv.FormatFloat(value, 'g', -1, 64)
 	if !strings.ContainsAny(text, ".e") {
@@ -80,8 +84,11 @@ func Value[T any](value *T) string {
 }
 
 // DateTime returns date as str() of a Python datetime with a time zone, for
-// example "2026-04-01 08:00:00+02:00". It has microseconds only if they are not
-// zero. A missing date gives an empty text.
+// example "2026-04-01 08:00:00+02:00". It has microseconds only if the date has
+// a fraction of a second. A missing date gives an empty text.
+//
+// Go stores nanoseconds, which Python cannot. They are cut off, so a fraction
+// below one microsecond gives ".000000".
 func DateTime(date *time.Time) string {
 	if date == nil {
 		return ""

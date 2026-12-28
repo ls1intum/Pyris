@@ -12,12 +12,15 @@ import (
 )
 
 // canReuseSummary reports whether the stored summaries belong to the content
-// with this fingerprint. No summary can be missing, because Artemis would not
-// repeat a finished unit.
+// with this fingerprint. No summary can be missing or empty, because Artemis
+// would not repeat a finished unit.
 //
-// Rows without a fingerprint were written before it existed. They are accepted
-// only if no row of the unit has one, because otherwise an unfinished run could
-// have changed the content.
+// The record of the unit is written last. If it has a fingerprint, only this
+// one is compared, and a summary may be without one. A record without a
+// fingerprint was written before fingerprints existed. It is accepted only if
+// no slide and no part of the transcript has the ID of a run, and no summary
+// has a fingerprint. Otherwise, an unfinished run could have changed the
+// content.
 func canReuseSummary(storedUnit vector.Hit, slidePlan slides.Plan, transcriptPlan transcript.Plan, plan Plan, fingerprint *string) bool {
 	if storedUnit.ID == "" || fingerprint == nil || *fingerprint == "" ||
 		!IsComplete(plan.Segments.Stored, plan, fingerprint, slidePlan.DisplayNumbers) || slices.ContainsFunc(plan.Segments.Stored, hasNoSummary) {

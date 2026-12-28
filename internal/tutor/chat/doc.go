@@ -21,9 +21,14 @@
 // # What a student must never see
 //
 // The model works with internal markers: source numbers and the placeholder for
-// a quiz. They are replaced or removed in every text that leaves the package,
-// see [cleanDraft] and package citation. The first draft of an answer in a
-// programming exercise is not shown either.
+// a quiz. The finished answer has citations and the quiz in their place. While
+// an answer is streamed, [cleanDraft] removes both. The text that a model
+// writes before it calls a tool is sent as a message of its own, without the
+// source numbers.
+//
+// An answer about a programming exercise can contain a solution. It is not
+// streamed, but goes to [chatRun.reviewDraft] first. The student only gets the
+// original text if the second model accepts it or if the review fails.
 //
 // # Neighbors
 //

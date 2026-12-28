@@ -9,10 +9,13 @@ import "encoding/json"
 // citation, the model has to name the source before it writes the label for it.
 type properties []Property
 
-// Property is a property of an object.
+// Property is one field that the model has to write into an object, see
+// [ObjectSchema].
 type Property struct {
+	// Name is the key in the JSON of the model.
 	Name string
-	// Schema is a value that can be encoded as JSON.
+	// Schema describes the value, for example [StringSchema]. It can be any
+	// value that can be encoded as JSON.
 	Schema any
 }
 
@@ -49,7 +52,7 @@ func ObjectSchema(fieldsInOrder ...Property) map[string]any {
 	}
 }
 
-// ArraySchema returns the schema of an array.
+// ArraySchema returns the schema of an array whose entries all follow items.
 func ArraySchema(items map[string]any) map[string]any {
 	return map[string]any{"type": "array", "items": items}
 }

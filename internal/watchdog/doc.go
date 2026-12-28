@@ -7,7 +7,10 @@
 // operator, and ends the process. The container platform starts it again.
 //
 // A slow model or an ordinary timeout is no reason for a restart. The watchdog
-// only counts the time after a call was canceled.
+// only counts the time after a call was canceled. If it has already restarted
+// the process in the last 30 minutes, it only tells the operator. The setting
+// watchdog_enabled allows restarts. Without it, the open runs are still known,
+// because an ordinary shutdown needs them.
 //
 // # How it is used
 //

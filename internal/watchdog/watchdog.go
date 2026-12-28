@@ -53,9 +53,10 @@ func WithContext(parent context.Context, enabled bool) context.Context {
 // TrackRun registers an open run. Call the returned function when the run has
 // ended.
 //
-// fail has to tell Artemis that the run failed. It is called at most once, from
-// another goroutine, shortly before the process ends. Without it, a user would
-// wait for an answer that never comes.
+// fail has to tell Artemis that the run failed. Without it, a user would wait
+// for an answer that never comes. It is called from another goroutine, shortly
+// before the process ends. This can happen twice, if a model call hangs during
+// a shutdown that takes too long. The second call must not send anything.
 func TrackRun(ctx context.Context, fail func()) func() {
 	current, _ := ctx.Value(contextKey{}).(*watchdog)
 	if current == nil {
@@ -70,7 +71,9 @@ func TrackRun(ctx context.Context, fail func()) func() {
 // function as soon as the call has returned.
 //
 // If that does not happen within 15 seconds after ctx has ended, the process is
-// restarted.
+// restarted. There is at most one restart in 30 minutes, see
+// [watchdog.restartProcess]. The function does nothing if restarts are not
+// allowed.
 func WatchModelCall(ctx context.Context) func() {
 	current, _ := ctx.Value(contextKey{}).(*watchdog)
 	if current == nil || !current.enabled {

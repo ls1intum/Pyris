@@ -23,7 +23,9 @@
 // read again and checked before Artemis is told that the job has succeeded.
 //
 // The steps decide with stored rows whether they have to do anything. An
-// unchanged unit is therefore checked without a call to a model.
+// unchanged unit is therefore checked without a call to a model. This is not
+// possible if the request sets ForceReingest or has no fingerprint, or if
+// something is missing in the stored rows, for example a summary.
 //
 // # What always holds
 //

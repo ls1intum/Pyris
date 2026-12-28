@@ -10,7 +10,8 @@ import (
 )
 
 // Parallel calls run for the numbers from 0 to count-1, at most concurrency at
-// the same time. The results have the order of the numbers.
+// the same time. A concurrency below one counts as one. The results have the
+// order of the numbers.
 //
 // After the first error, the other calls are canceled and this error is
 // returned. A panic in run becomes an error. onFinished gets the number of

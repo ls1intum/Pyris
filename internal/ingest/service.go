@@ -19,10 +19,12 @@ type Service struct {
 	locks  keyedLocks
 }
 
-// New returns a service.
+// New returns a service that keeps the content in database and uses models to
+// read slides and videos and to write summaries. It does not open a connection.
 func New(configuration *config.Config, database *vector.Client, models *llm.Client) *Service {
 	return &Service{cfg: configuration, db: database, models: models}
 }
 
-// index returns the access to the rows.
+// index returns the functions of package courseindex for this database. They
+// find and replace the rows of a lecture unit or an FAQ.
 func (s *Service) index() courseindex.Store { return courseindex.Store{DB: s.db, Config: s.cfg} }
