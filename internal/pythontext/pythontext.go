@@ -9,14 +9,14 @@ import (
 	"unicode"
 )
 
-func Repr(title string) string {
+func Repr(text string) string {
 	delimiter := '\''
-	if strings.ContainsRune(title, '\'') && !strings.ContainsRune(title, '"') {
+	if strings.ContainsRune(text, '\'') && !strings.ContainsRune(text, '"') {
 		delimiter = '"'
 	}
 	var out strings.Builder
 	out.WriteRune(delimiter)
-	for _, r := range title {
+	for _, r := range text {
 		switch {
 		case r == delimiter || r == '\\':
 			out.WriteByte('\\')
