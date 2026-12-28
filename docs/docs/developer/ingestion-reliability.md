@@ -11,7 +11,7 @@ Artemis owns the other half of the loop: the job queue, the retry budgets, and t
 ## Architecture overview
 
 ```text
-Dispatch:    Iris worker -> claim from Artemis queue -> LectureIngestionUpdatePipeline -> heartbeat while it runs
+Dispatch:    Iris worker -> claim from Artemis queue -> ingest.Service.IngestLecture -> heartbeat while it runs
 Write:       pages -> transcript -> summaries and unit row, each: embed -> write -> verify -> purge -> then audit -> FINISHED
 Repair:      Artemis reconciliation -> GET ingestion census -> re-queue units that differ from the database
 ```
@@ -62,7 +62,7 @@ The worker verifies the new objects and their indexed values before it removes o
 
 ### Ghost rows
 
-An interrupted write can leave a row that a Weaviate scan still returns, but that has no record in the object store: `fetch_object_by_id` returns nothing for it, retrieval never surfaces it, and no delete can remove it. Counting generations from a raw scan would count such a ghost, so a unit with one real generation would look dirty forever, and every re-ingestion would fail to clean it.
+An interrupted write can leave a row that a Weaviate scan still returns, but that has no record in the object store: `vector.Client.Exists` is false for it, retrieval never surfaces it, and no delete can remove it. Counting generations from a raw scan would count such a ghost, so a unit with one real generation would look dirty forever, and every re-ingestion would fail to clean it.
 
 `internal/vector` confirms each generation against the object store: a generation is real only if at least one of its rows can be fetched by id. Convergence, the audit and the census all count confirmed generations and rows only.
 
@@ -84,15 +84,15 @@ A crash-damaged unit therefore never passes as current, and an unchanged one is 
 
 ### Audit
 
-`FINISHED` is a verified claim. Before the terminal callback, `audit` in `internal/ingest/lecture.go` reads back what Weaviate holds for the unit and compares it with a manifest derived only from the request: the PDF's page count, the slide numbers of the transcript, the attachment version, and the content fingerprint that Artemis computed for the unit. A missing page, a chunk from an older attachment version, a transcript that should or should not exist, a gap in the segments, or a duplicated unit row fails the run instead of certifying a partial unit.
+`FINISHED` is a verified claim. Before the terminal callback, `auditLecture` in `internal/ingest/lecture_audit.go` reads back what Weaviate holds for the unit and compares it with a manifest derived only from the request: the PDF's page count, the slide numbers of the transcript, the attachment version, and the content fingerprint that Artemis computed for the unit. A missing page, a chunk from an older attachment version, a transcript that should or should not exist, a gap in the segments, or a duplicated unit row fails the run instead of certifying a partial unit.
 
 The audit makes no LLM calls. It confirms the rows it reads against the object store, so its cost grows with the size of the unit.
 
 ### Quality
 
-`assessPages` in `internal/ingest` scores the page chunks of a run without an LLM call. The score is the fraction of pages that are neither empty, thin (fewer than 80 characters) nor garbled (less than half letters and digits); flags name the failing pages. The verdict is deterministic on purpose: it feeds a control loop, and a verdict that changed between identical runs would make that loop oscillate.
+`assessPages` in `internal/ingest/slides` scores the page chunks of a run without an LLM call. The score is the fraction of pages that are neither empty, thin (fewer than 80 characters) nor garbled (less than half letters and digits); flags name the failing pages. The verdict is deterministic on purpose: it feeds a control loop, and a verdict that changed between identical runs would make that loop oscillate.
 
-The score and the flags are stored on the unit row together with `PipelineVersion` (`internal/ingest/census.go`). Artemis re-queues a low-quality unit at most once per pipeline version: bump the version when a change to prompts, models, chunking or extraction can produce a better result for unchanged content. If such a forced re-run scores worse than the stored generation, and the stored generation passes the same structural checks as the skip check, the run keeps the stored generation.
+The score and the flags are stored on the unit row together with `PipelineVersion` (`internal/ingest/slides/plan.go`). Artemis re-queues a low-quality unit at most once per pipeline version: bump the version when a change to prompts, models, chunking or extraction can produce a better result for unchanged content. If such a forced re-run scores worse than the stored generation, and the stored generation passes the same structural checks as the skip check, the run keeps the stored generation.
 
 ## Census
 

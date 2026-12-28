@@ -28,7 +28,7 @@ Invalid requests return HTTP 422 with `status_code` set to `10422`, a message id
 
 `ChatPipelineExecutionDTO` requires a chat mode, user, course and settings. The selected mode and the data supplied by Artemis determine which [tools](./tools.md) the model can call. Tutor suggestions carry a discussion post and can omit the chat mode.
 
-A `PyrisMessage` contains a sender and typed content. `internal/tutor/history.go` handles text, tool output, images and structured content. It accepts both JSON objects and the JSON strings sent by older clients. Session summaries, client command markers and quiz widgets are distinct from new student messages.
+A `PyrisMessage` contains a sender and typed content. `internal/tutor/conversation` handles text, tool output, images and structured content. It accepts both JSON objects and the JSON strings sent by older clients. Session summaries, client command markers and quiz widgets are distinct from new student messages.
 
 ## Context switch markers
 

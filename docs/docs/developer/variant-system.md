@@ -8,7 +8,7 @@ A feature is an operation exposed to Artemis. Its variants select how the operat
 
 ## Feature discovery
 
-`internal/config/features.go` lists the features, variants and their dependencies. Pyris resolves them when it constructs its registry. An authenticated `GET /api/v1/pipelines/CHAT/variants` lists the available chat variants. A known feature with an invalid configuration returns an empty list. An unknown feature returns HTTP 400.
+`internal/config/pipelines.go` lists the features, variants and their dependencies. Pyris resolves them when it constructs its registry. An authenticated `GET /api/v1/pipelines/CHAT/variants` lists the available chat variants. A known feature with an invalid configuration returns an empty list. An unknown feature returns HTTP 400.
 
 The health response reports the number of configured features and the missing dependencies. A missing chat configuration makes the service unhealthy. A failed optional feature degrades its pipeline module.
 

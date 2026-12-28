@@ -26,7 +26,7 @@ Today there is exactly one command, the combined-view **point-out**: Iris moves 
 
 ## Transport
 
-`callback.Sender.Command` posts to `/api/iris/internal/pipelines/chat/runs/{runId}/command` with the same bearer token as a status update. The synchronous request has a ten-second timeout. If the browser declines the command, the server rejects it, the request times out or the reply cannot be decoded, the tool tells the model that it could not move the view.
+`callback.Sender.SendCommand` posts to `/api/iris/internal/pipelines/chat/runs/{runId}/command` with the same bearer token as a status update. The synchronous request has a ten-second timeout. If the browser declines the command, the server rejects it, the request times out or the reply cannot be decoded, the tool tells the model that it could not move the view.
 
 ## The point-out command
 
@@ -38,7 +38,7 @@ Today there is exactly one command, the combined-view **point-out**: Iris moves 
 | `displayPage`     | both      | The number printed on that slide. Sent only so Artemis can label the chat-history chip with the same number Iris names in its answer; navigation runs off `page` alone. |
 | `lectureUnitName` | inbound   | Added by Artemis when it stores the marker. Only Artemis can resolve it.                                                                                                |
 
-`lectureView.pointOut` requires a page, a timestamp or both. It checks the requested position against the material retrieved for that unit in this run.
+`LectureView.moveView` in `internal/tutor/materialtools/point_out.go` requires a page, a timestamp or both. It checks the requested position against the material retrieved for that unit in this run.
 
 ### The tool does not decide anything
 
@@ -57,7 +57,7 @@ Grounding is the point of the tool. A model-invented page is a jump into an unre
 
 ### One command, two panes
 
-`lectureView.pointOut` validates the page and timestamp independently and combines them in one command. A slide worth showing is no reason to leave the video behind, and Artemis can only reconcile a page with a timestamp when they arrive together.
+`LectureView.moveView` validates the page and timestamp independently and combines them in one command. A slide worth showing is no reason to leave the video behind, and Artemis can only reconcile a page with a timestamp when they arrive together.
 
 Both refusals are reported together as well. Returning on the first one would make an agent that got both wrong learn about them one retry at a time.
 
@@ -75,7 +75,7 @@ The return string is the agent's last input before it writes its answer, which i
 | Rejected                                                    | Which value was not in the retrieved results.                                                                              |
 | Another call after a successful move                        | Refused; further positions belong in the answer text.                                                                      |
 
-`lectureView.moved` limits each answer to one successful point-out because jumping the view around mid-answer is confusing, and the restriction means the tool never has to track where an earlier point-out left the student. The flag is set **only** on the success path, so every other outcome leaves the allowance intact — a rejected target, an unapplied command, and a position the student was already at all let the agent correct its request and try again. A single successful call naming a page _and_ a timestamp counts as the one point-out.
+`LectureView.wasMoved` limits each answer to one successful point-out because jumping the view around mid-answer is confusing, and the restriction means the tool never has to track where an earlier point-out left the student. The flag is set **only** on the success path, so every other outcome leaves the allowance intact — a rejected target, an unapplied command, and a position the student was already at all let the agent correct its request and try again. A single successful call naming a page _and_ a timestamp counts as the one point-out.
 
 A successful call also invalidates the current-position snapshot — see [viewing context](./viewing-context.md#going-stale-mid-run).
 
@@ -87,7 +87,7 @@ The deck index is the only number the tool accepts and the only number the agent
 
 An applied command is persisted by Artemis as a chat message with sender `COMMAND`, holding the executed command in the same `{type, parameters}` shape it was sent in. Every later request carries it in the chat history, so the agent knows where it took the student earlier in the conversation.
 
-`historyMessage` in `internal/tutor/history.go` renders a marker as a system message. `describeCommand` formats it as a past event.
+`ModelMessage` in `internal/tutor/conversation/messages.go` renders a marker as a system message. `describeCommand` formats it as a past event.
 
 ```text
 Earlier in this conversation, Iris pointed the student to the slide on page 5
@@ -103,7 +103,7 @@ A marker whose type has no case, or whose parameters do not validate, still yiel
 
 ## Adding a command type
 
-1. Define a typed parameter struct in `internal/tutor`. Validate its fields against the current context before sending the command.
-2. Send it from a tool through `callback.Reporter.Command`, and treat `applied: false` as a normal outcome the agent is told about.
+1. Define a typed parameter struct in `internal/tutor/conversation`, next to `PointOut`. Validate its fields against the current context before sending the command.
+2. Send it from a tool through `callback.Reporter.SendCommand`, and treat `applied: false` as a normal outcome the agent is told about.
 3. Add a case to `describeCommand` if Artemis persists a marker for it.
 4. Implement the type in Artemis. An unimplemented type is dropped there immediately rather than forwarded, because no client could carry it out and waiting would stall the answer for nobody.

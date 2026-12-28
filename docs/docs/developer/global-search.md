@@ -61,7 +61,7 @@ Iris has no user or course model of its own. Artemis resolves the student's perm
 
 The retriever applies the context in three steps:
 
-1. `newVisibility` intersects the requested course filter with `courseIds`; an empty result skips the lecture content search before anything is embedded, while the entity candidates still go to ranking;
+1. `newVisibilityPolicy` intersects the requested course filter with `courseIds`; an empty result skips the lecture content search before anything is embedded, while the entity candidates still go to ranking;
 2. the course filter, and for an unrestricted caller the excluded courses, are part of the Weaviate query; and
 3. `visibilityPolicy` filters the returned rows: a lecture unit is kept for a student only once its release date has passed at `now`, while staff of that course and administrators skip this gate. A slide whose `hidden_until` lies in the future is dropped for every role, staff included.
 
@@ -71,7 +71,7 @@ The entity candidates need no second check. Artemis selected them with the same 
 
 ## Intent classification
 
-`internal/intent` classifies each search before retrieval. The local SetFit model combines an INT8 ONNX encoder with a logistic regression head. The tokenizer truncates each input to 128 tokens.
+`internal/search/intent` classifies each search before retrieval. The local SetFit model combines an INT8 ONNX encoder with a logistic regression head. The tokenizer truncates each input to 128 tokens.
 
 | Outcome      | What happens                                                                                                                                                            |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -84,7 +84,7 @@ If loading fails, the classifier logs one warning, allows answer generation and 
 
 ## Retrieval
 
-Retrieval in `internal/search/global_retrieval.go` runs in two stages: recall lanes collect candidates cheaply, and a shared cross-encoder decides their order and whether they are good enough.
+Retrieval (`findCandidates` in `internal/search/global_candidates.go`) runs in two stages: recall lanes collect candidates cheaply, and a shared cross-encoder decides their order and whether they are good enough.
 
 ### Recall
 
@@ -117,7 +117,7 @@ The result list of the content search is neither expanded nor, by default, reran
 
 ## Answer generation
 
-`internal/search/global.go` uses the model roles `answer` and `embedding`, plus the optional `reranker` described above. A role can name a local and a cloud model, and the student's AI choice selects between them. It runs the following sequence:
+`AnswerGlobalSearch` in `internal/search/global_search.go` uses the model roles `answer` and `embedding`, plus the optional `reranker` described above. A role can name a local and a cloud model, and the student's AI choice selects between them. It runs the following sequence:
 
 1. send the `searching` stage, render the entity candidates into cards, and retrieve sources as described above, sending `ranking` before the reranker call;
 2. drop sources without text and send `found` with the names of the courses the sources come from;
@@ -136,7 +136,7 @@ The navigation retry does not run when the model deliberately wrote `!none!`. Th
 
 ### Citations
 
-The answer cites sources with `[n]` markers that refer to the numbered context. Before anything reaches the student, `parseAnswer` in `internal/search/answer.go` removes markers outside the numbered range, collapses repeated markers, and keeps chains such as `[1][3]` as multi-source citations. Only the sources that the answer actually cites are returned, so `renumberMarkers` renumbers the markers in the order in which each source is first cited, regardless of whether it is a lecture source or an entity.
+The answer cites sources with `[n]` markers that refer to the numbered context. Before anything reaches the student, `answer.Parse` in `internal/search/answer/parse.go` removes markers outside the numbered range, collapses repeated markers, and keeps chains such as `[1][3]` as multi-source citations. Only the sources that the answer actually cites are returned, so `answer.RenumberMarkers` renumbers the markers in the order in which each source is first cited, regardless of whether it is a lecture source or an entity.
 
 The response still carries lecture sources (`sources`) and entity sources (`entitySources`) in two arrays. `citationSourceTypes` lists, for marker 1 to N, whether it resolves into `lecture` or `entity`; the client walks it with one counter per array. Without it, a client cannot tell which array a marker belongs to whenever citations of both kinds interleave.
 
@@ -172,7 +172,7 @@ global_search_pipeline:
 
 `application.example.yml` assigns the same answer models, but `oai-embedding-small` as the embedding and no global search reranker, so the example falls back to the `reranker` of `lecture_retrieval_pipeline`: `qwen3-reranker-8b` in local mode, where the floor applies, and `cohere` in cloud mode, where it does not.
 
-The embedding must be the model that ingestion used for the lecture collections. For an instruction-tuned model such as Qwen3-Embedding, set its `retrieval_instruction`; see [Retrieval Instruction](../admin/llm-configuration.md#retrieval-instruction). The `reranker` role is optional. Without it, lecture content keeps the fused Weaviate order and at most three entity candidates join it in Artemis order, with no floor; see [Ranking](#ranking) and the [vLLM reranker](../admin/llm-configuration.md#vllm-reranker-vllm_rerank) entry, whose `rerank_floor_calibrated` decides whether the floor applies. The TUM deployment serves the embedding and the reranker (Qwen3-Embedding-8B and Qwen3-Reranker-8B) through Logos. Answer latency depends mostly on the answer model. The prompt limits the answer to 300 words, and the example assigns a model with minimal [reasoning effort](../admin/llm-configuration.md#reasoning-effort). The output cap is only the emergency limit of 16,000 tokens (`globalAnswerBudget`), so a model that reasons a lot makes the answer slow rather than cut.
+The embedding must be the model that ingestion used for the lecture collections. For an instruction-tuned model such as Qwen3-Embedding, set its `retrieval_instruction`; see [Retrieval Instruction](../admin/llm-configuration.md#retrieval-instruction). The `reranker` role is optional. Without it, lecture content keeps the fused Weaviate order and at most three entity candidates join it in Artemis order, with no floor; see [Ranking](#ranking) and the [vLLM reranker](../admin/llm-configuration.md#vllm-reranker-vllm_rerank) entry, whose `rerank_floor_calibrated` decides whether the floor applies. The TUM deployment serves the embedding and the reranker (Qwen3-Embedding-8B and Qwen3-Reranker-8B) through Logos. Answer latency depends mostly on the answer model. The prompt limits the answer to 300 words, and the example assigns a model with minimal [reasoning effort](../admin/llm-configuration.md#reasoning-effort). The output cap is only the emergency limit of 16,000 tokens (`maxAnswerTokens`), so a model that reasons a lot makes the answer slow rather than cut.
 
 | Setting                               | Default | Effect                                                             |
 | ------------------------------------- | ------- | ------------------------------------------------------------------ |

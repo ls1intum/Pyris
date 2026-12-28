@@ -39,7 +39,7 @@ The collections retain course and lecture/unit metadata so ingestion, deletion, 
 
 `internal/ingest/lecture.go` coordinates preparation, writing and the final audit. Its PDF stage reuses complete page generations and processes changed decks with MuPDF.
 
-For an updated attachment, `internal/ingest/pdf.go` performs these steps.
+For an updated attachment, `internal/ingest/slides` prepares the rows and `internal/ingest` writes them, in these steps.
 
 1. decode the base64 PDF into a temporary file and open it with `mutool`;
 2. extract page text and render relevant page imagery;
@@ -73,15 +73,15 @@ The printed number is read during ingestion. `interpretSlide` reads the vision r
 
 The reconciled list is written onto every page chunk and the matching unit segments, and is reported to Artemis as `displayPageNumbers` on the terminal ingestion status update, so both services describe a slide by the same number.
 
-The formatting functions in `internal/search/citations.go` distinguish a printed number from a physical page index. A missing or non-positive display number is not a page label.
+The formatting functions in `internal/search/citation/format.go` distinguish a printed number from a physical page index. A missing or non-positive display number is not a page label.
 
 Retrieval results make the distinction explicit. A page chunk is rendered as `Page: N, point-out id: M`, a transcription segment as `Page: N` only (its `page_number` is the printed number read off the video frame, not a deck index), and a unit segment as `Page: N` with no handle of its own. The prompt instructs the agent accordingly: quote `Page`, pass `point-out id`, and never the other way round. See [client commands](./client-commands.md) and [viewing context](./viewing-context.md).
 
 ### Transcriptions and segments
 
-`internal/ingest/transcript.go` groups and stores timestamped transcription segments. `summary.go` combines matching transcripts with slide content and writes summaries to `LectureUnitSegments`.
+`internal/ingest/transcript` groups timestamped transcription segments and splits long groups by topic. `internal/ingest/summary` combines matching transcripts with slide content. `internal/ingest` stores the transcript in `LectureTranscriptions` and the summaries in `LectureUnitSegments`.
 
-The unified update pipeline can generate a missing transcription, resume from a raw transcription, or ingest an already enriched transcription. It checkpoints raw and slide-aligned transcription data through the callback so Artemis can retain progress for retries, then ingests the resulting transcription and computes the lecture-unit summaries. Transcription-generation failures and later vector/PDF/summary failures are reported as distinct failure categories.
+`internal/ingest/video` creates transcriptions. The pipeline can generate a missing transcription, resume from a raw transcription, or ingest an already enriched transcription. It checkpoints raw and slide-aligned transcription data through the callback so Artemis can retain progress for retries, then ingests the resulting transcription and computes the lecture-unit summaries. Transcription-generation failures and later vector/PDF/summary failures are reported as distinct failure categories.
 
 ### FAQs and deletes
 
@@ -89,7 +89,7 @@ The unified update pipeline can generate a missing transcription, resume from a 
 
 ## Lecture retrieval
 
-The chat, tutor suggestion and autonomous tutor tools call `RetrieveLecture` in `internal/search/lecture.go` with a query written by the model. The retrieval stages are as follows.
+The chat, tutor suggestion and autonomous tutor tools call `RetrieveLecture` in `internal/search/lecture_retrieval.go` with a query written by the model. The retrieval stages are as follows.
 
 1. resolve lecture-unit context and detect whether matching transcription data exists;
 2. embed the search query once and reuse the vector across the retrieval stages;
