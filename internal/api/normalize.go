@@ -1,5 +1,13 @@
 package api
 
+// This file brings the accepted spellings of a request into the one form that
+// the schema describes.
+//
+// The rules are those of Pydantic, the validation library of the Python
+// service. Artemis servers in use rely on them. Normalizing never reports an
+// error. It leaves a value that it cannot interpret unchanged, and the
+// validation that follows rejects it.
+
 import (
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -14,29 +22,47 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// Compatibility annotations live next to their wire properties in OpenAPI.
-// Only the DTOs that previously enabled populate_by_name have legacy aliases.
-// Full validation is delegated to the JSON Schema validator after coercion.
+// schemaNode is one schema of the OpenAPI document, reduced to the parts that
+// normalizing needs. The annotations that begin with "x-pyris" stand next to
+// the property they describe in the document.
 type schemaNode struct {
-	Ref           string                 `json:"$ref"`
-	Type          string                 `json:"type"`
-	Alias         string                 `json:"x-pyris-alias"`
-	NeedsTimeZone bool                   `json:"x-pyris-aware"`
-	Format        string                 `json:"format"`
-	Const         string                 `json:"const"`
-	Default       any                    `json:"default"`
-	Items         *schemaNode            `json:"items"`
-	Properties    map[string]*schemaNode `json:"properties"`
-	AnyOf         []*schemaNode          `json:"anyOf"`
+	// Ref names another schema that takes the place of this one.
+	Ref  string `json:"$ref"`
+	Type string `json:"type"`
+	// Alias is a second property name that is accepted in requests, usually the
+	// older snake_case name. Only the types that accepted such names in the
+	// Python service have one.
+	Alias string `json:"x-pyris-alias"`
+	// NeedsTimeZone rejects a date without a time zone. Without it, such a date
+	// counts as UTC.
+	NeedsTimeZone bool   `json:"x-pyris-aware"`
+	Format        string `json:"format"`
+	// Const is the only allowed value. It identifies the variants of a union,
+	// for example the type of a chat context.
+	Const string `json:"const"`
+	// Default is the value for a missing property. It is nil if there is none.
+	Default    any                    `json:"default"`
+	Items      *schemaNode            `json:"items"`
+	Properties map[string]*schemaNode `json:"properties"`
+	// AnyOf lists the variants of a union. The document uses it for nullable
+	// properties too, with the type "null" as one variant.
+	AnyOf []*schemaNode `json:"anyOf"`
 
-	validator    *jsonschema.Schema
+	// validator checks a normalized value. Only the schemas that
+	// [requestSchemas] compiles have one, all others are checked as part of
+	// them.
+	validator *jsonschema.Schema
+	// textFallback is the schema for plain text content. Only the structured
+	// kinds of message content have it, see [definitions.normalize].
 	textFallback *schemaNode
 }
 
+// definitions holds all schemas of the OpenAPI document by name. It is
+// read-only after [requestSchemas] has built it.
 type definitions map[string]*schemaNode
 
-// Preserve 64-bit Artemis IDs in open-ended objects. json/v2's raw-number
-// example uses the same hook to avoid decoding them into float64 first.
+// preserveNumbers keeps a JSON number as its text when the target has no type.
+// The default is float64, which cannot represent every 64-bit ID of Artemis.
 var preserveNumbers = jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(func(d *jsontext.Decoder, dst *any) error {
 	if d.PeekKind() != '0' {
 		return errors.ErrUnsupported
@@ -48,6 +74,7 @@ var preserveNumbers = jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(func(d *j
 	return err
 }))
 
+// resolve returns the schema that node refers to, or node itself.
 func (d definitions) resolve(node *schemaNode) *schemaNode {
 	if node.Ref != "" {
 		return d[strings.TrimPrefix(node.Ref, schemaPrefix)]
@@ -55,9 +82,13 @@ func (d definitions) resolve(node *schemaNode) *schemaNode {
 	return node
 }
 
-// AnyOf is used for nullable fields and for polymorphic context/message
-// content. Choose the most specific object by matching its actual fields,
-// since the text variant has no required properties and accepts any object.
+// chooseVariant returns the variant of a union that value was meant to be. A
+// schema that is no union is returned unchanged.
+//
+// A constant property such as "type" decides directly. Otherwise the object
+// with the most known properties wins. The first schema that accepts the value
+// would not do, because plain text content has no required property and accepts
+// every object.
 func (d definitions) chooseVariant(node *schemaNode, value any) *schemaNode {
 	if len(node.AnyOf) == 0 {
 		return node
@@ -95,6 +126,9 @@ func (d definitions) chooseVariant(node *schemaNode, value any) *schemaNode {
 	return best
 }
 
+// normalize returns input in the form that node describes: with the current
+// property names, with defaults, with numbers and booleans as such, and without
+// unknown properties. It changes the elements of an array in place.
 func (d definitions) normalize(node *schemaNode, input any) any {
 	if input == nil {
 		return nil
@@ -131,15 +165,17 @@ func (d definitions) normalize(node *schemaNode, input any) any {
 			}
 			clean[key] = d.normalize(property, value)
 		}
-		// In the Python message union, malformed structured content falls
-		// back to the text variant. Empty text is left out of the prompt.
+		// A structured message whose content is broken is treated as plain
+		// text, as in the Python service. The prompt leaves out an empty text.
 		if variant.textFallback != nil {
 			encoded, legacy := clean["jsonContent"].(string)
 			if (legacy && !json.Valid([]byte(encoded))) || variant.validator.Validate(clean) != nil {
 				return d.normalize(variant.textFallback, fields)
 			}
 		}
-		// Pydantic validators that depend on sibling properties.
+		// Two rules depend on a second property. A search in no course wins
+		// over a list of courses, and a combined view of slides and video sets
+		// the lecture unit of the chat.
 		if variant == d["GlobalSearchRequestDTO"] && clean["searchesNothing"] == true {
 			clean["courseIds"] = []any{}
 		}
@@ -214,6 +250,12 @@ func (d definitions) normalize(node *schemaNode, input any) any {
 	return input
 }
 
+// normalizeTime returns value as an RFC 3339 text with at most microseconds, or
+// unchanged if it is no date.
+//
+// It accepts the ISO notations with a space, an underscore or a small letter as
+// separator, dates without a time, and Unix timestamps as number or text.
+// needsTimeZone excludes the notations without a time zone.
 func normalizeTime(value any, needsTimeZone bool) any {
 	if text, ok := value.(string); ok && len(text) >= 10 && text[4] == '-' && text[7] == '-' {
 		if len(text) > 10 && (text[10] == ' ' || text[10] == 't' || text[10] == '_') {
@@ -242,8 +284,9 @@ func normalizeTime(value any, needsTimeZone bool) any {
 		}
 		return value
 	}
-	// Pydantic interprets large Unix timestamps as milliseconds and rounds
-	// numeric fractions to microseconds. Dividing first loses precision.
+	// A timestamp above 2e10 is in milliseconds, as Pydantic decides it. The
+	// whole part and the fraction are converted separately, because dividing
+	// the sum first would lose digits.
 	if timestamp, err := strconv.ParseFloat(fmt.Sprint(value), 64); err == nil && math.Abs(timestamp) <= 253402300799999 {
 		scale := int64(1_000_000)
 		if math.Abs(timestamp) > 2e10 {
@@ -256,6 +299,8 @@ func normalizeTime(value any, needsTimeZone bool) any {
 	return value
 }
 
+// isKnownField reports whether any schema of the OpenAPI document has a
+// property called name. Only such a name may appear in an error text.
 func isKnownField(name string) bool {
 	schemas, _ := requestSchemas()
 	for _, node := range schemas {

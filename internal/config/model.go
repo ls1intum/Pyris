@@ -1,5 +1,7 @@
 package config
 
+// This file describes one entry of the model file, its defaults and its rules.
+
 import (
 	"errors"
 	"fmt"
@@ -9,60 +11,139 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Model is the wire configuration shared by the model adapters. Costs may
-// explicitly be zero. A missing USD rate must never be treated as free.
+// Model is one entry of the model file. Which fields matter depends on the
+// type. The package internal/llm turns the entry into requests.
+//
+// The supports fields describe what the provider accepts. Pyris leaves out what
+// a model does not support instead of failing the request.
 type Model struct {
-	apiKeyProvided                  bool
-	ID                              string         `yaml:"id"`
-	Type                            string         `yaml:"type"`
-	Model                           string         `yaml:"model"`
-	BaseURL                         string         `yaml:"base_url"`
-	APIKey                          string         `yaml:"api_key"`
-	APIVersion                      string         `yaml:"api_version"`
-	Endpoint                        string         `yaml:"endpoint"`
-	AzureDeployment                 string         `yaml:"azure_deployment"`
-	Host                            string         `yaml:"host"`
-	Username                        string         `yaml:"username"`
-	Password                        string         `yaml:"password"`
-	Options                         map[string]any `yaml:"options"`
-	Think                           any            `yaml:"think"`
-	RetrievalInstruction            string         `yaml:"retrieval_instruction"`
-	Instruction                     string         `yaml:"instruction"`
-	RerankPath                      string         `yaml:"rerank_path"`
-	RerankFloorCalibrated           bool           `yaml:"rerank_floor_calibrated"`
-	RequestTimeout                  float64        `yaml:"request_timeout"`
-	RequestTimeoutSeconds           float64        `yaml:"request_timeout_seconds"`
-	UseResponsesAPI                 bool           `yaml:"use_responses_api"`
-	ExtraBody                       map[string]any `yaml:"extra_body"`
-	LeadingSystemMessageOnly        bool           `yaml:"leading_system_message_only"`
-	SupportsTemperature             bool           `yaml:"supports_temperature"`
-	SupportsReasoningEffort         bool           `yaml:"supports_reasoning_effort"`
-	ReasoningEffort                 string         `yaml:"reasoning_effort"`
-	ReasoningEffortValues           []string       `yaml:"reasoning_effort_values"`
-	ReasoningTokenAllowance         int            `yaml:"reasoning_token_allowance"`
-	SupportsLogprobs                bool           `yaml:"supports_logprobs"`
-	SupportsTopLogprobs             bool           `yaml:"supports_top_logprobs"`
-	SupportsToolChoice              bool           `yaml:"supports_tool_choice"`
-	SupportsStructuredOutput        bool           `yaml:"supports_structured_output"`
-	StrictTools                     bool           `yaml:"strict_tools"`
-	ReplayReasoningItems            bool           `yaml:"replay_reasoning_items"`
-	ReplayReasoningContent          bool           `yaml:"replay_reasoning_content"`
-	MaxInputTokens                  int            `yaml:"max_input_tokens"`
-	CompactionThresholdTokens       int            `yaml:"compaction_threshold_tokens"`
-	LongContextThresholdTokens      int            `yaml:"long_context_threshold_tokens"`
-	LongContextInputCostMultiplier  float64        `yaml:"long_context_input_cost_multiplier"`
-	LongContextOutputCostMultiplier float64        `yaml:"long_context_output_cost_multiplier"`
-	InputRate                       float64        `yaml:"cost_per_million_input_token"`
-	OutputRate                      float64        `yaml:"cost_per_million_output_token"`
-	CachedInputRate                 *float64       `yaml:"cost_per_million_cached_input_token"`
-	CacheWriteRate                  *float64       `yaml:"cost_per_million_cache_write_input_token"`
-	InputRateUSD                    *float64       `yaml:"cost_per_million_input_token_usd"`
-	OutputRateUSD                   *float64       `yaml:"cost_per_million_output_token_usd"`
-	CachedInputRateUSD              *float64       `yaml:"cost_per_million_cached_input_token_usd"`
-	CacheWriteRateUSD               *float64       `yaml:"cost_per_million_cache_write_input_token_usd"`
-	RequestRate                     *float64       `yaml:"cost_per_1k_requests"`
+	// apiKeyProvided is true if the entry contains api_key, even with an empty
+	// value. An empty key is allowed for a self-hosted server without
+	// authentication, a forgotten key is not.
+	apiKeyProvided bool
+	// ID is the unique name under which roles refer to the entry.
+	ID string `yaml:"id"`
+	// Type selects the protocol: openai_chat, azure_chat, ollama,
+	// openai_embedding, azure_embedding, openai_whisper, azure_whisper,
+	// cohere_azure, vllm_rerank or passthrough_reranker.
+	Type string `yaml:"type"`
+	// Model is the name that the provider knows.
+	Model string `yaml:"model"`
+	// BaseURL is the address of an OpenAI-compatible server, including the
+	// version segment. Empty means the official OpenAI API. Azure models use
+	// Endpoint and Ollama models use Host instead.
+	BaseURL string `yaml:"base_url"`
+	APIKey  string `yaml:"api_key"`
+	// APIVersion, Endpoint and AzureDeployment address a model on Azure. Cohere
+	// uses only Endpoint.
+	APIVersion      string `yaml:"api_version"`
+	Endpoint        string `yaml:"endpoint"`
+	AzureDeployment string `yaml:"azure_deployment"`
+	// Host, Username and Password address an Ollama server. The login is only
+	// used if APIKey is empty.
+	Host     string `yaml:"host"`
+	Username string `yaml:"username"`
+	Password string `yaml:"password"`
+	// Options are passed to Ollama unchanged.
+	Options map[string]any `yaml:"options"`
+	// Think switches the reasoning of an Ollama model. It is nil (the server
+	// decides), a boolean, or one of low, medium and high.
+	Think any `yaml:"think"`
+	// RetrievalInstruction is put directly in front of a search query before it
+	// is embedded. Stored texts are embedded without it. Only models that were
+	// trained this way need it, for example Qwen3-Embedding.
+	RetrievalInstruction string `yaml:"retrieval_instruction"`
+	// Instruction is put in front of the query of a reranker.
+	Instruction string `yaml:"instruction"`
+	// RerankPath is appended to BaseURL for a vllm_rerank model.
+	RerankPath string `yaml:"rerank_path"`
+	// RerankFloorCalibrated is true if the scores of this reranker fit
+	// [Config.GlobalSearchRerankFloor]. Without it, global search does not drop
+	// candidates by score.
+	RerankFloorCalibrated bool `yaml:"rerank_floor_calibrated"`
+	// RequestTimeout is the time limit of a reranker in seconds. All other
+	// models use RequestTimeoutSeconds.
+	RequestTimeout float64 `yaml:"request_timeout"`
+	// RequestTimeoutSeconds is how long a provider may send nothing. A long
+	// answer does not run into it while it still arrives.
+	RequestTimeoutSeconds float64 `yaml:"request_timeout_seconds"`
+	// UseResponsesAPI selects the Responses API of OpenAI instead of Chat
+	// Completions.
+	UseResponsesAPI bool `yaml:"use_responses_api"`
+	// ExtraBody is copied into every chat request and replaces fields of the
+	// same name.
+	ExtraBody map[string]any `yaml:"extra_body"`
+	// LeadingSystemMessageOnly is set for chat templates that accept a system
+	// message only at the beginning. Later ones are sent as user messages.
+	LeadingSystemMessageOnly bool `yaml:"leading_system_message_only"`
+	SupportsTemperature      bool `yaml:"supports_temperature"`
+	SupportsReasoningEffort  bool `yaml:"supports_reasoning_effort"`
+	// ReasoningEffort is used when a pipeline does not ask for an effort
+	// itself.
+	ReasoningEffort string `yaml:"reasoning_effort"`
+	// ReasoningEffortValues are the efforts that the model accepts. Nil means
+	// all of [ReasoningEfforts].
+	ReasoningEffortValues []string `yaml:"reasoning_effort_values"`
+	// ReasoningTokenAllowance is added to the output limit of a pipeline,
+	// because the limit of the provider covers the reasoning too.
+	ReasoningTokenAllowance int `yaml:"reasoning_token_allowance"`
+	// SupportsLogprobs is true if the model returns the probability of each
+	// token. The autonomous tutor derives its confidence from them.
+	SupportsLogprobs bool `yaml:"supports_logprobs"`
+	// SupportsTopLogprobs is true if the model also returns the probabilities
+	// of the alternatives. It requires SupportsLogprobs.
+	SupportsTopLogprobs bool `yaml:"supports_top_logprobs"`
+	SupportsToolChoice  bool `yaml:"supports_tool_choice"`
+	// SupportsStructuredOutput is true if the provider enforces a JSON Schema.
+	// Otherwise the schema is put into the prompt.
+	SupportsStructuredOutput bool `yaml:"supports_structured_output"`
+	// StrictTools marks tool schemas as strict, so that the provider enforces
+	// them.
+	StrictTools bool `yaml:"strict_tools"`
+	// ReplayReasoningItems sends the encrypted reasoning of the Responses API
+	// back while tools are used in the same run.
+	ReplayReasoningItems bool `yaml:"replay_reasoning_items"`
+	// ReplayReasoningContent does the same for the reasoning text of Chat
+	// Completions.
+	ReplayReasoningContent bool `yaml:"replay_reasoning_content"`
+	// MaxInputTokens is the size of the context window. If it is set, the chat
+	// sends the whole history and summarizes old messages when needed. Zero
+	// means unknown, and the chat sends only the latest messages.
+	MaxInputTokens int `yaml:"max_input_tokens"`
+	// CompactionThresholdTokens is the size of a prompt above which old
+	// messages are summarized. Zero means half of MaxInputTokens.
+	CompactionThresholdTokens int `yaml:"compaction_threshold_tokens"`
+	// LongContextThresholdTokens is the input size above which the provider
+	// bills the whole request with the two multipliers. Zero means that there
+	// is no such price step.
+	LongContextThresholdTokens      int     `yaml:"long_context_threshold_tokens"`
+	LongContextInputCostMultiplier  float64 `yaml:"long_context_input_cost_multiplier"`
+	LongContextOutputCostMultiplier float64 `yaml:"long_context_output_cost_multiplier"`
+	// InputRate and OutputRate are prices for one million tokens. They are
+	// reported to Artemis with every usage record. The file does not say which
+	// currency they have, therefore they are never used for a total in USD.
+	InputRate  float64 `yaml:"cost_per_million_input_token"`
+	OutputRate float64 `yaml:"cost_per_million_output_token"`
+	// CachedInputRate and CacheWriteRate are the prices for input that the
+	// provider reads from or writes to its prompt cache. Nil means that
+	// InputRate applies.
+	CachedInputRate *float64 `yaml:"cost_per_million_cached_input_token"`
+	CacheWriteRate  *float64 `yaml:"cost_per_million_cache_write_input_token"`
+	// InputRateUSD and the three fields after it are prices for one million
+	// tokens in USD. The total cost of a call is computed from them. Nil means
+	// unknown, which is not the same as free: a call with an unknown price has
+	// no total.
+	InputRateUSD       *float64 `yaml:"cost_per_million_input_token_usd"`
+	OutputRateUSD      *float64 `yaml:"cost_per_million_output_token_usd"`
+	CachedInputRateUSD *float64 `yaml:"cost_per_million_cached_input_token_usd"`
+	CacheWriteRateUSD  *float64 `yaml:"cost_per_million_cache_write_input_token_usd"`
+	// RequestRate is the price of 1000 requests to a reranker. It is required
+	// for Cohere, but no calculation uses it.
+	RequestRate *float64 `yaml:"cost_per_1k_requests"`
 }
 
+// UnmarshalYAML fills in the defaults, which depend on the type, before it
+// reads the entry.
 func (m *Model) UnmarshalYAML(node *yaml.Node) error {
 	var defaults struct {
 		OllamaStrict bool    `yaml:"effective_strict_tools"`
@@ -97,8 +178,12 @@ func (m *Model) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
+// ReasoningEfforts are all known efforts, from the lowest to the highest. The
+// order is used to find the nearest effort that a model accepts.
 var ReasoningEfforts = []string{"none", "minimal", "low", "medium", "high", "xhigh"}
 
+// validate returns the first problem of the entry that would make its requests
+// fail.
 func (m Model) validate() error {
 	if m.ID == "" || m.Model == "" {
 		return errors.New("id and model are required")

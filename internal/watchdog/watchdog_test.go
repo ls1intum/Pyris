@@ -1,7 +1,12 @@
 package watchdog
 
+// This file tests the restart.
+
 import "testing"
 
+// TestWatchdogNotifiesOpenRunsAndHonorsRestartInterval protects the restart
+// policy: open runs are reported, finished runs are not, and a second problem
+// shortly after a restart only alerts the operator.
 func TestWatchdogNotifiesOpenRunsAndHonorsRestartInterval(t *testing.T) {
 	ctx := WithContext(t.Context(), true)
 	current := ctx.Value(contextKey{}).(*watchdog)

@@ -1,5 +1,10 @@
 package config
 
+// This file contains the values of all settings that an operator can leave out.
+
+// Defaults returns the settings that apply before the application file is read.
+// The values in the file replace them one by one. Tests use it to build a small
+// configuration.
 func Defaults() Config {
 	return Config{
 		LocalLLMEnabled: true, WatchdogEnabled: true, Langfuse: Langfuse{Host: "https://cloud.langfuse.com"},

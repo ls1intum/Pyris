@@ -1,27 +1,46 @@
 package language
 
+// This file contains the detection itself. Its constants and its order of steps
+// come from langdetect. A change gives other results than the original.
+
 import (
 	"regexp"
 	"strings"
 	"unicode"
 )
 
+// languageCount is the number of languages in the bundled data.
 const languageCount = 55
 
+// detector contains the bundled data. It is read-only after loading.
 type detector struct {
-	languages      []string
-	grams          map[uint64]int
-	weights        [][languageCount]float64
-	languageIndex  map[string]int
+	// languages are the codes in the order of the data.
+	languages []string
+	// grams maps a sequence of up to three characters to its position in
+	// weights. The characters are packed into one number with 21 bits each.
+	grams map[uint64]int
+	// weights contains the frequency of each sequence in each language.
+	weights [][languageCount]float64
+	// languageIndex maps a code to its position in languages.
+	languageIndex map[string]int
+	// latin1Excluded are the characters between 0x80 and 0xFF that count as a
+	// space.
 	latin1Excluded string
-	cjk            map[rune]rune
-	vietnamese     map[[2]rune]rune
+	// cjk maps Chinese characters that say the same about the language to one
+	// representative.
+	cjk map[rune]rune
+	// vietnamese maps a letter and a following accent to a single character.
+	vietnamese map[[2]rune]rune
 }
 
+// webAddress matches a link.
 var webAddress = regexp.MustCompile(`https?://[-_.?&~;+=/#0-9A-Za-z]+`)
 
+// mailAddress matches a mail address.
 var mailAddress = regexp.MustCompile(`[-_.0-9A-Za-z]{1,64}@[-_0-9A-Za-z]{1,255}[-_.0-9A-Za-z]{1,255}`)
 
+// extractGrams returns the known sequences of one, two and three characters in
+// a text. It reads at most 10000 characters.
 func (d *detector) extractGrams(text string) []int {
 	runes := []rune(text)
 	cleaned := make([]rune, 0, min(len(runes), 10000))
@@ -41,6 +60,8 @@ func (d *detector) extractGrams(text string) []int {
 			nonLatin++
 		}
 	}
+	// A text in another script often contains English words. Its Latin letters
+	// are ignored if there are only a few.
 	cleanLatin := latin*2 < nonLatin
 	grams := make([]int, 0, len(cleaned)*3)
 	const runeMask = 1<<21 - 1
@@ -62,6 +83,8 @@ func (d *detector) extractGrams(text string) []int {
 		}
 		key = (key<<21 | uint64(char)) & masks[2]
 		width = min(width+1, 3)
+		// A word in capital letters is often an abbreviation and says nothing
+		// about the language.
 		if isUpper(char) {
 			if isUpper(last) {
 				capitalWord = true
@@ -85,10 +108,15 @@ func (d *detector) extractGrams(text string) []int {
 	return grams
 }
 
+// isUpper reports whether Python would call the character upper case. Python
+// also counts a few symbols, for example Roman numerals.
 func isUpper(char rune) bool {
 	return unicode.IsUpper(char) || unicode.Is(unicode.Other_Uppercase, char)
 }
 
+// normalize replaces a character by the representative of its class. Characters
+// that are no letters become a space. All Hangul syllables, for example, count
+// as one character, because their presence alone identifies Korean.
 func (d *detector) normalize(char rune) rune {
 	switch {
 	case char <= 0x7f:
@@ -125,6 +153,8 @@ func (d *detector) normalize(char rune) rune {
 	return char
 }
 
+// classify returns the most probable of the given languages, which are
+// positions in [detector.languages].
 func (d *detector) classify(grams []int, languages []int) (string, float64) {
 	var total [languageCount]float64
 	generator := newPythonRandom()
@@ -133,12 +163,16 @@ func (d *detector) classify(grams []int, languages []int) (string, float64) {
 		for i := range languages {
 			probability[i] = 1 / float64(len(languages))
 		}
+		// alpha is a small probability for sequences that a language does not
+		// have. Without it, one such sequence would exclude the language.
 		alpha := (0.5 + 0.05*generator.gauss()) / 10000
 		for i := 0; ; i++ {
 			weights := &d.weights[grams[generator.chooseIndex(len(grams))]]
 			for j, language := range languages {
 				probability[j] *= alpha + weights[language]
 			}
+			// The probabilities are normalized only at every fifth step. This
+			// saves time and happens before the values become too small.
 			if i%5 != 0 {
 				continue
 			}

@@ -1,5 +1,8 @@
 package config
 
+// This file tests loading, compatibility with files of the Python service,
+// error texts and the checks of the features.
+
 import (
 	"maps"
 	"os"
@@ -12,6 +15,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/api"
 )
 
+// loadTest writes the two files into a temporary directory and loads them.
 func loadTest(t *testing.T, application, models string) (*Config, error) {
 	t.Helper()
 	for name, value := range map[string]string{"APPLICATION_YML_PATH": application, "LLM_CONFIG_PATH": models} {
@@ -24,6 +28,8 @@ func loadTest(t *testing.T, application, models string) (*Config, error) {
 	return Load()
 }
 
+// minimal is the smallest application file that is valid. The first key is
+// limited to one installation, the second is not.
 const minimal = `
 api_keys:
   - token: test
@@ -33,6 +39,9 @@ env_vars: {}
 weaviate: {host: localhost, port: 8001, grpc_port: 50051}
 `
 
+// TestLoad covers the ordinary path: defaults, both selections of a role,
+// defaults that depend on the provider, keys and the health status without a
+// chat model.
 func TestLoad(t *testing.T) {
 	cfg, err := loadTest(t, minimal+`
 llm_configuration:
@@ -73,9 +82,12 @@ llm_configuration:
 	}
 }
 
+// usesTest assigns the model "test" to a role, so that a problem in its entry
+// stops the start.
 const usesTest = "llm_configuration: {conversation: {default: {chat: test}}}\n"
 
-// Files that started the Python service must start this one.
+// TestAcceptsFormerConfiguration protects operators during the upgrade: a file
+// that started the Python service must start this one, with the same values.
 func TestAcceptsFormerConfiguration(t *testing.T) {
 	cfg, err := loadTest(t, `
 api_keys: [{token: test, allowed_base_urls: ["https://first.example"]}, {token: test}]
@@ -120,6 +132,9 @@ unknown_setting: {enabled: "?"}
 	}
 }
 
+// TestMergedConfiguration protects anchors, aliases and merge keys, including
+// which of several equal keys wins. A mistake here could give a key to the
+// wrong installation.
 func TestMergedConfiguration(t *testing.T) {
 	cfg, err := loadTest(t, minimal+`
 shared: &shared {token: shared, allowed_base_urls: ["https://old.example"], allowed_base_urls: ["https://shared.example"]}
@@ -152,6 +167,8 @@ ingestion_worker: {capacity: *number}
 	}
 }
 
+// TestConfigurationErrorsNameTheSetting makes sure that an operator can find a
+// mistake, and that no value of the file appears in the message.
 func TestConfigurationErrorsNameTheSetting(t *testing.T) {
 	for _, tc := range []struct{ app, models, want string }{
 		{"ingestion_worker:\n  capacity: secret", "[]", "APPLICATION_YML_PATH: line 9: ingestion_worker.capacity must be a whole number"},
@@ -179,6 +196,8 @@ func TestConfigurationErrorsNameTheSetting(t *testing.T) {
 	}
 }
 
+// TestInvalidConfig protects the checks at startup. Each example would
+// otherwise fail later, during a request.
 func TestInvalidConfig(t *testing.T) {
 	for _, extra := range []string{
 		"ingestion_worker: {capacity: 0}", "ingestion_worker: {poll_interval_seconds: 0}", "ingestion_worker: {capacity: two}",
@@ -206,6 +225,9 @@ func TestInvalidConfig(t *testing.T) {
 	}
 }
 
+// TestAuthorizationNormalization protects the comparison of addresses. Two
+// spellings of one address must be equal, and a crafted address must be
+// refused.
 func TestAuthorizationNormalization(t *testing.T) {
 	valid := map[string]string{
 		"HTTP://EXAMPLE.ORG:80/":         "http://example.org",
@@ -226,6 +248,9 @@ func TestAuthorizationNormalization(t *testing.T) {
 	}
 }
 
+// TestFeaturesAndLocalGate protects the admission of a request and the health
+// status. Local requests must not reach a cloud model, and a missing dependency
+// must be visible before a run starts.
 func TestFeaturesAndLocalGate(t *testing.T) {
 	t.Setenv("APPLICATION_YML_PATH", "../../integration/application.yml")
 	t.Setenv("LLM_CONFIG_PATH", "../../integration/models.yml")
@@ -260,6 +285,8 @@ func TestFeaturesAndLocalGate(t *testing.T) {
 	}
 }
 
+// TestExampleConfiguration makes sure that the example files in the repository
+// work after the operator has added the API keys.
 func TestExampleConfiguration(t *testing.T) {
 	app, err := os.ReadFile("../../application.example.yml")
 	if err != nil {
@@ -284,6 +311,8 @@ func TestExampleConfiguration(t *testing.T) {
 	}
 }
 
+// TestSelfHostedModelCanExplicitlyOmitAuthentication protects the difference
+// between an empty key and a forgotten one.
 func TestSelfHostedModelCanExplicitlyOmitAuthentication(t *testing.T) {
 	for _, model := range []string{"vllm_rerank", "openai_chat", "openai_embedding"} {
 		entry := "- {id: test, model: test, type: " + model + ", base_url: http://localhost:9001/v1"
@@ -296,6 +325,8 @@ func TestSelfHostedModelCanExplicitlyOmitAuthentication(t *testing.T) {
 	}
 }
 
+// TestProviderSpecificConfiguration protects rules of single providers: Cohere
+// needs a price, and Ollama has its own defaults.
 func TestProviderSpecificConfiguration(t *testing.T) {
 	cohere := "- {id: rank, model: test, type: cohere_azure, endpoint: http://localhost:9001, api_key: fixture"
 	if _, err := loadTest(t, minimal+strings.ReplaceAll(usesTest, "chat: test", "chat: rank"), cohere+"}"); err == nil {
@@ -311,6 +342,9 @@ func TestProviderSpecificConfiguration(t *testing.T) {
 	}
 }
 
+// TestLocalSearchComparesTheIndexedModels protects the decision between vector
+// and keyword search. It depends on the models of the stored data only, and
+// each search looks at the collections that it uses.
 func TestLocalSearchComparesTheIndexedModels(t *testing.T) {
 	cfg := Defaults()
 	cfg.Models["one"] = Model{ID: "one", Model: "shared"}

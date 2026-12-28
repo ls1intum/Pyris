@@ -1,5 +1,7 @@
 package telemetry
 
+// This file tests what is exported and how an outage is handled.
+
 import (
 	"encoding/json"
 	"errors"
@@ -15,6 +17,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/config"
 )
 
+// TestLangfuseUsesOnlySafeMetadata protects private data. It also checks that
+// the entries of a run are connected and contain the token counts.
 func TestLangfuseUsesOnlySafeMetadata(t *testing.T) {
 	t.Setenv("SENTRY_DSN", "")
 	input := make(chan string, 1)
@@ -77,7 +81,8 @@ func TestLangfuseUsesOnlySafeMetadata(t *testing.T) {
 	}
 }
 
-// Operators see why traces are missing, but not once per run.
+// TestLangfuseOutageIsLoggedOnce makes sure that operators see why traces are
+// missing, but not once per run.
 func TestLangfuseOutageIsLoggedOnce(t *testing.T) {
 	t.Setenv("SENTRY_DSN", "")
 	var log strings.Builder
@@ -109,6 +114,8 @@ func TestLangfuseOutageIsLoggedOnce(t *testing.T) {
 	}
 }
 
+// TestUnreachableLangfuseHidesTheAddress protects credentials that an operator
+// has put into the address.
 func TestUnreachableLangfuseHidesTheAddress(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	server.Close()
@@ -120,6 +127,8 @@ func TestUnreachableLangfuseHidesTheAddress(t *testing.T) {
 	}
 }
 
+// TestDisabledAndInvalidCollectors makes sure that all functions work without a
+// service and with a wrong Sentry address.
 func TestDisabledAndInvalidCollectors(t *testing.T) {
 	for _, dsn := range []string{"", "invalid-dsn"} {
 		t.Setenv("SENTRY_DSN", dsn)

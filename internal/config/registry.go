@@ -1,5 +1,8 @@
 package config
 
+// This file checks at startup which features can run, and refuses requests for
+// those that cannot.
+
 import (
 	"fmt"
 	"slices"
@@ -8,15 +11,23 @@ import (
 	"github.com/ls1intum/Pyris/internal/api"
 )
 
-// Registry holds the immutable startup result of resolving the model graph.
-// Health probes, variant discovery and job admission all use this snapshot.
+// FeatureRegistry knows for every feature whether its models are configured. It
+// is built once at startup and never changes. The health route, the variants
+// route, the admission of a request and the worker all use the same result.
 type FeatureRegistry struct {
-	variants     map[string][]api.FeatureDTO
-	problems     map[string]string
+	// variants contains the variants of the features that can run.
+	variants map[string][]api.FeatureDTO
+	// problems contains the reason for each feature that cannot run.
+	problems map[string]string
+	// localEnabled is [Config.LocalLLMEnabled].
 	localEnabled bool
-	Health       api.ModuleStatus
+	// Health is the module "Pipelines" of the health response. It is DOWN if
+	// the chat cannot run, DEGRADED if another feature cannot run, and UP
+	// otherwise.
+	Health api.ModuleStatus
 }
 
+// CheckFeatures checks the models of all features and summarizes the result.
 func (c *Config) CheckFeatures() *FeatureRegistry {
 	registry := &FeatureRegistry{variants: make(map[string][]api.FeatureDTO), problems: make(map[string]string), localEnabled: c.LocalLLMEnabled}
 	featuresByProblem := map[string][]string{}
@@ -58,6 +69,8 @@ func (c *Config) CheckFeatures() *FeatureRegistry {
 	return registry
 }
 
+// checkFeature returns why a feature cannot run, or nil. The texts appear in
+// the health response.
 func (c *Config) checkFeature(feature featureDefinition) error {
 	for _, variant := range feature.variants {
 		for _, role := range feature.roles {
@@ -65,8 +78,8 @@ func (c *Config) checkFeature(feature featureDefinition) error {
 				return err
 			}
 		}
-		// Each declared dependency role has already been checked at startup.
-		// Missing dependencies must still make an orchestrator unavailable.
+		// It is enough that the variant exists. [Config.validate] has already
+		// resolved every role in the file.
 		for _, dependency := range feature.dependencies {
 			variants, ok := c.LLMConfiguration[dependency.pipeline]
 			if !ok {
@@ -84,6 +97,9 @@ func (c *Config) checkFeature(feature featureDefinition) error {
 	return nil
 }
 
+// Variants returns the variants of a feature for the user interface of Artemis.
+// The list is empty if the feature cannot run. The second result is false if
+// there is no feature with this name.
 func (r *FeatureRegistry) Variants(feature string) ([]api.FeatureDTO, bool) {
 	if _, ok := features[feature]; !ok || feature == FeatureLectureDeletion {
 		return nil, false
@@ -94,13 +110,21 @@ func (r *FeatureRegistry) Variants(feature string) ([]api.FeatureDTO, bool) {
 	return []api.FeatureDTO{}, true
 }
 
+// AdmissionError tells Artemis why Pyris does not accept a request. It becomes
+// the body of the response.
 type AdmissionError struct {
-	Type    string `json:"type"`
+	// Type is a stable code that Artemis can check.
+	Type string `json:"type"`
+	// Message is an explanation for the operator.
 	Message string `json:"errorMessage"`
 }
 
+// Error returns the message.
 func (e *AdmissionError) Error() string { return e.Message }
 
+// ValidateSelection refuses LOCAL_AI while local models are disabled. Pyris
+// must not use the cloud for a user who asked for local models. The result is
+// nil if the selection is fine.
 func (r *FeatureRegistry) ValidateSelection(selection string) *AdmissionError {
 	if selection == "LOCAL_AI" && !r.localEnabled {
 		return &AdmissionError{"local_llm_disabled", "Local LLM usage is disabled. Configure Artemis to use CLOUD_AI."}
@@ -108,6 +132,9 @@ func (r *FeatureRegistry) ValidateSelection(selection string) *AdmissionError {
 	return nil
 }
 
+// ValidateRequest checks the selection and the variant before a run starts. A
+// request without a variant gets "default". Pass an empty feature for the
+// global search, which has no variants. The result is nil if the run may start.
 func (r *FeatureRegistry) ValidateRequest(feature string, settings api.PipelineExecutionSettingsDTO) *AdmissionError {
 	if issue := r.ValidateSelection(api.Value(settings.Selection)); issue != nil {
 		return issue

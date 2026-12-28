@@ -1,5 +1,7 @@
 package config
 
+// This file reads both files and checks the result.
+
 import (
 	"errors"
 	"fmt"
@@ -9,7 +11,14 @@ import (
 	"strings"
 )
 
-// Load applies environment overrides before resolving the model file.
+// Load reads and checks the complete configuration. The entries of env_vars
+// become environment variables first, so they can also set the path of the
+// model file.
+//
+// A model entry with a problem stops the start only if a role uses the model.
+// Otherwise it is ignored with a warning, because operators keep prepared
+// entries without a key in the file. The error text names the setting, but
+// never its value.
 func Load() (*Config, error) {
 	cfg, err := LoadSettings()
 	if err != nil {
@@ -45,6 +54,9 @@ func Load() (*Config, error) {
 	return cfg, nil
 }
 
+// readFile decodes the YAML file whose path is in the environment variable
+// pathVariable into target. Values that the file does not contain keep the
+// value they have in target.
 func readFile(pathVariable string, target any) error {
 	file := os.Getenv(pathVariable)
 	if file == "" {
@@ -60,6 +72,8 @@ func readFile(pathVariable string, target any) error {
 	return nil
 }
 
+// assignedModels returns the IDs of all models that a role or the transcription
+// can use. Local models only count while local models are enabled.
 func (c *Config) assignedModels() map[string]bool {
 	ids := make(map[string]bool)
 	for _, variants := range c.LLMConfiguration {
@@ -76,10 +90,16 @@ func (c *Config) assignedModels() map[string]bool {
 	return ids
 }
 
+// isPositiveDuration reports whether seconds can be converted to a
+// time.Duration greater than zero.
 func isPositiveDuration(seconds float64) bool {
 	return seconds >= 1e-9 && seconds < float64(math.MaxInt64)/1e9
 }
 
+// validate returns the first problem that would make the service fail later: a
+// missing address, a limit of zero, or a role that names an unknown model.
+// Every role is resolved for both selections, because a request can ask for
+// either.
 func (c *Config) validate() error {
 	if len(c.APIKeys) == 0 {
 		return errors.New("api_keys must contain an installation key")

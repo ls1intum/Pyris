@@ -1,5 +1,12 @@
 package config
 
+// This file reads YAML.
+//
+// Operators have files that were written for the Python service, and these have
+// to work without a change. PyYAML and Pydantic, which read them there, accept
+// more than the Go library. The functions of this file therefore change the
+// parsed document before the library fills the Go types.
+
 import (
 	"errors"
 	"fmt"
@@ -14,13 +21,14 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// yamlLine finds the line numbers in an error of the YAML library.
 var yamlLine = regexp.MustCompile(`line \d+`)
 
-// decode reads a configuration file and accepts what the previous YAML 1.1
-// loader accepted: the last of two equal keys applies, a quoted number or
-// boolean is a number or boolean, and yes, no, on and off are booleans.
-// Errors name the line and the setting, never the value, which can be a
-// credential.
+// decode fills target, a pointer, from a YAML document.
+//
+// The last of two equal keys applies, a quoted number or boolean is a number or
+// boolean, and yes, no, on and off are booleans. An error names the line and
+// the setting, but never the value, which can be a credential.
 func decode(data []byte, target any) error {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -38,6 +46,8 @@ func decode(data []byte, target any) error {
 	return nil
 }
 
+// errorLines returns the line numbers of an error of the library, for example "
+// at line 3". The rest of the error can quote the document.
 func errorLines(err error) string {
 	lines := slices.Compact(yamlLine.FindAllString(err.Error(), -1))
 	if len(lines) == 0 {
@@ -46,8 +56,12 @@ func errorLines(err error) string {
 	return " at " + strings.Join(lines, ", ")
 }
 
-// expand replaces aliases and "<<" keys with their content. The same content
-// can stand at places with different types, so every place gets its own copy.
+// expandAliases replaces aliases and "<<" keys with the content they refer to.
+// The same content can stand at places with different types, so every place
+// gets its own copy.
+//
+// enclosing contains the anchors around node. An anchor that contains itself is
+// an error, it would never end.
 func expandAliases(node *yaml.Node, enclosing []*yaml.Node) error {
 	if node.Kind == yaml.AliasNode {
 		if slices.Contains(enclosing, node.Alias) {
@@ -67,6 +81,7 @@ func expandAliases(node *yaml.Node, enclosing []*yaml.Node) error {
 	return nil
 }
 
+// copyNode returns a deep copy without the anchor.
 func copyNode(node *yaml.Node) *yaml.Node {
 	copied := *node
 	copied.Anchor, copied.Content = "", nil
@@ -76,8 +91,8 @@ func copyNode(node *yaml.Node) *yaml.Node {
 	return &copied
 }
 
-// merge inserts the content of "<<" keys. The own keys of a mapping win, then
-// the keys of the first merged mapping.
+// expandMergeKeys inserts the content of the "<<" keys into a mapping. The own
+// keys of the mapping win, then the keys of the first merged mapping.
 func expandMergeKeys(node *yaml.Node) error {
 	present := make(map[string]bool)
 	var content, sources []*yaml.Node
@@ -109,8 +124,10 @@ func expandMergeKeys(node *yaml.Node) error {
 	return nil
 }
 
-// normalize prepares a node for the Go type it is decoded into. The type is
-// nil where the configuration takes any value, for example in extra_body.
+// normalize prepares a node for the Go type that it is decoded into. path is
+// the name of the setting for an error, for example "api_keys[0].token".
+//
+// goType is nil where the file may contain anything, for example in extra_body.
 func normalize(node *yaml.Node, goType reflect.Type, path string) error {
 	for goType != nil && goType.Kind() == reflect.Pointer {
 		goType = goType.Elem()
@@ -145,10 +162,14 @@ func normalize(node *yaml.Node, goType reflect.Type, path string) error {
 	return nil
 }
 
+// listsValues reports whether node is a list without null entries. An empty
+// list in brackets is fine, because the operator wrote it on purpose.
 func listsValues(node *yaml.Node) bool {
 	return node.Kind == yaml.SequenceNode && !slices.ContainsFunc(node.Content, func(item *yaml.Node) bool { return item.ShortTag() == "!!null" })
 }
 
+// dropRepeatedKeys keeps the last value of a repeated key and logs a warning.
+// The library would refuse the file.
 func dropRepeatedKeys(node *yaml.Node, path string) {
 	position := make(map[string]int)
 	var content []*yaml.Node
@@ -165,6 +186,8 @@ func dropRepeatedKeys(node *yaml.Node, path string) {
 	node.Content = content
 }
 
+// fieldType returns the Go type of the value under key, or nil if the type is
+// unknown. An unknown setting is ignored later.
 func fieldType(goType reflect.Type, key string) reflect.Type {
 	if goType == nil {
 		return nil
@@ -182,6 +205,11 @@ func fieldType(goType reflect.Type, key string) reflect.Type {
 	return nil
 }
 
+// normalizeScalar converts a single value to the notation of its Go type and
+// reports an error that the operator understands.
+//
+// Without a type, only an unquoted word such as "on" becomes a boolean. A
+// single letter stays a text there.
 func normalizeScalar(node *yaml.Node, goType reflect.Type, path string) error {
 	kind := reflect.Interface
 	if goType != nil {
@@ -225,7 +253,8 @@ func normalizeScalar(node *yaml.Node, goType reflect.Type, path string) error {
 	return nil
 }
 
-// booleanWord knows the spellings that the former settings library accepted.
+// parseBoolean knows the spellings that Pydantic accepts. The second result is
+// false for all other texts.
 func parseBoolean(text string) (value, ok bool) {
 	switch strings.ToLower(text) {
 	case "true", "yes", "on", "1", "t", "y":

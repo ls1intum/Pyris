@@ -1,5 +1,7 @@
 package watchdog
 
+// This file contains the whole package.
+
 import (
 	"context"
 	"io"
@@ -14,22 +16,31 @@ import (
 	"time"
 )
 
-// Go's HTTP transport honors context deadlines. The watchdog reacts only
-// to a transport that stays blocked after cancellation, never to an ordinary
-// timeout or a slow model that is still within its own deadline.
+// watchdog is the state for one process. It is stored in the context, because
+// the model calls that it watches are far away from the place that creates it.
 type watchdog struct {
-	enabled         bool
-	restartOnce     sync.Once
-	openRuns        sync.Map
+	// enabled is the setting watchdog_enabled. Open runs are tracked even if it
+	// is false, because a shutdown needs them.
+	enabled bool
+	// restartOnce makes sure that several blocked calls cause one restart.
+	restartOnce sync.Once
+	// openRuns contains a function for each open run that reports its failure
+	// to Artemis. The key is only a unique pointer.
+	openRuns sync.Map
+	// lastRestartFile is a file whose modification time says when the watchdog
+	// last ended a process. It survives the restart.
 	lastRestartFile string
-	exitProcess     func(int)
-	alertOperator   func(string, string)
+	// exitProcess is [os.Exit], except in tests.
+	exitProcess func(int)
+	// alertOperator is [sendPushoverMessage], except in tests.
+	alertOperator func(string, string)
 }
 
+// contextKey is the key of the watchdog in a context.
 type contextKey struct{}
 
-// WithWatchdog tracks accepted runs for graceful shutdown even when the
-// operator has disabled automatic restarts for stuck model requests.
+// WithContext returns a context with a new watchdog. Call it once for the
+// process. enabled allows restarts.
 func WithContext(parent context.Context, enabled bool) context.Context {
 	created := &watchdog{
 		enabled:         enabled,
@@ -39,8 +50,12 @@ func WithContext(parent context.Context, enabled bool) context.Context {
 	return context.WithValue(parent, contextKey{}, created)
 }
 
-// TrackRun allows a restart to notify Artemis instead of leaving open chats
-// waiting for a response that can no longer arrive.
+// TrackRun registers an open run. Call the returned function when the run has
+// ended.
+//
+// fail has to tell Artemis that the run failed. It is called at most once, from
+// another goroutine, shortly before the process ends. Without it, a user would
+// wait for an answer that never comes.
 func TrackRun(ctx context.Context, fail func()) func() {
 	current, _ := ctx.Value(contextKey{}).(*watchdog)
 	if current == nil {
@@ -51,6 +66,11 @@ func TrackRun(ctx context.Context, fail func()) func() {
 	return func() { current.openRuns.Delete(run) }
 }
 
+// WatchModelCall watches one network call that uses ctx. Call the returned
+// function as soon as the call has returned.
+//
+// If that does not happen within 15 seconds after ctx has ended, the process is
+// restarted.
 func WatchModelCall(ctx context.Context) func() {
 	current, _ := ctx.Value(contextKey{}).(*watchdog)
 	if current == nil || !current.enabled {
@@ -68,6 +88,13 @@ func WatchModelCall(ctx context.Context) func() {
 	return func() { stopWaiting(); close(finished) }
 }
 
+// restartProcess reports the open runs as failed and ends the process with exit
+// code 70.
+//
+// If the last restart was less than 30 minutes ago, a restart does not seem to
+// help. The process then keeps running, and the operator gets a message with a
+// higher priority. The stacks of all goroutines are written to the standard
+// error output before the restart, so that the cause can be found later.
 func (w *watchdog) restartProcess() {
 	slog.Error("Model HTTP transport did not return after cancellation")
 	if info, err := os.Stat(w.lastRestartFile); err == nil && time.Since(info.ModTime()) < 30*time.Minute {
@@ -83,14 +110,16 @@ func (w *watchdog) restartProcess() {
 	w.exitProcess(70)
 }
 
-// NotifyRestart gives open runs a final chance to deliver their failure
-// before the process cancels model calls and closes its network clients.
+// NotifyOpenRuns reports all open runs as failed and waits at most 5 seconds
+// for it. Call it before the network clients are closed.
 func NotifyOpenRuns(ctx context.Context) {
 	if current, ok := ctx.Value(contextKey{}).(*watchdog); ok {
 		current.notifyOpenRuns(5 * time.Second)
 	}
 }
 
+// notifyOpenRuns calls the functions of all open runs in parallel and waits
+// until they have returned or the timeout is over.
 func (w *watchdog) notifyOpenRuns(timeout time.Duration) {
 	var pending sync.WaitGroup
 	w.openRuns.Range(func(_, fail any) bool { pending.Go(fail.(func())); return true })
@@ -102,6 +131,12 @@ func (w *watchdog) notifyOpenRuns(timeout time.Duration) {
 	}
 }
 
+// sendPushoverMessage sends a push message to the operator with the service
+// Pushover. It does nothing unless PYRIS_PUSHOVER_APP_TOKEN and
+// PYRIS_PUSHOVER_USER_KEY are set. A failure is only logged.
+//
+// priority is a number of Pushover: "-1" is silent, "1" also gets through in
+// quiet hours.
 func sendPushoverMessage(message, priority string) {
 	token, user := os.Getenv("PYRIS_PUSHOVER_APP_TOKEN"), os.Getenv("PYRIS_PUSHOVER_USER_KEY")
 	if token == "" || user == "" {

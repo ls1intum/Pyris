@@ -1,5 +1,9 @@
 package api
 
+// This file reads a request body: parsing, validation, binding and the error
+// text for the caller. The step between parsing and validation is in
+// normalize.go.
+
 import (
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -16,14 +20,23 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 )
 
-// Prepare compiles all request validators before accepting work. A broken
-// specification should fail startup, never reject every valid user request.
+// CompileSchemas compiles the schemas of all request bodies. The service calls
+// it once at startup. A broken OpenAPI document then stops the start with an
+// error. Without this call, the first user request would find the problem, and
+// every request after it would fail too.
 func CompileSchemas() error {
 	_, err := requestSchemas()
 	return err
 }
 
-// Decode validates HTTP requests and worker claims against the same contract.
+// Decode reads one JSON value from reader and returns it as T. T must be a
+// generated type that is the body of a route, or
+// [IngestionPipelineExecutionDto], which the worker receives when it claims a
+// job.
+//
+// The error text is safe for a response and for a log. It names the wrong
+// property, but never contains a value from the input. Data after the JSON
+// value is an error. An unknown property is ignored.
 func Decode[T any](reader io.Reader) (T, error) {
 	var decoded T
 	schemas, err := requestSchemas()
@@ -66,8 +79,15 @@ func Decode[T any](reader io.Reader) (T, error) {
 	return decoded, nil
 }
 
-// Do not use the validator's formatted error: it can include the complete
-// input, including a callback token. Keep even unknown dictionary keys out.
+// validationError turns the result of the schema validator into one line, for
+// example "body.query: Field required (missing)". Several problems are
+// separated by a semicolon. The words follow the messages of the Python
+// service.
+//
+// The error of the validator itself must not be used. It can contain the
+// complete input with the callback token. For the same reason, a property name
+// that is not part of the OpenAPI document ends the path, because the sender
+// chose that name.
 func validationError(err error) error {
 	var root *jsonschema.ValidationError
 	if !errors.As(err, &root) {

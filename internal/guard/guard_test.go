@@ -1,10 +1,15 @@
 package guard
 
+// This file tests that a panic reaches only the caller of the function.
+
 import (
 	"errors"
 	"testing"
 )
 
+// TestPanicFailsOnlyItsCaller protects the reason for this package: a panic in
+// one function becomes an error of its own call or group, and parallel work
+// next to it still finishes.
 func TestPanicFailsOnlyItsCaller(t *testing.T) {
 	ctx := t.Context()
 	if value, err := Call(ctx, func() (int, error) { return 7, nil }); value != 7 || err != nil {

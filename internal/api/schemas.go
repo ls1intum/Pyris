@@ -1,5 +1,7 @@
 package api
 
+// This file reads the OpenAPI document and prepares it for validation.
+
 import (
 	"bytes"
 	"encoding/json"
@@ -14,8 +16,15 @@ import (
 	"github.com/ls1intum/Pyris/api"
 )
 
+// schemaPrefix is how a reference to a named schema begins.
 const schemaPrefix = "#/components/schemas/"
 
+// requestSchemas parses the OpenAPI document and compiles a validator for every
+// request body. It does the work once, at the first call. Later calls return
+// the same result, also the same error.
+//
+// An ingestion job is the body of no route, because the worker fetches it from
+// Artemis. It is therefore listed by hand.
 var requestSchemas = sync.OnceValues(func() (definitions, error) {
 	var doc struct {
 		Components struct{ Schemas definitions }

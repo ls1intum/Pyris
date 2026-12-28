@@ -1,5 +1,8 @@
 package api
 
+// This file tests [Decode] with complete request bodies, and measures the two
+// requests where speed matters.
+
 import (
 	"bytes"
 	"fmt"
@@ -9,6 +12,10 @@ import (
 	"time"
 )
 
+// TestContract protects what older Artemis servers rely on: old property names,
+// a large ID as text, unknown properties, defaults, and the lecture unit that
+// is taken from a combined view. The current property name wins if both are
+// present.
 func TestContract(t *testing.T) {
 	if _, err := requestSchemas(); err != nil {
 		t.Fatal(err)
@@ -28,6 +35,8 @@ func TestContract(t *testing.T) {
 	}
 }
 
+// TestValidationOmitsSecrets protects the callback token and the question of
+// the user. No error text may repeat a value from the input.
 func TestValidationOmitsSecrets(t *testing.T) {
 	for _, raw := range []string{
 		`{"settings":{"authenticationToken":"no-echo","artemisBaseUrl":"url","supportLevel":"no-echo"},"query":"hi"}`,
@@ -44,6 +53,10 @@ func TestValidationOmitsSecrets(t *testing.T) {
 	}
 }
 
+// TestVisibilityTimestamps protects the release dates of lecture units. All
+// notations that Artemis has used must give the same moment, to the
+// microsecond. A wrong date would hide a lecture or show it too early. A date
+// without a complete time zone is refused.
 func TestVisibilityTimestamps(t *testing.T) {
 	for _, tc := range []struct{ input, want string }{
 		{"1766666666955", "2025-12-25T12:44:26.955Z"},
@@ -75,6 +88,9 @@ func TestVisibilityTimestamps(t *testing.T) {
 	}
 }
 
+// TestChatHistoryKeepsTokenCountsWhenOptionalCostIsInvalid protects the chat
+// history from a wrong cost entry. The message and its token counts stay, only
+// the cost is dropped.
 func TestChatHistoryKeepsTokenCountsWhenOptionalCostIsInvalid(t *testing.T) {
 	for _, tc := range []struct {
 		input string
@@ -101,6 +117,8 @@ func TestChatHistoryKeepsTokenCountsWhenOptionalCostIsInvalid(t *testing.T) {
 	}
 }
 
+// TestOptionalClaimUnitIDCannotBeNull makes sure that "optional" does not mean
+// "nullable" for the unit ID of a job.
 func TestOptionalClaimUnitIDCannotBeNull(t *testing.T) {
 	const input = `{"settings":{"authenticationToken":"test","artemisBaseUrl":"https://example.test"},"pyrisLectureUnit":{"courseId":1,"lectureId":2,"lectureUnitId":3},"lectureUnitId":null}`
 	if _, err := Decode[IngestionPipelineExecutionDto](strings.NewReader(input)); err == nil || !strings.Contains(err.Error(), "body.lectureUnitId") {
@@ -108,6 +126,7 @@ func TestOptionalClaimUnitIDCannotBeNull(t *testing.T) {
 	}
 }
 
+// BenchmarkChatRequest measures an ordinary chat request.
 func BenchmarkChatRequest(b *testing.B) {
 	const input = `{"settings":{"authenticationToken":"test","artemisBaseUrl":"https://example.test"},"chatMode":"COURSE_CHAT","user":{"id":7},"course":{"id":42},"chatHistory":[{"sender":"USER","contents":[{"textContent":"How does recursion stop?"}]}]}`
 	b.ReportAllocs()
@@ -118,8 +137,9 @@ func BenchmarkChatRequest(b *testing.B) {
 	}
 }
 
-// A claimed job includes the base64-encoded slides. Keep the payload large
-// enough to make extra copies visible in both CPU and allocation profiles.
+// BenchmarkLectureClaim measures a job with 4 MB of encoded slides. The size
+// makes every additional copy of the file visible in the time and in the
+// allocated memory.
 func BenchmarkLectureClaim(b *testing.B) {
 	data := []byte(`{"settings":{"authenticationToken":"test","artemisBaseUrl":"https://example.test"},"pyrisLectureUnit":{"courseId":1,"lectureId":2,"lectureUnitId":3,"pdfFile":"` + strings.Repeat("AAAA", 1<<20) + `"}}`)
 	b.SetBytes(int64(len(data)))
@@ -131,6 +151,9 @@ func BenchmarkLectureClaim(b *testing.B) {
 	}
 }
 
+// TestClaimBindsValidatedAttachmentAndAliases protects the special path for
+// slides in [Decode]. The file arrives under both property names, and a value
+// of the wrong type is still refused.
 func TestClaimBindsValidatedAttachmentAndAliases(t *testing.T) {
 	for _, name := range []string{"pdfFile", "pdf_file_base64"} {
 		input := `{"settings":{"authenticationToken":"test","artemisBaseUrl":"https://example.test"},"pyrisLectureUnit":{"courseId":1,"lectureId":2,"lectureUnitId":3,"` + name + `":"dGVzdA=="}}`

@@ -1,5 +1,7 @@
 package telemetry
 
+// This file connects to Langfuse and Sentry and sends the finished traces.
+
 import (
 	"bytes"
 	"context"
@@ -21,19 +23,32 @@ import (
 	"github.com/ls1intum/Pyris/internal/guard"
 )
 
+// exporter holds the connections. One exporter serves the whole process.
 type exporter struct {
-	settings    config.Langfuse
-	client      *http.Client
-	sentry      *sentry.Client
+	settings config.Langfuse
+	client   *http.Client
+	// sentry is nil if SENTRY_DSN is not set.
+	sentry *sentry.Client
+	// environment is the name of the installation, for example "staging".
 	environment string
-	queue       chan []span
-	stopped     chan struct{}
+	// queue contains the spans of finished runs. It is nil if Langfuse is not
+	// enabled.
+	queue chan []span
+	// stopped is closed when all traces in the queue have been handled.
+	stopped chan struct{}
 }
 
+// isEnabled returns the value of a boolean environment variable. A missing or
+// invalid value counts as false.
 func isEnabled(name string) bool { value, _ := strconv.ParseBool(os.Getenv(name)); return value }
 
-// Init returns a process context and a shutdown hook. An optional collector
-// being unreachable must never hold up a callback or the incoming HTTP request.
+// Init connects to the services and returns the context that the process must
+// use. The returned function sends what is left and must be called at the end.
+// It takes about 5 seconds at most.
+//
+// Sentry is configured with environment variables, Langfuse with settings. A
+// wrong Sentry configuration is logged and ignored, because telemetry must not
+// prevent the start.
 func Init(parent context.Context, settings config.Langfuse, client *http.Client) (context.Context, func()) {
 	environment := os.Getenv("SENTRY_ENVIRONMENT")
 	if environment == "" {
@@ -41,6 +56,7 @@ func Init(parent context.Context, settings config.Langfuse, client *http.Client)
 	}
 	created := &exporter{client: client, environment: environment, settings: settings}
 	if dsn := strings.TrimSpace(os.Getenv("SENTRY_DSN")); dsn != "" {
+		// Every run is recorded, but only 1 percent on a staging system.
 		rate := 1.0
 		if environment == "staging" {
 			rate = .01
@@ -82,7 +98,8 @@ func Init(parent context.Context, settings config.Langfuse, client *http.Client)
 	}
 }
 
-// publish warns once per outage. The next delivered trace ends the outage.
+// sendQueuedTraces sends one trace after the other until the queue is closed.
+// It logs only the first failure of an outage and the end of the outage.
 func (e *exporter) sendQueuedTraces() {
 	defer close(e.stopped)
 	failing := false
@@ -97,8 +114,10 @@ func (e *exporter) sendQueuedTraces() {
 	}
 }
 
-// send uses the OpenTelemetry endpoint. Langfuse 4 rejects traces at the
-// former /api/public/ingestion.
+// send sends the spans of one run. It uses the OpenTelemetry route, because
+// Langfuse 4 no longer accepts traces at its own older route.
+//
+// The error contains neither the URL nor the keys.
 func (e *exporter) send(batch []span) error {
 	payload, err := json.Marshal(map[string]any{"resourceSpans": []any{map[string]any{
 		"resource":   map[string]any{"attributes": []attribute{}},
@@ -134,7 +153,8 @@ func (e *exporter) send(batch []span) error {
 			RejectedSpans json.Number `json:"rejectedSpans"`
 		} `json:"partialSuccess"`
 	}
-	// An empty reply is fine, the login page of a proxy is not.
+	// An empty reply is fine. The login page of a proxy is not, although it
+	// comes with the status 200.
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil && err != io.EOF {
 		return errors.New("the reply is not from Langfuse")
 	}

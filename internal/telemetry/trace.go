@@ -1,5 +1,7 @@
 package telemetry
 
+// This file collects the spans of a run.
+
 import (
 	"context"
 	"crypto/rand"
@@ -15,20 +17,26 @@ import (
 	"github.com/getsentry/sentry-go"
 )
 
+// traceKey is the key of the current [trace] in a context.
 type traceKey struct{}
 
-// span is one span of the OpenTelemetry protocol in its JSON form.
+// span is one timed operation in the JSON form of the OpenTelemetry protocol:
+// the run itself or one call within it.
 type span struct {
-	TraceID    string      `json:"traceId"`
-	ID         string      `json:"spanId"`
-	Parent     string      `json:"parentSpanId,omitempty"`
-	Name       string      `json:"name"`
-	Kind       int         `json:"kind"`
+	TraceID string `json:"traceId"`
+	ID      string `json:"spanId"`
+	// Parent is the ID of the span of the run. It is empty for the run itself.
+	Parent string `json:"parentSpanId,omitempty"`
+	Name   string `json:"name"`
+	// Kind is 1, which means an internal operation.
+	Kind int `json:"kind"`
+	// Start and End are nanoseconds since 1970 as text.
 	Start      string      `json:"startTimeUnixNano"`
 	End        string      `json:"endTimeUnixNano"`
 	Attributes []attribute `json:"attributes"`
 }
 
+// attribute is a named value of a span. Pyris only uses text values.
 type attribute struct {
 	Key   string `json:"key"`
 	Value struct {
@@ -36,19 +44,32 @@ type attribute struct {
 	} `json:"value"`
 }
 
+// trace collects the spans of one run. The trace that [Init] creates only
+// carries the exporter and has no ID.
 type trace struct {
-	exporter   *exporter
-	id         string
+	exporter *exporter
+	// id identifies the run in Langfuse. It is random.
+	id string
+	// rootSpanID is the ID of the span that stands for the whole run.
 	rootSpanID string
-	name       string
-	runDigest  string
-	mu         sync.Mutex
-	spans      []span
+	// name is the name of the pipeline.
+	name string
+	// runDigest is the shortened hash of the run ID, or empty for a request
+	// without a run.
+	runDigest string
+	// mu protects spans, because a run can call several models at the same
+	// time.
+	mu    sync.Mutex
+	spans []span
 }
 
-// Start associates model calls with their pipeline. Even valid UUIDs were
-// authentication tokens on older Artemis releases, so no raw run ID leaves
-// the process. A digest lets operators correlate retries of a single run.
+// StartRun begins the telemetry of one run. Use the returned context for
+// everything that belongs to it, and call the returned function once with the
+// result.
+//
+// pipeline is the name in the log and in the trace. run is the run ID and can
+// be empty. Even a run ID that looks harmless was a credential in older Artemis
+// versions. Only a digest is used.
 func StartRun(ctx context.Context, pipeline, run string) (context.Context, func(error)) {
 	logAttributes := []slog.Attr{slog.String("pipeline", pipeline)}
 	if run != "" {
@@ -69,7 +90,8 @@ func StartRun(ctx context.Context, pipeline, run string) (context.Context, func(
 	var transaction *sentry.Span
 	if target.sentry != nil {
 		hub = sentry.NewHub(target.sentry, sentry.NewScope())
-		// The service log has the cause under the same run digest.
+		// Sentry does not get the cause of a failure. The log has it under the
+		// same digest.
 		hub.Scope().SetTag("run", run)
 		ctx = sentry.SetHubOnContext(ctx, hub)
 		if target.sentry.Options().EnableTracing {
@@ -102,7 +124,11 @@ func StartRun(ctx context.Context, pipeline, run string) (context.Context, func(
 	}
 }
 
-// Record adds a model call to the trace of its pipeline.
+// RecordCall adds a call to the trace of its run. operation is a name such as
+// "chat_pipeline.chat". input and output are token counts, or zero if they are
+// unknown. Without a model, the entry is an ordinary step.
+//
+// It does nothing outside a run or without Langfuse.
 func RecordCall(ctx context.Context, operation, model string, start time.Time, input, output int, err error) {
 	current, _ := ctx.Value(traceKey{}).(*trace)
 	if current == nil || current.id == "" || current.exporter.queue == nil {
@@ -117,8 +143,10 @@ func RecordCall(ctx context.Context, operation, model string, start time.Time, i
 		"langfuse.observation.model.name", model, "langfuse.observation.usage_details", string(usage))
 }
 
-// add ends a span now. Langfuse filters by the attributes of single spans, so
-// each one carries those of its trace.
+// addSpan adds a span that ends now. attributes are pairs of name and value.
+//
+// Langfuse filters by the attributes of single spans, so each one carries those
+// of its run.
 func (t *trace) addSpan(id, parent, name string, start time.Time, err error, attributes ...string) {
 	attributes = append(attributes, "langfuse.trace.name", t.name, "langfuse.environment", t.exporter.environment)
 	if t.runDigest != "" {
@@ -139,6 +167,7 @@ func (t *trace) addSpan(id, parent, name string, start time.Time, err error, att
 	t.mu.Unlock()
 }
 
+// randomID returns random bytes as hexadecimal text.
 func randomID(bytes int) string {
 	id := make([]byte, bytes)
 	_, _ = rand.Read(id)

@@ -1,5 +1,7 @@
 package language
 
+// This file loads the bundled data.
+
 import (
 	"bytes"
 	"compress/gzip"
@@ -8,15 +10,17 @@ import (
 	"sync"
 )
 
-// The profiles and Unicode equivalence classes are bundled from langdetect
-// 1.0.9. See NOTICE and LICENSE.
+// compressedProfiles contains the frequencies and the character classes of
+// langdetect 1.0.9. See NOTICE and LICENSE.
 //
 //go:embed profiles.json.gz
 var compressedProfiles []byte
 
-// The detector state is read-only once loaded; each answer has its own trials.
+// sharedDetector returns the detector and loads it at the first call.
 var sharedDetector = sync.OnceValue(loadDetector)
 
+// loadDetector unpacks the data. It panics if the data is damaged, because it
+// is part of the program.
 func loadDetector() *detector {
 	var bundle struct {
 		Profiles []struct {
