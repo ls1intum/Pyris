@@ -1,5 +1,7 @@
 package ingest
 
+// This file tests the life of a lecture unit with a real database and MuPDF.
+
 import (
 	"context"
 	"errors"
@@ -21,6 +23,10 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// TestDockerLectureLifecycle follows a unit through all requests: writing, the
+// same content again without a model, new names, dates, a new PDF with failing
+// writes, a removed PDF, and deletion. The same IDs in another installation
+// stay as they are.
 func TestDockerLectureLifecycle(t *testing.T) {
 	cfg := dockerConfig(t)
 	ingesttest.RequireCommand(t, "mutool")
@@ -190,6 +196,9 @@ func TestDockerLectureLifecycle(t *testing.T) {
 	assertCensus(t, service, foreignURL, course, "foreign")
 }
 
+// TestDockerAdoptsUnstampedLecture makes sure that a unit of the Python service
+// without a fingerprint is accepted without a model, and that a forced run does
+// not replace good text by worse text.
 func TestDockerAdoptsUnstampedLecture(t *testing.T) {
 	cfg := dockerConfig(t)
 	ingesttest.RequireCommand(t, "mutool")
@@ -243,6 +252,8 @@ func TestDockerAdoptsUnstampedLecture(t *testing.T) {
 	}
 }
 
+// seedLegacyLecture writes a complete unit as an old version did, without a
+// fingerprint and a run ID. It returns the chunks of its slide.
 func seedLegacyLecture(t *testing.T, db *vector.Client, owner courseindex.Owner) []vector.Object {
 	t.Helper()
 	makeObject := func(properties map[string]any) vector.Object {
@@ -273,6 +284,9 @@ func seedLegacyLecture(t *testing.T, db *vector.Client, owner courseindex.Owner)
 	return chunks
 }
 
+// TestDockerLectureCancellationAndLatestMetadata makes sure that a canceled job
+// changes nothing, and that names and dates that arrive during a job are not
+// overwritten.
 func TestDockerLectureCancellationAndLatestMetadata(t *testing.T) {
 	cfg := dockerConfig(t)
 	ingesttest.RequireCommand(t, "mutool")

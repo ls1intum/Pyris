@@ -1,5 +1,8 @@
 package ingest
 
+// This file contains what the tests with a database share. They only run in
+// Docker, see integration/compose.yml.
+
 import (
 	"bytes"
 	"encoding/json"
@@ -17,6 +20,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// dockerConfig returns the settings for the database, or skips the test without
+// one.
 func dockerConfig(t *testing.T) config.Config {
 	t.Helper()
 	host := os.Getenv("PYRIS_TEST_INGEST_WEAVIATE_HOST")
@@ -38,6 +43,8 @@ func dockerConfig(t *testing.T) config.Config {
 	return cfg
 }
 
+// assertCensus fails the test unless the course has exactly one unit with the
+// expected fingerprint, and returns its counts.
 func assertCensus(t *testing.T, service *Service, baseURL string, courseID int, expectedFingerprint string) api.IngestionCensusUnitDTO {
 	t.Helper()
 	got, err := service.LectureCensus(t.Context(), baseURL, courseID)
@@ -48,17 +55,25 @@ func assertCensus(t *testing.T, service *Service, baseURL string, courseID int, 
 	return got.Units[0]
 }
 
+// rejectingWriteTransport damages or rejects writes on their way to the
+// database. All other requests pass.
 type rejectingWriteTransport struct {
-	delegate    http.RoundTripper
+	delegate http.RoundTripper
+	// rejectUnits rejects writes of unit records.
 	rejectUnits atomic.Bool
+	// damagePages changes the text of a chunk.
 	damagePages atomic.Bool
-	dropPage    atomic.Bool
+	// dropPage removes the last chunk of a batch without an error.
+	dropPage atomic.Bool
 
 	// Batches with this text are rejected after some are accepted.
-	class  string
+	class string
+	// accept is the number of batches with the text class that still pass.
 	accept int
 }
 
+// RoundTrip sends the request, changes it before, or answers with an error
+// itself.
 func (tr *rejectingWriteTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if (tr.class != "" || tr.rejectUnits.Load() || tr.damagePages.Load() || tr.dropPage.Load()) && request.Method == http.MethodPost && request.URL.Path == "/v1/batch/objects" {
 		body, err := io.ReadAll(request.Body)

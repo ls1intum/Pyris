@@ -1,5 +1,7 @@
 package transcript
 
+// This file tests grouping, cutting and the comparison with stored rows.
+
 import (
 	"strings"
 	"testing"
@@ -9,6 +11,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// TestTranscriptTimingFromInterleavedSlides makes sure that a chunk has the
+// times of its own segments if the lecturer comes back to a slide. The citation
+// in the chat opens the video at this time.
 func TestTranscriptTimingFromInterleavedSlides(t *testing.T) {
 	input := []api.TranscriptionSegmentDTO{
 		{SlideNumber: api.Ptr(4), StartTime: 0, EndTime: 6, Text: strings.Repeat("Ä", 625) + ". "},
@@ -27,6 +32,8 @@ func TestTranscriptTimingFromInterleavedSlides(t *testing.T) {
 	}
 }
 
+// TestTranscriptRequiresAllContentWithinPage makes sure that a transcript is
+// written again if a chunk is missing or if the rows come from different runs.
 func TestTranscriptRequiresAllContentWithinPage(t *testing.T) {
 	stamp := "content-1"
 	source := []api.TranscriptionSegmentDTO{
@@ -49,7 +56,9 @@ func TestTranscriptRequiresAllContentWithinPage(t *testing.T) {
 	}
 }
 
-// The Python service stored the time range of the whole slide for some chunks.
+// TestStampedTranscriptIgnoresInexactTimes makes sure that rows of the Python
+// service are kept, although it stored the times of the whole slide for some
+// chunks. Without a fingerprint, the times have to fit.
 func TestStampedTranscriptIgnoresInexactTimes(t *testing.T) {
 	groups := GroupBySlide(&api.TranscriptionDTO{Segments: &[]api.TranscriptionSegmentDTO{
 		{StartTime: 1, EndTime: 4, Text: "First part.", SlideNumber: api.Ptr(1)},

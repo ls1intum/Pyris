@@ -1,5 +1,7 @@
 package job
 
+// This file runs similar work at the same time.
+
 import (
 	"context"
 	"sync"
@@ -7,8 +9,12 @@ import (
 	"github.com/ls1intum/Pyris/internal/guard"
 )
 
-// parallel stores outputs in input order and cancels pending calls if one
-// fails. Stage progress follows completion order.
+// Parallel calls run for the numbers from 0 to count-1, at most concurrency at
+// the same time. The results have the order of the numbers.
+//
+// After the first error, the other calls are canceled and this error is
+// returned. A panic in run becomes an error. onFinished gets the number of
+// finished calls. It can be nil, and it is never called twice at the same time.
 func Parallel[T any](ctx context.Context, count, concurrency int, run func(context.Context, int) (T, error), onFinished func(int)) ([]T, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

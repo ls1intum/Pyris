@@ -1,5 +1,7 @@
 package video
 
+// This file decides what has to be done and connects the steps.
+
 import (
 	"context"
 	"encoding/json"
@@ -15,13 +17,21 @@ import (
 	"github.com/ls1intum/Pyris/internal/ingest/job"
 )
 
+// transcriptionFailed is the code for most failures in this package. Artemis
+// stores it, so it must not change.
 const transcriptionFailed = "TRANSCRIPTION_FAILED"
 
+// Transcriber creates transcripts. It has no state.
 type Transcriber struct {
 	Config *config.Config
 	Models job.Models
 }
 
+// EnsureTranscript adds what is missing to the transcript in request: all of
+// it, or only the slide numbers. It does nothing if there is no video, if the
+// transcript is complete, or if the transcription is switched off.
+//
+// The files are in a temporary directory that is always removed.
 func (t *Transcriber) EnsureTranscript(ctx context.Context, progress *job.Progress, request *api.IngestionPipelineExecutionDto) error {
 	unit := &request.PyrisLectureUnit
 	source := api.Value(unit.VideoLink)
@@ -31,6 +41,8 @@ func (t *Transcriber) EnsureTranscript(ctx context.Context, progress *job.Progre
 	}
 	needsTranscript := unit.Transcription == nil || unit.Transcription.Segments == nil
 	if !needsTranscript {
+		// A video in which nobody speaks has an empty transcript, not a missing
+		// one.
 		if len(*unit.Transcription.Segments) == 0 {
 			return nil
 		}
@@ -88,6 +100,8 @@ func (t *Transcriber) EnsureTranscript(ctx context.Context, progress *job.Progre
 	return sendCheckpoint(ctx, progress, unit.LectureUnitId, *unit.Transcription, true)
 }
 
+// sendCheckpoint sends the transcript to Artemis and waits for the answer.
+// isAligned is true once the slide numbers are known.
 func sendCheckpoint(ctx context.Context, progress *job.Progress, unitID int, transcript api.TranscriptionDTO, isAligned bool) error {
 	payload := struct {
 		LectureUnitID int `json:"lectureUnitId"`
@@ -98,6 +112,8 @@ func sendCheckpoint(ctx context.Context, progress *job.Progress, unitID int, tra
 		return job.Failure(ctx, transcriptionFailed, "Could not prepare the transcription checkpoint.", err)
 	}
 	fields := callback.Fields{"result": string(result)}
+	// Artemis shows the unit as "ingesting" from now on. The last stage of the
+	// transcription must not stay visible.
 	if isAligned {
 		fields["stageName"], fields["stageProgress"], fields["stageTotal"] = nil, nil, nil
 	}

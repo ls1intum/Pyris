@@ -1,5 +1,7 @@
 package transcript
 
+// This file compares stored rows with a transcript.
+
 import (
 	"math"
 	"strings"
@@ -10,6 +12,12 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// IsComplete reports whether rows contain exactly the transcript in groups.
+// They must come from one run and have the fingerprint.
+//
+// Rows that were written before fingerprints existed are accepted if each slide
+// has one row with the same text and the same times. Longer slides of that time
+// have wrong times and are written again.
 func IsComplete(rows []vector.Hit, groups []Group, fingerprint *string) bool {
 	if len(rows) == 0 {
 		return len(groups) == 0
@@ -42,6 +50,8 @@ func IsComplete(rows []vector.Hit, groups []Group, fingerprint *string) bool {
 	return true
 }
 
+// textMatches reports whether rows contain the text of segments without a gap.
+// If checkTimes is true, the first start and the last end are compared as well.
 func textMatches(rows []vector.Hit, segments []api.TranscriptionSegmentDTO, checkTimes bool) bool {
 	start, end := math.Inf(1), math.Inf(-1)
 	var source strings.Builder
@@ -62,13 +72,14 @@ func textMatches(rows []vector.Hit, segments []api.TranscriptionSegmentDTO, chec
 	}
 	// The Python service stored inexact times for a slide with several chunks.
 	// A fingerprint already proves that such rows belong to this transcript.
-	// Legacy transcription times can differ by sub-millisecond codec rounding.
+	// Other old times can differ by a fraction of a millisecond, because the
+	// audio format rounds them.
 	if checkTimes && math.Abs(start-segments[0].StartTime) > 0.0005 || checkTimes && math.Abs(end-segments[len(segments)-1].EndTime) > 0.0005 {
 		return false
 	}
-	// Equal time ranges are valid when a semantic split falls within one
-	// original segment. Verify content in source order without depending on
-	// the otherwise arbitrary order of Weaviate rows with equal timestamps.
+	// Chunks can have the same times if a segment was cut in the middle, and the
+	// database returns them in any order. The order is therefore found by the
+	// text: the longest chunk with which the rest begins comes next.
 	remaining := source.String()
 	for range rows {
 		longestMatch := ""
@@ -86,6 +97,8 @@ func textMatches(rows []vector.Hit, segments []api.TranscriptionSegmentDTO, chec
 	return remaining == ""
 }
 
+// withoutSpaces removes all space, because it differs between the source and
+// the chunks.
 func withoutSpaces(text string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) || r == segmentSeparator {

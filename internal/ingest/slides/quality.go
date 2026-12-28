@@ -1,5 +1,9 @@
 package slides
 
+// This file rates the text of the pages without a model. Artemis repeats units
+// with a low quality. A rating that changes between equal runs would lead to
+// endless repetitions.
+
 import (
 	"math"
 	"slices"
@@ -9,6 +13,12 @@ import (
 	"unicode/utf8"
 )
 
+// assessPages returns the share of good pages, rounded to four digits, and one
+// flag for each kind of bad page with its page numbers.
+//
+// A page is bad if it is empty, has less than 80 characters, or if less than
+// half of its characters are letters and digits, which is a sign of a broken
+// extraction.
 func assessPages(chunksByPage map[int][]string) (float64, []string) {
 	if len(chunksByPage) == 0 {
 		return 0, []string{"no chunks"}
@@ -44,6 +54,8 @@ func assessPages(chunksByPage map[int][]string) (float64, []string) {
 	return math.RoundToEven(score*10000) / 10000, flags
 }
 
+// readableFraction returns the share of letters and digits in a text without
+// counting space.
 func readableFraction(text string) float64 {
 	var characterCount, readableCount int
 	for _, r := range text {

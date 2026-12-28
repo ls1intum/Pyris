@@ -1,5 +1,7 @@
 package ingest
 
+// This file deletes lecture units.
+
 import (
 	"context"
 	"errors"
@@ -11,6 +13,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// DeleteLectures deletes all rows of the given units. It continues after a
+// failure, so that as much as possible is removed, and returns all failures at
+// the end. Deleting a unit that does not exist is no error.
 func (s *Service) DeleteLectures(ctx context.Context, request api.LecturesDeletionExecutionDto, reporter callback.Reporter) (callback.Fields, error) {
 	reporter.Progress(nil)
 	ctx = vector.WithRetryBudget(ctx)

@@ -1,5 +1,8 @@
 package video
 
+// This file tests the steps with a generated video, and yt-dlp with a script in
+// its place.
+
 import (
 	"context"
 	"encoding/json"
@@ -20,6 +23,10 @@ import (
 	"github.com/ls1intum/Pyris/internal/llm"
 )
 
+// TestVideoDownloadTranscribeAndResume protects the whole path: the pieces of
+// the sound and their times, the two messages to Artemis, the stages, and the
+// removal of the files. A second job with the first transcript must not ask
+// Whisper again.
 func TestVideoDownloadTranscribeAndResume(t *testing.T) {
 	ingesttest.RequireCommand(t, "ffmpeg")
 	ingesttest.RequireCommand(t, "ffprobe")
@@ -116,6 +123,8 @@ func TestVideoDownloadTranscribeAndResume(t *testing.T) {
 	}
 }
 
+// TestYouTubeMetadataAndCancellation protects the messages and codes for videos
+// that cannot be used, and that yt-dlp stops when the job is canceled.
 func TestYouTubeMetadataAndCancellation(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "yt-dlp")
@@ -170,6 +179,8 @@ esac
 	}
 }
 
+// decodeCheckpoint reads the transcript from a callback, where it is a string
+// with JSON.
 func decodeCheckpoint(value any, out any) error {
 	text, ok := value.(string)
 	if !ok {

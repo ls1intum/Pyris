@@ -1,5 +1,7 @@
 package summary
 
+// This file collects the texts for a summary.
+
 import (
 	"cmp"
 	"slices"
@@ -8,6 +10,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// rowsByPage groups rows by their page number.
 func rowsByPage(rows []vector.Hit) map[int][]vector.Hit {
 	grouped := make(map[int][]vector.Hit)
 	for _, row := range rows {
@@ -18,6 +21,7 @@ func rowsByPage(rows []vector.Hit) map[int][]vector.Hit {
 	return grouped
 }
 
+// joinTexts returns the property field of all rows, each on its own line.
 func joinTexts(rows []vector.Hit, field string) string {
 	var result strings.Builder
 	for _, row := range rows {
@@ -29,6 +33,8 @@ func joinTexts(rows []vector.Hit, field string) string {
 	return result.String()
 }
 
+// sortByStartTime puts parts of a transcript in the order in which they were
+// said. The database returns them in any order.
 func sortByStartTime(rows []vector.Hit) {
 	slices.SortStableFunc(rows, func(a, b vector.Hit) int {
 		first, _ := a.Properties["segment_start_time"].(float64)

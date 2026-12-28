@@ -1,5 +1,7 @@
 package video
 
+// This file turns the sound of a video into text.
+
 import (
 	"context"
 	"fmt"
@@ -14,11 +16,17 @@ import (
 	"github.com/ls1intum/Pyris/internal/llm"
 )
 
+// transcribe returns the transcript of the video at path. All slide numbers are
+// 0, which means that they are not known yet. tempDir takes the pieces of the
+// sound.
+//
+// Pieces without speech are left out. The language is "de" if German has the
+// most segments, otherwise "en".
 func (t *Transcriber) transcribe(ctx context.Context, progress *job.Progress, path, tempDir string) (api.TranscriptionDTO, error) {
 	settings := t.Config.Transcription
 	progress.ReportStage("extracting-audio")
-	// Encode once directly to the MP3 chunks accepted by Whisper. The previous
-	// extract-then-split path encoded the same signal twice.
+	// Whisper accepts only files of a limited size. FFmpeg writes the pieces
+	// directly, so the sound is compressed only once.
 	_, err := job.RunCommandWithin(ctx, settings.ExtractAudioTimeoutSeconds, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
 		"-i", path, "-map", "0:a:0", "-vn", "-c:a", "libmp3lame", "-b:a", "64k", "-ar", "16000", "-ac", "1",
 		"-f", "segment", "-segment_time", strconv.Itoa(settings.ChunkDurationSeconds), "-reset_timestamps", "1",
@@ -37,6 +45,8 @@ func (t *Transcriber) transcribe(ctx context.Context, progress *job.Progress, pa
 	}
 	results, err := job.Parallel(ctx, len(chunks), settings.WhisperMaxWorkers,
 		func(ctx context.Context, i int) (transcribedChunk, error) {
+			// A piece can be a little longer or shorter than requested. The
+			// times of the next pieces depend on the real length.
 			output, err := job.RunCommandWithin(ctx, settings.ExtractAudioTimeoutSeconds, "ffprobe", "-v", "error",
 				"-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", chunks[i])
 			if err != nil {

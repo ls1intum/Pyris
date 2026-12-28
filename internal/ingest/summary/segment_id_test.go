@@ -1,11 +1,16 @@
 package summary
 
+// This file tests [segmentID].
+
 import (
 	"testing"
 
 	"github.com/ls1intum/Pyris/internal/ingest/courseindex"
 )
 
+// TestSegmentUUIDPythonCompatibility compares the IDs with those of the Python
+// service. With other IDs, the old summaries would have to be deleted
+// separately.
 func TestSegmentUUIDPythonCompatibility(t *testing.T) {
 	// weaviate.util.generate_uuid5 with the original ordered identity fields.
 	cases := map[string]string{

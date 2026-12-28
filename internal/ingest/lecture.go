@@ -1,5 +1,7 @@
 package ingest
 
+// This file runs a job for a lecture unit.
+
 import (
 	"context"
 	"fmt"
@@ -17,15 +19,22 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// lecturePlan collects the results of the steps.
 type lecturePlan struct {
-	owner      courseindex.Owner
-	runID      string
+	owner courseindex.Owner
+	// runID is new for every job. All rows that it writes contain it.
+	runID string
+	// previous is the record of the unit when the job has started, or empty. It
+	// shows which names were changed since then.
 	previous   vector.Hit
 	slides     slides.Plan
 	transcript transcript.Plan
 	summary    summary.Plan
 }
 
+// IngestLecture writes a lecture unit, see the package documentation for the
+// steps. It returns the fields of the last callback: the usage of the models,
+// which is also valid with an error, and the printed slide numbers.
 func (s *Service) IngestLecture(ctx context.Context, request api.IngestionPipelineExecutionDto, reporter callback.Reporter) (fields callback.Fields, err error) {
 	ctx = vector.WithRetryBudget(ctx)
 	progress := &job.Progress{Reporter: reporter}
@@ -72,6 +81,8 @@ func (s *Service) IngestLecture(ctx context.Context, request api.IngestionPipeli
 	return fields, nil
 }
 
+// readStoredUnit returns the record of a unit, or an empty row if there is
+// none. It waits for an operation that is changing it.
 func (s *Service) readStoredUnit(ctx context.Context, owner courseindex.Owner) (vector.Hit, error) {
 	release, err := s.locks.acquire(ctx, owner)
 	if err != nil {
@@ -85,6 +96,7 @@ func (s *Service) readStoredUnit(ctx context.Context, owner courseindex.Owner) (
 	return rows[0], err
 }
 
+// LectureExists reports whether a unit has a record.
 func (s *Service) LectureExists(ctx context.Context, baseURL string, courseID, lectureID, unitID int) (bool, error) {
 	if err := s.db.EnsureSchema(ctx); err != nil {
 		return false, err

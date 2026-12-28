@@ -1,15 +1,22 @@
 package slides
 
+// This file cuts the text of a slide into chunks.
+
 import (
 	"strings"
 	"unicode/utf8"
 )
 
+// slideSeparators are the places where a text is cut, the best first: a
+// paragraph, a line, a word, and any character.
 var slideSeparators = []string{"\n\n", "\n", " ", ""}
 
-// splitText matches LangChain's RecursiveCharacterTextSplitter with separators
-// kept at the start of the next piece, overlap measured in Unicode code points,
-// and surrounding whitespace removed from emitted chunks.
+// splitText cuts text into chunks of at most size characters. Two chunks share
+// up to overlap characters, so that a sentence at the border is found.
+//
+// The result is the same as that of the RecursiveCharacterTextSplitter of
+// LangChain, which created the rows of the Python service. The separators stay
+// at the beginning of the next piece, and surrounding space is removed.
 func splitText(text string, size, overlap int, separators []string) []string {
 	var separator string
 	var finer []string
@@ -39,6 +46,8 @@ func splitText(text string, size, overlap int, separators []string) []string {
 	return append(chunks, mergePieces(fitting, size, overlap)...)
 }
 
+// splitBefore cuts text before every separator, so nothing is lost. An empty
+// separator cuts between all characters.
 func splitBefore(text, separator string) []string {
 	if separator == "" {
 		return strings.Split(text, "")
@@ -63,6 +72,9 @@ func splitBefore(text, separator string) []string {
 	return pieces
 }
 
+// mergePieces joins small pieces to chunks that are as large as allowed. Each
+// chunk begins with the last pieces of the one before, up to overlap
+// characters.
 func mergePieces(pieces []string, size, overlap int) []string {
 	var result []string
 	total, start := 0, 0
@@ -80,6 +92,7 @@ func mergePieces(pieces []string, size, overlap int) []string {
 	return appendChunk(result, pieces[start:])
 }
 
+// appendChunk joins the pieces and appends the text, unless it is empty.
 func appendChunk(chunks, pieces []string) []string {
 	if text := strings.TrimSpace(strings.Join(pieces, "")); text != "" {
 		return append(chunks, text)

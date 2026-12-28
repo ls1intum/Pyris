@@ -1,5 +1,7 @@
 package slides
 
+// This file tests MuPDF with small PDFs.
+
 import (
 	"bytes"
 	"encoding/base64"
@@ -11,8 +13,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/ingest/ingesttest"
 )
 
-// Browsers show a PDF with a missing resource or an unknown operator, and
-// instructors do not notice the defect. A file without readable pages fails.
+// TestDefectivePDF makes sure that a PDF with defects keeps its pages. Browsers
+// show such a file, and instructors do not notice the defect. A file without
+// readable pages has to fail.
 func TestDefectivePDF(t *testing.T) {
 	ingesttest.RequireCommand(t, "mutool")
 	path := t.TempDir() + "/test.pdf"
@@ -39,6 +42,8 @@ func TestDefectivePDF(t *testing.T) {
 	}
 }
 
+// TestMuPDFExtractionAndDimensions protects the page texts, including an empty
+// page, and the resolution of the images.
 func TestMuPDFExtractionAndDimensions(t *testing.T) {
 	ingesttest.RequireCommand(t, "mutool")
 	path := t.TempDir() + "/test.pdf"

@@ -1,5 +1,7 @@
 package transcript
 
+// This file prepares the rows of a transcript.
+
 import (
 	"context"
 	"fmt"
@@ -13,6 +15,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// summaryPrompt asks for the summary of a chunk. Its parameters are the name of
+// the lecture and the text.
 const summaryPrompt = `You are an excellent tutor with deep expertise in computer science and practical applications,
 teaching at the university level.
 A snippet of the spoken content of one lecture of the lecture %s will be given to you.
@@ -25,24 +29,38 @@ This is the text you should summarize:
 %s
 `
 
+// transcriptFailed is the code for a failure in this package. Artemis stores
+// it, so it must not change.
 const transcriptFailed = "TRANSCRIPT_INGESTION_FAILED"
 
+// Properties are the properties that [IsComplete] and package summary need.
 var Properties = []string{
 	"page_number", "content_fingerprint", "ingestion_run_id", "segment_text",
 	"segment_start_time", "segment_end_time", "segment_summary", "language",
 }
 
+// Plan is the result of [Preparer.Prepare]. The rows are in the embedded
+// Replacement.
 type Plan struct {
 	courseindex.Replacement
+	// Language is the language that was spoken, or an empty string without a
+	// transcript.
 	Language string
-	Groups   []Group
+	// Groups is empty if the unit has no transcript.
+	Groups []Group
 }
 
+// Group contains everything that was said about one slide.
 type Group struct {
+	// SlideNumber is the printed number, or -1 if the video shows none.
 	SlideNumber int
-	Segments    []api.TranscriptionSegmentDTO
+	// Segments are in the order of the transcript. There can be a gap between
+	// them, because the lecturer can go back to a slide.
+	Segments []api.TranscriptionSegmentDTO
 }
 
+// GroupBySlide groups the segments of a transcript. The groups have the order
+// in which the slides appear first.
 func GroupBySlide(transcript *api.TranscriptionDTO) []Group {
 	if transcript == nil {
 		return nil
@@ -62,12 +80,15 @@ func GroupBySlide(transcript *api.TranscriptionDTO) []Group {
 	return groups
 }
 
+// Preparer prepares the transcript of a unit. It has no state.
 type Preparer struct {
 	Config *config.Config
 	Models job.Models
 	Index  courseindex.Store
 }
 
+// Prepare returns the plan for the transcript in request. runID marks the new
+// rows.
 func (p *Preparer) Prepare(ctx context.Context, progress *job.Progress, owner courseindex.Owner, request api.IngestionPipelineExecutionDto, runID string) (Plan, error) {
 	unit := request.PyrisLectureUnit
 	stored, capped, err := p.Index.Owned(ctx, vector.LectureTranscriptions, owner, vector.Filter{}, p.Index.RowLimit(), Properties...)

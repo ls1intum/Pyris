@@ -1,5 +1,7 @@
 package ingest
 
+// This file writes the record of a unit, which completes a job.
+
 import (
 	"context"
 	"encoding/json"
@@ -17,11 +19,14 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// unitProperties are all properties of a record except the summary.
 var unitProperties = append(slices.Clone(metadataFields),
 	"course_language", "release_date", "slide_visibility", "content_fingerprint",
 	"ingestion_run_id", "expected_chunk_counts", "ingestion_pipeline_version", "quality_score", "quality_flags",
 )
 
+// commitLecture writes the summaries and the record, removes the old ones and
+// checks the whole unit. It holds the lock of the unit.
 func (s *Service) commitLecture(ctx context.Context, progress *job.Progress, unit api.LectureUnitPageDTO, plan lecturePlan) error {
 	release, err := s.locks.acquire(ctx, plan.owner)
 	if err != nil {
@@ -49,6 +54,7 @@ func (s *Service) commitLecture(ctx context.Context, progress *job.Progress, uni
 		return job.Failure(ctx, job.WriteFailed, "Could not prepare the lecture unit record.", err)
 	}
 	unitRow := vector.Object{ID: uuid.NewString(), Properties: properties, Vector: plan.summary.Vector}
+	// Everything new is written before anything old is deleted.
 	replacements := []collectionReplacement{
 		{vector.LectureUnitSegments, plan.summary.Segments},
 		{vector.LectureUnits, courseindex.Replacement{Replaced: true, Prepared: []vector.Object{unitRow}}},
@@ -71,6 +77,9 @@ func (s *Service) commitLecture(ctx context.Context, progress *job.Progress, uni
 	return ctx.Err()
 }
 
+// storedVisibility returns until when slides are hidden. unitRow contains the
+// properties of the unit, or is nil. Records of old versions do not have these
+// dates, so they are read from the slides.
 func (s *Service) storedVisibility(ctx context.Context, owner courseindex.Owner, unitRow map[string]any) (slideVisibility, error) {
 	visibility, err := decodeVisibility(unitRow["slide_visibility"])
 	if err != nil || unitRow["slide_visibility"] != nil {
@@ -97,6 +106,7 @@ func (s *Service) storedVisibility(ctx context.Context, owner courseindex.Owner,
 	return visibility, nil
 }
 
+// setVisibility writes the dates to new rows.
 func setVisibility(objects []vector.Object, visibility slideVisibility) {
 	for _, object := range objects {
 		page, _ := object.Properties["page_number"].(int)
@@ -104,15 +114,21 @@ func setVisibility(objects []vector.Object, visibility slideVisibility) {
 	}
 }
 
+// unitRecordProperties returns the new record of a unit. storedProperties is
+// the present record.
 func unitRecordProperties(unit api.LectureUnitPageDTO, plan lecturePlan, storedProperties map[string]any, visibility slideVisibility) (map[string]any, error) {
 	properties := plan.owner.Properties()
 	updatedMetadata := metadataProperties(unit.CourseName, unit.CourseDescription, unit.LectureName, unit.LectureUnitName, unit.LectureUnitLink, unit.VideoLink)
 	for property := range updatedMetadata {
+		// The name was changed while the job was running. It is newer than the
+		// one in the job.
 		if storedProperties[property] != plan.previous.Properties[property] {
 			updatedMetadata[property] = storedProperties[property]
 		}
 	}
 	maps.Copy(properties, updatedMetadata)
+	// The language that Artemis sends is binding. A German course can have a
+	// lecture in English.
 	courseLanguage := plan.slides.Language
 	if plan.transcript.Language != "" {
 		courseLanguage = plan.transcript.Language

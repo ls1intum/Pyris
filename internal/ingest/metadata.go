@@ -1,5 +1,7 @@
 package ingest
 
+// This file updates the names of a lecture unit.
+
 import (
 	"context"
 
@@ -8,6 +10,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// metadataProperties returns the names and links as they are stored. A missing
+// value is stored as an empty string.
 func metadataProperties(courseName, courseDescription, lectureName, unitName, unitLink, videoLink *string) map[string]any {
 	return map[string]any{
 		"course_name": api.Value(courseName), "course_description": api.Value(courseDescription),
@@ -16,10 +20,14 @@ func metadataProperties(courseName, courseDescription, lectureName, unitName, un
 	}
 }
 
+// metadataFields are the keys of [metadataProperties].
 var metadataFields = []string{
 	"course_name", "course_description", "lecture_name", "lecture_unit_name", "lecture_unit_link", "video_link",
 }
 
+// UpdateMetadata stores new names and links without a new job. No model is
+// needed, because they are not part of a vector. It returns false if the unit
+// is not stored.
 func (s *Service) UpdateMetadata(ctx context.Context, request api.LectureUnitMetadataUpdateDTO) (bool, error) {
 	ctx = vector.WithRetryBudget(ctx)
 	if err := s.db.EnsureSchema(ctx); err != nil {

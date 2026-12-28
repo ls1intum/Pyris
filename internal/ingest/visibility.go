@@ -1,5 +1,7 @@
 package ingest
 
+// This file updates when a unit is released and which slides are hidden.
+
 import (
 	"context"
 	"encoding/json"
@@ -12,8 +14,12 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// slideVisibility contains until when each slide is hidden, by its position in
+// the PDF. Nil means that a slide is visible. It is stored in the record as
+// JSON, because a new PDF needs the dates before its rows exist.
 type slideVisibility map[int]*time.Time
 
+// decodeVisibility reads the stored dates. Nil means that there are none.
 func decodeVisibility(stored any) (slideVisibility, error) {
 	if stored == nil {
 		return make(slideVisibility), nil
@@ -32,6 +38,7 @@ func decodeVisibility(stored any) (slideVisibility, error) {
 	return result, nil
 }
 
+// sameVisibility reports whether both contain the same slides and moments.
 func sameVisibility(first, second slideVisibility) bool {
 	if len(first) != len(second) {
 		return false
@@ -45,6 +52,9 @@ func sameVisibility(first, second slideVisibility) bool {
 	return true
 }
 
+// UpdateVisibility stores the release date and the dates of the slides in
+// request. Other slides keep their dates. It returns false if the unit is not
+// stored.
 func (s *Service) UpdateVisibility(ctx context.Context, request api.LectureUnitVisibilityUpdateDTO) (bool, error) {
 	ctx = vector.WithRetryBudget(ctx)
 	if err := s.db.EnsureSchema(ctx); err != nil {
@@ -89,7 +99,8 @@ func (s *Service) UpdateVisibility(ctx context.Context, request api.LectureUnitV
 	}
 
 	if len(patches) == 0 {
-		// Also clears a deny left by an interrupted visibility update.
+		// An interrupted update can have left the unit hidden. Its release date
+		// is then restored here.
 		for i, unit := range units {
 			if courseindex.SameDate(unit.Properties["release_date"], request.ReleaseDate) && sameVisibility(storedVisibility[i], combined) {
 				continue
@@ -102,8 +113,9 @@ func (s *Service) UpdateVisibility(ctx context.Context, request api.LectureUnitV
 		return true, nil
 	}
 
-	// Keep students out of a partially updated unit if a write fails. A retry
-	// compares the slide rows again and restores the requested release date.
+	// The unit is hidden while its rows change, so students never see a slide
+	// too early. If a write fails, it stays hidden until Artemis sends the
+	// update again.
 	neverReleased := time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC)
 	for _, unit := range units {
 		properties := map[string]any{"release_date": neverReleased, "slide_visibility": string(serialized)}
@@ -124,12 +136,14 @@ func (s *Service) UpdateVisibility(ctx context.Context, request api.LectureUnitV
 	return true, nil
 }
 
+// visibilityPatch is a new date for one row.
 type visibilityPatch struct {
 	collection  string
 	rowID       string
 	hiddenUntil *time.Time
 }
 
+// visibilityPatches returns the rows whose dates differ from changes.
 func (s *Service) visibilityPatches(ctx context.Context, owner courseindex.Owner, changes slideVisibility) ([]visibilityPatch, error) {
 	var patches []visibilityPatch
 	if len(changes) == 0 {
@@ -146,6 +160,7 @@ func (s *Service) visibilityPatches(ctx context.Context, owner courseindex.Owner
 			return nil, err
 		}
 		if capped {
+			// Too many rows for one query. Read them page by page.
 			rows = nil
 			for _, page := range pages {
 				pageRows, err := s.index().AllOwned(ctx, collection, owner, vector.Equal("page_number", page), properties)

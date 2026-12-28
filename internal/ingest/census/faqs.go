@@ -1,5 +1,7 @@
 package census
 
+// This file counts FAQs.
+
 import (
 	"cmp"
 	"context"
@@ -11,6 +13,13 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// FAQs returns the number of rows for every FAQ of an installation, sorted by
+// course and ID.
+//
+// Rows without an address were written before it was stored. Nobody knows their
+// installation, so they are counted separately for everybody who asks. If the
+// rows of an FAQ have different fingerprints, none is returned, and Artemis
+// sends the FAQ again.
 func (r *Reader) FAQs(ctx context.Context, baseURL string) (api.FaqCensusDTO, error) {
 	result := api.FaqCensusDTO{Faqs: []api.FaqCensusEntryDTO{}}
 	ctx = vector.WithRetryBudget(ctx)
@@ -29,6 +38,8 @@ func (r *Reader) FAQs(ctx context.Context, baseURL string) (api.FaqCensusDTO, er
 	}
 	entries := make(map[faqKey]faqEntry)
 	rows := make([]vector.Hit, 0, 100)
+	// countRows checks and counts the collected rows. They are handled in
+	// groups, so that a large collection does not have to fit into memory.
 	countRows := func() error {
 		confirmed, err := r.Index.DB.ConfirmStored(ctx, vector.FAQs, rows, r.Index.Config.LectureIngestion.CensusConfirmConcurrency)
 		if err != nil {

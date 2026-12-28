@@ -1,5 +1,7 @@
 package summary
 
+// This file writes the summaries.
+
 import (
 	"context"
 	"fmt"
@@ -14,6 +16,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// segmentSummaryPrompt asks for the summary of a slide. Its parameters are the
+// names of the lecture and the course, what was said, and the text of the
+// slide.
 const segmentSummaryPrompt = `You are an excellent tutor with deep expertise in computer science and practical applications,
 teaching at the university level.
 A snippet of the spoken content and the content of the matching slide, the professor is talking about, of the lecture %s in the course %s will be given to you.
@@ -30,6 +35,8 @@ This is the content of the slide:
 %s
 `
 
+// unitSummaryPrompt asks for the summary of a unit. Its parameters are the
+// names of the lecture and the course, and the summaries of the slides.
 const unitSummaryPrompt = `You are an excellent tutor with deep expertise in computer science and practical applications,
 teaching at the university level.
 Summaries of the lecture %s in the course %s will be given to you.
@@ -42,24 +49,36 @@ This is summary of the lecture:
 %s
 `
 
+// summaryBilling is the name under which Artemis books the cost.
 const summaryBilling = "IRIS_LECTURE_SUMMARY_PIPELINE"
 
+// Properties are the properties that [IsComplete] needs.
 var Properties = []string{"page_number", "display_page_number", "content_fingerprint", "segment_summary", "hidden_until"}
 
+// Plan is the result of [Preparer.Prepare].
 type Plan struct {
+	// Segments are the summaries of the slides.
 	Segments courseindex.Replacement
-	Text     string
-	Vector   []float32
-	minPage  int
-	maxPage  int
+	// Text is the summary of the unit.
+	Text string
+	// Vector is the vector of Text.
+	Vector []float32
+	// minPage is the first page that needs a summary: 1 for a PDF, otherwise
+	// the smallest printed number in the transcript.
+	minPage int
+	// maxPage is the last page.
+	maxPage int
 }
 
+// Preparer prepares the summaries of a unit. It has no state.
 type Preparer struct {
 	Config *config.Config
 	Models job.Models
 	Index  courseindex.Store
 }
 
+// Prepare returns the summaries for a unit. storedUnit is the row of the unit
+// before this run, or empty if there was none.
 func (p *Preparer) Prepare(ctx context.Context, progress *job.Progress, owner courseindex.Owner, request api.IngestionPipelineExecutionDto, slidePlan slides.Plan, transcriptPlan transcript.Plan, storedUnit vector.Hit) (Plan, error) {
 	plan := Plan{}
 	unit := request.PyrisLectureUnit
@@ -74,9 +93,9 @@ func (p *Preparer) Prepare(ctx context.Context, progress *job.Progress, owner co
 	default:
 		return plan, job.Failure(ctx, "NO_INGESTIBLE_CONTENT", "The lecture unit has neither PDF pages nor transcript segments.", fmt.Errorf("lecture unit %d has no content", owner.UnitID))
 	}
-	// The range includes gaps for transcript-only units, as in the stored
-	// lecture records. A malformed printed number must not expand it beyond
-	// the same row limit that bounds the ingestion audit.
+	// Every number in the range gets a row, even if the video never shows it. A
+	// wrong number could make the range huge. It has to stay below the limit for
+	// reading rows, because the unit could not be checked otherwise.
 	span := uint64(plan.maxPage) - uint64(plan.minPage) + 1
 	if span == 0 || span >= uint64(p.Index.RowLimit()) {
 		return plan, job.Failure(ctx, "PAGE_RANGE_FETCH_CAPPED", "The lecture unit's slide range is too large to verify.", fmt.Errorf("lecture unit %d: page range %d..%d", owner.UnitID, plan.minPage, plan.maxPage))
@@ -96,6 +115,7 @@ func (p *Preparer) Prepare(ctx context.Context, progress *job.Progress, owner co
 			return plan, job.Failure(ctx, job.AuditFailed, "Could not read the indexed lecture unit.", err)
 		}
 		summary, _ := currentUnit.Properties["lecture_unit_summary"].(string)
+		// Older collections have one vector without a name.
 		storedVector := currentUnit.Vectors["default"]
 		if len(storedVector) == 0 {
 			storedVector = currentUnit.Vector
@@ -115,6 +135,8 @@ func (p *Preparer) Prepare(ctx context.Context, progress *job.Progress, owner co
 	pageCount := int(span)
 	summaries, err := job.Parallel(ctx, pageCount, p.Config.LectureIngestion.SegmentSummaryConcurrency,
 		func(ctx context.Context, i int) (string, error) {
+			// The transcript belongs to the printed number and the text to the
+			// position. Without a PDF, there is only the printed number.
 			page := plan.minPage + i
 			displayNumber := page
 			if slidePlan.HasPDF {
@@ -149,8 +171,8 @@ func (p *Preparer) Prepare(ctx context.Context, progress *job.Progress, owner co
 		plan.Segments.Prepared = append(plan.Segments.Prepared, vector.Object{ID: segmentID(owner, page), Properties: properties})
 	}
 	embeddingRole := job.ModelRole(request.Settings, "lecture_unit_segment_summary_pipeline", "embedding")
-	// The Python segment pipeline always resolves this role against the remote
-	// embedding preset. Keep query and stored vector dimensions consistent.
+	// All stored summaries have a vector of the cloud model, and vectors of two
+	// models cannot be compared.
 	embeddingRole.Local = false
 	if err := job.EmbedObjects(ctx, p.Models, nil, "", embeddingRole, plan.Segments.Prepared, "segment_summary"); err != nil {
 		return plan, job.Failure(ctx, job.WriteFailed, "Could not embed the lecture slide summaries.", err)

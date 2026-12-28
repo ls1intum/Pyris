@@ -1,5 +1,7 @@
 package slides
 
+// This file checks whether stored rows can stay.
+
 import (
 	"maps"
 
@@ -7,11 +9,19 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// Properties are the properties that [IsComplete] and the later steps need.
 var Properties = []string{
 	"page_number", "attachment_version", "ingestion_run_id", "display_page_number", "course_language",
 	"page_text_content", "hidden_until",
 }
 
+// IsComplete reports whether rows are all chunks of a PDF, and returns the
+// printed numbers of the pages.
+//
+// The rows must have the version of the attachment and the language, come from
+// one run, have a printed number and cover all pages. If countsKnown is true,
+// the number of chunks of each page must be as in expectedCounts. An unfinished
+// write is found this way, see replaceRows in package ingest.
 func IsComplete(rows []vector.Hit, pageCount, attachmentVersion int, expectedLanguage string, expectedCounts map[int]int, countsKnown bool) (bool, []int) {
 	if len(rows) == 0 || pageCount == 0 {
 		return false, nil

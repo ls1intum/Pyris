@@ -1,5 +1,7 @@
 package slides
 
+// This file reads and draws a PDF with MuPDF.
+
 import (
 	"bytes"
 	"context"
@@ -17,6 +19,7 @@ import (
 	"github.com/ls1intum/Pyris/internal/ingest/job"
 )
 
+// decodePDF writes the PDF from a request to path. data is Base64.
 func decodePDF(path, data string) error {
 	file, err := os.Create(path)
 	if err != nil {
@@ -26,6 +29,8 @@ func decodePDF(path, data string) error {
 	return errors.Join(err, file.Close())
 }
 
+// extractPageTexts returns the text of every page. A page without text has an
+// empty string. A PDF with defects is accepted as long as MuPDF can read it.
 func extractPageTexts(ctx context.Context, path string) ([]string, error) {
 	// The structured formats split a line at every font change, which breaks
 	// words with a ligature. Plain text keeps the line. It ends a page with a
@@ -52,9 +57,10 @@ func extractPageTexts(ctx context.Context, path string) ([]string, error) {
 	return pageTexts, nil
 }
 
-// drawPDF returns the output together with the error if MuPDF skipped a broken
-// part, such as a missing resource, but still drew every page. Common PDF
-// viewers show such files without a warning.
+// runMuPDF runs "mutool draw". It returns the output together with the error if
+// MuPDF has skipped a broken part, such as a missing resource, but still has
+// drawn every page. Common PDF viewers show such files without a warning, so
+// instructors do not notice them. If the output is nil, the PDF cannot be used.
 func runMuPDF(ctx context.Context, arguments ...string) ([]byte, error) {
 	output, err := job.RunCommand(ctx, "mutool", append([]string{"draw", "-q"}, arguments...)...)
 	var exitError *exec.ExitError
@@ -64,6 +70,7 @@ func runMuPDF(ctx context.Context, arguments ...string) ([]byte, error) {
 	return output, err
 }
 
+// renderPage returns a page as a JPEG in Base64. The first page is 1.
 func renderPage(ctx context.Context, path string, page int) (string, error) {
 	// Slides fit into the size limit at 360 dpi. A poster would need gigabytes.
 	pngData, err := runMuPDF(ctx, "-F", "png", "-r", "360", "-w", "10000", "-h", "10000", "-o", "-", path, strconv.Itoa(page))

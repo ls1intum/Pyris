@@ -1,5 +1,11 @@
 package transcript
 
+// This file cuts a long transcript where the topic changes.
+//
+// The method is that of the SemanticChunker of LangChain with a gradient
+// threshold, which the Python service has used: compare neighboring sentences
+// by their vectors, and cut where the distance rises more than usual.
+
 import (
 	"context"
 	"fmt"
@@ -13,13 +19,18 @@ import (
 	"github.com/ls1intum/Pyris/internal/llm"
 )
 
-const segmentSeparator = '\x19' // Python's "\31" separator.
+// segmentSeparator marks the border between two segments. It cannot occur in a
+// transcript, so the border stays visible in the joined text.
+const segmentSeparator = '\x19'
 
+// runeSpan is a range of characters. The end does not belong to it.
 type runeSpan struct {
 	start int
 	end   int
 }
 
+// splitByTopic returns the chunks of a group with their times. Less than 1200
+// characters stay together.
 func (p *Preparer) splitByTopic(ctx context.Context, embeddingRole llm.Role, group Group) ([]api.TranscriptionSegmentDTO, error) {
 	spans := make([]runeSpan, len(group.Segments))
 	var characters []rune
@@ -65,6 +76,8 @@ func (p *Preparer) splitByTopic(ctx context.Context, embeddingRole llm.Role, gro
 	return result, nil
 }
 
+// segmentAt returns the number of the segment that contains the character at
+// offset. For a separator, it is the segment after it.
 func segmentAt(spans []runeSpan, offset int) int {
 	i, _ := slices.BinarySearchFunc(spans, offset, func(span runeSpan, wanted int) int {
 		if span.end <= wanted {
@@ -78,6 +91,9 @@ func segmentAt(spans []runeSpan, offset int) int {
 	return min(i, len(spans)-1)
 }
 
+// sentenceSpans returns the sentences of a text. A sentence ends with a period,
+// a question mark or an exclamation mark that is followed by space. The space
+// belongs to no sentence.
 func sentenceSpans(characters []rune) []runeSpan {
 	start := 0
 	var spans []runeSpan
@@ -95,6 +111,11 @@ func sentenceSpans(characters []rune) []runeSpan {
 	return append(spans, runeSpan{start, len(characters)})
 }
 
+// topicBoundaries returns where chunks end, as the number of the first sentence
+// that does not belong to the chunk. The last value is the number of sentences.
+//
+// A chunk has at least 512 characters, except for the last one and for a text
+// with only two sentences.
 func (p *Preparer) topicBoundaries(ctx context.Context, embeddingRole llm.Role, characters []rune, sentences []runeSpan) ([]int, error) {
 	switch len(sentences) {
 	case 1:
@@ -106,6 +127,8 @@ func (p *Preparer) topicBoundaries(ctx context.Context, embeddingRole llm.Role, 
 	for i, span := range sentences {
 		sentenceTexts[i] = string(characters[span.start:span.end])
 	}
+	// A single sentence says little about the topic, so each one is embedded
+	// with its neighbors.
 	windows := make([]string, len(sentences))
 	for i := range sentences {
 		windows[i] = strings.Join(sentenceTexts[max(0, i-1):min(len(sentenceTexts), i+2)], " ")
@@ -135,6 +158,7 @@ func (p *Preparer) topicBoundaries(ctx context.Context, embeddingRole llm.Role, 
 	}
 	sortedGradients := slices.Clone(gradients)
 	slices.Sort(sortedGradients)
+	// The threshold is the 60th percentile, interpolated between two values.
 	rank := 0.6 * float64(lastIndex)
 	threshold := sortedGradients[int(rank)] + (sortedGradients[int(math.Ceil(rank))]-sortedGradients[int(rank)])*(rank-math.Floor(rank))
 
@@ -150,6 +174,8 @@ func (p *Preparer) topicBoundaries(ctx context.Context, embeddingRole llm.Role, 
 	return append(boundaries, len(sentences)), nil
 }
 
+// cosineSimilarity returns 1 for vectors in the same direction. It returns 0 if
+// they cannot be compared.
 func cosineSimilarity(first, second []float32) float64 {
 	if len(first) != len(second) {
 		return 0

@@ -1,5 +1,7 @@
 package census
 
+// This file counts lecture units.
+
 import (
 	"cmp"
 	"context"
@@ -12,10 +14,15 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// rowLimit is the largest number of rows that one query returns. If it is
+// reached, the result is marked as truncated.
 const rowLimit = 10000
 
+// Reader counts rows. It has no state.
 type Reader struct{ Index courseindex.Store }
 
+// Lectures returns what is stored for every lecture unit of a course, sorted by
+// ID. A unit is included if any collection has rows for it.
 func (r *Reader) Lectures(ctx context.Context, baseURL string, courseID int) (api.IngestionCensusDTO, error) {
 	result := api.IngestionCensusDTO{
 		CourseId: courseID, CurrentPipelineVersion: api.Ptr(slides.PipelineVersion), Units: []api.IngestionCensusUnitDTO{},
@@ -76,8 +83,8 @@ func (r *Reader) Lectures(ctx context.Context, baseURL string, courseID int) (ap
 		properties := []string{"base_url", "lecture_id", "page_number"}
 		if collection == vector.Lectures {
 			properties = append(properties, "ingestion_run_id", "attachment_version", "display_page_number")
-			// A damaged secondary index can miss groups. The unit-row list
-			// still identifies certified units that need exact counts.
+			// A damaged search index can hide a unit from this list. If it has
+			// a record, its rows are counted anyway.
 			for id, entry := range entries {
 				if entry.UnitRowCount > 0 {
 					unitIDs = append(unitIDs, id)
@@ -92,8 +99,9 @@ func (r *Reader) Lectures(ctx context.Context, baseURL string, courseID int) (ap
 				return result, err
 			}
 			if len(rows) == 0 {
-				// A capped legacy filter can match only other Artemis
-				// instances. Report uncertainty without returning their IDs.
+				// In an old collection, all rows up to the limit can belong to
+				// other installations. The result is then uncertain, but the ID
+				// is not returned, because it can be one of theirs.
 				result.Truncated = result.Truncated || limitReached
 				continue
 			}
@@ -124,6 +132,8 @@ func (r *Reader) Lectures(ctx context.Context, baseURL string, courseID int) (ap
 	return result, nil
 }
 
+// propertyRange returns the smallest and the largest value of a property. Both
+// are nil if no row has it.
 func propertyRange(rows []vector.Hit, property string) (*int, *int) {
 	var minimum, maximum *int
 	for _, row := range rows {
@@ -141,6 +151,7 @@ func propertyRange(rows []vector.Hit, property string) (*int, *int) {
 	return minimum, maximum
 }
 
+// countPages adds what is known about the slides of a unit to entry.
 func countPages(entry *api.IngestionCensusUnitDTO, rows []vector.Hit) {
 	entry.ChunkCount = len(rows)
 	entry.ChunkPageMin, entry.ChunkPageMax = propertyRange(rows, "page_number")

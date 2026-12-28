@@ -1,5 +1,7 @@
 package ingesttest
 
+// This file creates PDFs and checks for programs.
+
 import (
 	"bytes"
 	"encoding/base64"
@@ -9,6 +11,8 @@ import (
 	"testing"
 )
 
+// RequireCommand skips the test if a program is not installed. The test stage
+// of the Dockerfile has all of them.
 func RequireCommand(t *testing.T, name string) {
 	t.Helper()
 	if _, err := exec.LookPath(name); err != nil {
@@ -16,6 +20,8 @@ func RequireCommand(t *testing.T, name string) {
 	}
 }
 
+// NewPDF returns a PDF in Base64 with one page for each text. A text is part of
+// the PDF syntax and can contain further operators.
 func NewPDF(pageTexts []string) string {
 	pageCount := len(pageTexts)
 	objects := []string{"<< /Type /Catalog /Pages 2 0 R >>"}

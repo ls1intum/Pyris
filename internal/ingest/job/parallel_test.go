@@ -1,11 +1,15 @@
 package job
 
+// This file tests [Parallel].
+
 import (
 	"context"
 	"fmt"
 	"testing"
 )
 
+// TestParallelCancelsOutstandingWork makes sure that one failed request stops
+// the others, starts no new ones, and that its error is returned.
 func TestParallelCancelsOutstandingWork(t *testing.T) {
 	started := make(chan struct{})
 	canceled := make(chan struct{})

@@ -1,5 +1,7 @@
 package ingest
 
+// This file tests what happens after a failure in the middle of a job.
+
 import (
 	"context"
 	"errors"
@@ -20,8 +22,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
-// A model outage near the end of a run must not repeat the paid slide and
-// transcript work, and the finished unit must not lose its quality record.
+// TestDockerRetryReusesFinishedWork makes sure that a failure of a model near
+// the end does not repeat the paid work for slides and transcript, and that the
+// finished unit does not lose its quality record.
 func TestDockerRetryReusesFinishedWork(t *testing.T) {
 	cfg := dockerConfig(t)
 	ingesttest.RequireCommand(t, "mutool")
@@ -94,8 +97,8 @@ func TestDockerRetryReusesFinishedWork(t *testing.T) {
 	}
 }
 
-// Every attempt here ends between two steps of the replacement. The next one
-// must not take what it finds for a finished unit.
+// TestDockerInterruptedReplacement ends jobs between two steps of the
+// replacement. The next one must not take what it finds for a finished unit.
 func TestDockerInterruptedReplacement(t *testing.T) {
 	cfg := dockerConfig(t)
 	ingesttest.RequireCommand(t, "mutool")
@@ -178,8 +181,8 @@ func TestDockerInterruptedReplacement(t *testing.T) {
 	assertCensus(t, service, owner.BaseURL, owner.CourseID, "v2")
 }
 
-// The process can stop between two write batches. Every slide then has rows, but
-// a slide with many chunks is incomplete.
+// TestDockerInterruptedBatches ends jobs between two batches of one write.
+// Every slide has rows then, but a slide with many chunks is incomplete.
 func TestDockerInterruptedBatches(t *testing.T) {
 	cfg := dockerConfig(t)
 	ingesttest.RequireCommand(t, "mutool")
@@ -248,6 +251,8 @@ func TestDockerInterruptedBatches(t *testing.T) {
 	}
 }
 
+// TestDockerEmptySummaryKeepsTheUnit makes sure that an empty summary does not
+// fail the job, and that the next job writes only the summaries again.
 func TestDockerEmptySummaryKeepsTheUnit(t *testing.T) {
 	cfg := dockerConfig(t)
 	ingesttest.RequireCommand(t, "mutool")

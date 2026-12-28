@@ -1,5 +1,7 @@
 package slides
 
+// This file decides what has to be done and connects the steps.
+
 import (
 	"context"
 	"errors"
@@ -18,20 +20,33 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// noContentText is stored for a slide that has no text and that the model has
+// refused. Every page needs at least one chunk.
 const noContentText = "[This slide has no extractable text and could not be described.]"
 
+// Names that Artemis stores. They must not change.
 const (
+	// slideBilling is the name under which the cost is booked.
 	slideBilling = "IRIS_LECTURE_INGESTION"
-	pageFailed   = "PAGE_INGESTION_FAILED"
+	// pageFailed is the code for a failure with a page.
+	pageFailed = "PAGE_INGESTION_FAILED"
+	// visionFailed is the code for a failure of the vision model.
 	visionFailed = "SLIDE_VISION_FAILED"
 )
 
+// Preparer prepares the slides of a unit. It has no state.
 type Preparer struct {
 	Config *config.Config
 	Models job.Models
 	Index  courseindex.Store
 }
 
+// Prepare returns the plan for the PDF in request.
+//
+// runID marks the new rows. storedUnit contains the properties of the unit
+// before this run, or nil if there was none. The stored rows are kept if they
+// are complete and Artemis does not ask for a new run, and if a new run asked
+// for by Artemis gives a worse result.
 func (p *Preparer) Prepare(ctx context.Context, progress *job.Progress, owner courseindex.Owner, request api.IngestionPipelineExecutionDto, runID string, storedUnit map[string]any) (Plan, error) {
 	unit := request.PyrisLectureUnit
 	storedRows, capped, err := p.Index.Owned(ctx, vector.Lectures, owner, vector.Filter{}, p.Index.RowLimit(), Properties...)
@@ -68,6 +83,7 @@ func (p *Preparer) Prepare(ctx context.Context, progress *job.Progress, owner co
 	plan.Language = p.detectCourseLanguage(unit, pageTexts)
 	expectedCounts, countsKnown := ParseChunkCounts(storedUnit["expected_chunk_counts"])
 	isCurrent, storedNumbers := IsComplete(storedRows, len(pageTexts), api.Value(unit.AttachmentVersion), plan.Language, expectedCounts, countsKnown)
+	// Counts that cannot be read do not prove anything.
 	if storedUnit["expected_chunk_counts"] != nil && !countsKnown {
 		isCurrent = false
 	}
@@ -114,6 +130,7 @@ func (p *Preparer) Prepare(ctx context.Context, progress *job.Progress, owner co
 	}
 	plan.DisplayNumbers = reconcileDisplayNumbers(recognizedNumbers)
 	plan.assess(chunksByPage)
+	// Models do not always give the same result. A better one is not replaced.
 	if storedScore, ok := storedUnit["quality_score"].(float64); force && isCurrent && ok && storedScore > *plan.qualityScore {
 		plan.DisplayNumbers, plan.qualityScore, plan.qualityFlags, plan.ChunkCounts = storedNumbers, nil, nil, nil
 		return plan, nil
@@ -143,6 +160,9 @@ func (p *Preparer) Prepare(ctx context.Context, progress *job.Progress, owner co
 	return plan, nil
 }
 
+// detectCourseLanguage returns the language from the request. If it is missing,
+// the language is detected from the text, and with too little text the default
+// is used.
 func (p *Preparer) detectCourseLanguage(unit api.LectureUnitPageDTO, pageTexts []string) string {
 	if declared := strings.TrimSpace(api.Value(unit.CourseLanguage)); declared != "" {
 		return declared

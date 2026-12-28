@@ -1,5 +1,7 @@
 package job
 
+// This file starts external programs.
+
 import (
 	"bytes"
 	"context"
@@ -12,6 +14,12 @@ import (
 	"github.com/ls1intum/Pyris/internal/callback"
 )
 
+// RunCommand runs a program and returns what it prints. The error contains the
+// end of its error output, without the secret parts of addresses. If the
+// context ends, the program and everything that it has started are killed, and
+// the error is that of the context.
+//
+// With another error, the output is returned as well.
 func RunCommand(ctx context.Context, name string, arguments ...string) ([]byte, error) {
 	command := exec.CommandContext(ctx, name, arguments...)
 	// yt-dlp launches FFmpeg for merging. Cancel both when Artemis revokes
@@ -32,6 +40,7 @@ func RunCommand(ctx context.Context, name string, arguments ...string) ([]byte, 
 	return output, nil
 }
 
+// RunCommandWithin is [RunCommand] with a time limit in seconds.
 func RunCommandWithin(ctx context.Context, seconds int, name string, arguments ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
 	defer cancel()

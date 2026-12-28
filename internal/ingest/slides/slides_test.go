@@ -1,5 +1,7 @@
 package slides
 
+// This file tests the steps that need no model.
+
 import (
 	"reflect"
 	"slices"
@@ -9,6 +11,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/ingest/job"
 )
 
+// TestRecursiveUnicodeSplits protects the same chunks as in the Python service,
+// also for texts in other scripts.
 func TestRecursiveUnicodeSplits(t *testing.T) {
 	// Reference results from LangChain RecursiveCharacterTextSplitter.
 	cases := []struct {
@@ -28,6 +32,9 @@ func TestRecursiveUnicodeSplits(t *testing.T) {
 	}
 }
 
+// TestReconcileDisplayNumbers protects the rules for printed numbers: a misread
+// number, no number, a deck that starts again, and a gap between numbers that
+// do not fit.
 func TestReconcileDisplayNumbers(t *testing.T) {
 	for _, tc := range []struct{ raw, want []int }{
 		{[]int{-1, -1, 1, 2, 6, 4}, []int{-1, -1, 1, 2, 3, 4}},
@@ -41,6 +48,7 @@ func TestReconcileDisplayNumbers(t *testing.T) {
 	}
 }
 
+// TestAssessPages protects the rating and the text of its flags.
 func TestAssessPages(t *testing.T) {
 	score, flags := assessPages(map[int][]string{
 		3: {strings.Repeat("@", 85)},
@@ -53,6 +61,8 @@ func TestAssessPages(t *testing.T) {
 	}
 }
 
+// TestErrorsLeaveOutContent makes sure that errors do not contain slide texts
+// or the token of a video address, because they are logged.
 func TestErrorsLeaveOutContent(t *testing.T) {
 	if _, err := parseSlide(`{"display_page_number":"Secret title","academic_description":"x"}`); err == nil || strings.Contains(err.Error(), "Secret") {
 		t.Errorf("slide number: %v", err)
@@ -64,6 +74,8 @@ func TestErrorsLeaveOutContent(t *testing.T) {
 	}
 }
 
+// TestSlideResponseFallbacks protects the answers that models give in practice:
+// with a Markdown fence, without a number, and with the number as a string.
 func TestSlideResponseFallbacks(t *testing.T) {
 	for _, tc := range []struct {
 		response string

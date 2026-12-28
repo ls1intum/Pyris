@@ -1,5 +1,7 @@
 package summary
 
+// This file decides whether the stored summaries can stay.
+
 import (
 	"slices"
 
@@ -9,6 +11,13 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// canReuseSummary reports whether the stored summaries belong to the content
+// with this fingerprint. No summary can be missing, because Artemis would not
+// repeat a finished unit.
+//
+// Rows without a fingerprint were written before it existed. They are accepted
+// only if no row of the unit has one, because otherwise an unfinished run could
+// have changed the content.
 func canReuseSummary(storedUnit vector.Hit, slidePlan slides.Plan, transcriptPlan transcript.Plan, plan Plan, fingerprint *string) bool {
 	if storedUnit.ID == "" || fingerprint == nil || *fingerprint == "" ||
 		!IsComplete(plan.Segments.Stored, plan, fingerprint, slidePlan.DisplayNumbers) || slices.ContainsFunc(plan.Segments.Stored, hasNoSummary) {
@@ -19,13 +28,12 @@ func canReuseSummary(storedUnit vector.Hit, slidePlan slides.Plan, transcriptPla
 		return *storedFingerprint == *fingerprint
 	}
 
-	// An unstamped unit summary can be adopted only if no source row it
-	// summarized was replaced by a run that did not finish its unit summary.
 	return allWithout(slidePlan.Stored, "ingestion_run_id") &&
 		allWithout(transcriptPlan.Stored, "ingestion_run_id") &&
 		allWithout(plan.Segments.Stored, "content_fingerprint")
 }
 
+// allWithout reports whether no row has the property.
 func allWithout(rows []vector.Hit, field string) bool {
 	for _, row := range rows {
 		if row.Properties[field] != nil {
@@ -35,6 +43,9 @@ func allWithout(rows []vector.Hit, field string) bool {
 	return true
 }
 
+// IsComplete reports whether rows contain one summary for every page of plan. A
+// fingerprint and a printed number have to be right if they are stored. Old
+// rows can be without them.
 func IsComplete(rows []vector.Hit, plan Plan, fingerprint *string, displayNumbers []int) bool {
 	if len(rows) != plan.maxPage-plan.minPage+1 {
 		return false
@@ -49,8 +60,6 @@ func IsComplete(rows []vector.Hit, plan Plan, fingerprint *string, displayNumber
 			return false
 		}
 		if len(displayNumbers) > 0 {
-			// Null numbers occur on pre-display-page segment rows and are
-			// tolerated for legacy adoption. New writes always stamp them.
 			if number, ok := row.Properties["display_page_number"].(int); ok && number != displayNumbers[page-1] {
 				return false
 			}
@@ -60,6 +69,8 @@ func IsComplete(rows []vector.Hit, plan Plan, fingerprint *string, displayNumber
 	return true
 }
 
+// hasNoSummary reports whether the summary is empty. A model can use up its
+// whole output with reasoning.
 func hasNoSummary(row vector.Hit) bool {
 	text, _ := row.Properties["segment_summary"].(string)
 	return text == ""

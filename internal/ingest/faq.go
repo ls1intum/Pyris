@@ -1,5 +1,7 @@
 package ingest
 
+// This file writes, deletes and finds FAQs.
+
 import (
 	"context"
 	"fmt"
@@ -13,8 +15,11 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// faqRowLimit is much larger than the number of rows that one FAQ can have.
 const faqRowLimit = 1000
 
+// IngestFAQ writes an FAQ and removes its older rows. The vector contains the
+// question and the answer.
 func (s *Service) IngestFAQ(ctx context.Context, request api.FaqIngestionPipelineExecutionDto, reporter callback.Reporter) (callback.Fields, error) {
 	ctx = vector.WithRetryBudget(ctx)
 	reporter.Progress(nil)
@@ -68,6 +73,7 @@ func (s *Service) IngestFAQ(ctx context.Context, request api.FaqIngestionPipelin
 	return nil, nil
 }
 
+// DeleteFAQ removes an FAQ. An FAQ that does not exist is no error.
 func (s *Service) DeleteFAQ(ctx context.Context, request api.FaqDeletionExecutionDto, reporter callback.Reporter) (callback.Fields, error) {
 	reporter.Progress(nil)
 	ctx = vector.WithRetryBudget(ctx)
@@ -93,6 +99,12 @@ func (s *Service) DeleteFAQ(ctx context.Context, request api.FaqDeletionExecutio
 	return nil, nil
 }
 
+// purgeFAQ deletes the rows of an FAQ except the one with keepID, which can be
+// empty.
+//
+// Rows without an address are deleted as well. They were written before it was
+// stored, so they can belong to any installation. Artemis sends its FAQs again
+// if they are missing in the census.
 func (s *Service) purgeFAQ(ctx context.Context, owner courseindex.Owner, keepID string) error {
 	hasExactURLs := s.db.HasExactFAQBaseURLs()
 	if hasExactURLs {
@@ -119,6 +131,8 @@ func (s *Service) purgeFAQ(ctx context.Context, owner courseindex.Owner, keepID 
 			continue
 		}
 		baseURL, _ := row.Properties["base_url"].(string)
+		// An old collection cannot compare addresses exactly. The rows are
+		// compared here instead of in the filter above.
 		if baseURL == "" || (!hasExactURLs && baseURL == owner.BaseURL) {
 			stale = append(stale, row.ID)
 		}
@@ -130,6 +144,7 @@ func (s *Service) purgeFAQ(ctx context.Context, owner courseindex.Owner, keepID 
 	return err
 }
 
+// FAQExists reports whether an FAQ is stored.
 func (s *Service) FAQExists(ctx context.Context, baseURL string, courseID, faqID int) (bool, error) {
 	if err := s.db.EnsureSchema(ctx); err != nil {
 		return false, err

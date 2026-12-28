@@ -1,5 +1,7 @@
 package ingest
 
+// This file tests FAQs with a real database.
+
 import (
 	"context"
 	"errors"
@@ -15,6 +17,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// TestDockerFAQIsolation protects the replacement of an FAQ: a failure keeps
+// the old rows, a success removes them together with rows without an address,
+// and the same ID in another installation is not touched.
 func TestDockerFAQIsolation(t *testing.T) {
 	cfg := dockerConfig(t)
 	db := vector.New(cfg.Weaviate, nil)
@@ -99,6 +104,8 @@ func TestDockerFAQIsolation(t *testing.T) {
 	}
 }
 
+// TestDockerFAQDeletionWaitsForEarlierIngestion makes sure that a deleted FAQ
+// does not come back because an older request was still waiting for the model.
 func TestDockerFAQDeletionWaitsForEarlierIngestion(t *testing.T) {
 	cfg := dockerConfig(t)
 	db := vector.New(cfg.Weaviate, nil)

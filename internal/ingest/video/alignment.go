@@ -1,5 +1,7 @@
 package video
 
+// This file finds out which slide is shown while something is said.
+
 import (
 	"context"
 	"encoding/base64"
@@ -13,8 +15,19 @@ import (
 	"github.com/ls1intum/Pyris/internal/llm"
 )
 
+// digitsPattern finds a number in an answer.
 var digitsPattern = regexp.MustCompile(`\d+`)
 
+// alignToSlides returns a copy of segments with slide numbers. A segment
+// without a visible number gets -1.
+//
+// Asking a model for every segment would be slow and expensive. It reads one
+// frame in 50 first. If two neighboring results are equal, everything between
+// them has the same number. Otherwise, the frame in the middle is read, and
+// both halves are treated the same way.
+//
+// A frame that cannot be read is no error. The segment gets the number of the
+// one before.
 func (t *Transcriber) alignToSlides(ctx context.Context, progress *job.Progress, settings api.PipelineExecutionSettingsDTO, path string, segments []api.TranscriptionSegmentDTO) ([]api.TranscriptionSegmentDTO, error) {
 	aligned := slices.Clone(segments)
 	if aligned == nil {
@@ -25,6 +38,7 @@ func (t *Transcriber) alignToSlides(ctx context.Context, progress *job.Progress,
 		return aligned, nil
 	}
 
+	// 0 means that the number is not known yet, -1 that the frame shows none.
 	slideNumbers := make([]int, len(aligned))
 	isChecked := make([]bool, len(aligned))
 	checkedCount := 0
@@ -42,7 +56,10 @@ func (t *Transcriber) alignToSlides(ctx context.Context, progress *job.Progress,
 		if i+1 < len(aligned) {
 			end = aligned[i+1].StartTime
 		}
+		// The first moment of a segment can show the change between two slides.
 		timestamp := max(0, start+0.2*max(0, end-start))
+		// The model sees the lower half of the frame, where the number usually
+		// is.
 		image, err := job.RunCommandWithin(ctx, t.Config.Transcription.ExtractAudioTimeoutSeconds, "ffmpeg", "-nostdin",
 			"-hide_banner", "-loglevel", "error", "-ss", strconv.FormatFloat(timestamp, 'f', 6, 64),
 			"-i", path, "-frames:v", "1", "-vf", "crop=iw:ih/2:0:ih/2", "-q:v", "2", "-f", "image2pipe", "-vcodec", "mjpeg", "-")
@@ -82,6 +99,8 @@ func (t *Transcriber) alignToSlides(ctx context.Context, progress *job.Progress,
 		if right-left <= 1 {
 			return nil
 		}
+		// Two frames without a number prove nothing about the frames between
+		// them.
 		if slideNumbers[left] > 0 && slideNumbers[left] == slideNumbers[right] {
 			for i := left + 1; i < right; i++ {
 				if !isChecked[i] {
@@ -120,6 +139,8 @@ func (t *Transcriber) alignToSlides(ctx context.Context, progress *job.Progress,
 	return aligned, ctx.Err()
 }
 
+// parseSlideNumber returns the number in an answer, -1 if the model sees none,
+// and 0 if the answer cannot be understood.
 func parseSlideNumber(answer string) int {
 	cleaned := strings.ToLower(strings.TrimSpace(answer))
 	if strings.Contains(cleaned, "null") || strings.Contains(cleaned, "unknown") || strings.HasPrefix(cleaned, "-") {
@@ -135,6 +156,7 @@ func parseSlideNumber(answer string) int {
 	return number
 }
 
+// slideNumberPrompt asks for the number in a frame.
 const slideNumberPrompt = "You are an AI that reads slide numbers from images of presentation slides. " +
 	"Respond only with the slide number as an integer, or 'null' if no slide number is visible. " +
 	"If the image does not look like a presentation slide, respond with 'null'."

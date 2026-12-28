@@ -1,5 +1,8 @@
 package ingest
 
+// This file replaces rows so that a crash never leaves something that looks
+// finished.
+
 import (
 	"context"
 
@@ -10,14 +13,17 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// collectionReplacement is a replacement in one collection.
 type collectionReplacement struct {
 	collection string
 	rows       courseindex.Replacement
 }
 
-// storeSource replaces or removes the pages or the transcript before the next
-// step starts. They cost most of the model calls of a run, and the next
-// attempt reuses them if a later step fails.
+// storeSource replaces or removes the slides or the transcript before the next
+// step starts. They cost most of the model calls of a job, and the next job
+// uses them if a later step fails.
+//
+// slidePlan is nil for a transcript.
 func (s *Service) storeSource(ctx context.Context, owner courseindex.Owner, collection string, rows courseindex.Replacement, slidePlan *slides.Plan) error {
 	if !rows.Replaced {
 		return ctx.Err()
@@ -61,9 +67,13 @@ func (s *Service) storeSource(ctx context.Context, owner courseindex.Owner, coll
 	return ctx.Err()
 }
 
-// replaceRows keeps one row marked as unfinished until all rows are verified.
-// Neither this service nor the Python service then takes an interrupted write
-// for the complete pages or the complete transcript.
+// replaceRows writes new rows and removes the old ones. The first row is marked
+// as unfinished until all others are written and checked. Neither this service
+// nor the Python service takes an interrupted write for the complete slides or
+// the complete transcript.
+//
+// A slide is marked by a missing printed number, a transcript by a fingerprint
+// that never fits.
 func (s *Service) replaceRows(ctx context.Context, owner courseindex.Owner, replacement collectionReplacement) error {
 	objects := replacement.rows.Prepared
 	if len(objects) == 0 {
@@ -90,9 +100,12 @@ func (s *Service) replaceRows(ctx context.Context, owner courseindex.Owner, repl
 	return nil
 }
 
-// outdateSummaries marks the stored summaries before their source changes. A
-// retry and Artemis then see that the unit is not finished, even if the source
-// is complete and the fingerprint of the request is the same.
+// markSummariesOutdated removes the fingerprint of the record before the slides
+// or the transcript change. The next job and Artemis then see that the unit is
+// not finished, even if the source is complete and the fingerprint of the
+// request is the same.
+//
+// sourceRemoved is true if the source is not replaced but deleted.
 func (s *Service) markSummariesOutdated(ctx context.Context, owner courseindex.Owner, units []vector.Hit, sourceRemoved bool) error {
 	for _, unit := range units {
 		if err := s.db.Patch(ctx, vector.LectureUnits, unit.ID, map[string]any{"content_fingerprint": nil}); err != nil {
@@ -117,8 +130,8 @@ func (s *Service) markSummariesOutdated(ctx context.Context, owner courseindex.O
 	return s.index().Purge(ctx, vector.LectureUnitSegments, owner, withFingerprint)
 }
 
-// write makes every prepared row readable in the object store and searchable
-// in the index before the caller removes an earlier one.
+// writeVerified writes the new rows. When it returns, they can be read by their
+// ID and found by a search, so the old ones can be removed.
 func (s *Service) writeVerified(ctx context.Context, owner courseindex.Owner, replacement collectionReplacement) error {
 	if len(replacement.rows.Prepared) == 0 {
 		return nil
@@ -132,6 +145,7 @@ func (s *Service) writeVerified(ctx context.Context, owner courseindex.Owner, re
 	return nil
 }
 
+// removeReplaced deletes all rows that are not part of the replacement.
 func (s *Service) removeReplaced(ctx context.Context, owner courseindex.Owner, replacement collectionReplacement) error {
 	if !replacement.rows.Replaced {
 		return nil

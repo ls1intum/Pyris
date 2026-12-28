@@ -1,5 +1,7 @@
 package ingest
 
+// This file checks a unit after it was written.
+
 import (
 	"context"
 	"errors"
@@ -14,6 +16,11 @@ import (
 	"github.com/ls1intum/Pyris/internal/vector"
 )
 
+// auditLecture reads all rows of a unit and returns an error if they are not
+// exactly what plan contains. unitRowID is the ID of the new record.
+//
+// The writes were already checked one by one. This check finds what is left
+// over, for example rows that the deletion has missed.
 func (s *Service) auditLecture(ctx context.Context, unit api.LectureUnitPageDTO, plan lecturePlan, unitRowID string) error {
 	pages, err := s.readAuditedPages(ctx, plan)
 	if err != nil {
@@ -38,8 +45,8 @@ func (s *Service) auditLecture(ctx context.Context, unit api.LectureUnitPageDTO,
 		return err
 	}
 	if plan.transcript.Replaced {
-		// Indexed values were checked before the sweep. Check it kept every
-		// prepared row and left no stale siblings.
+		// The values were checked before the old rows were deleted. It is enough
+		// that exactly the new rows are left.
 		if !containExactly(transcripts, plan.transcript.Prepared) {
 			return errors.New("stored transcript does not match the prepared generation")
 		}
@@ -65,14 +72,16 @@ func (s *Service) auditLecture(ctx context.Context, unit api.LectureUnitPageDTO,
 	return nil
 }
 
+// readAuditedPages returns the stored chunks of the slides. If older chunks are
+// still there, it deletes them again, as often as convergence_max_escalations
+// in lecture_ingestion allows, and then returns an error.
 func (s *Service) readAuditedPages(ctx context.Context, plan lecturePlan) ([]vector.Hit, error) {
 	pages, err := s.index().AllOwned(ctx, vector.Lectures, plan.owner, vector.Filter{}, slides.Properties)
 	if err != nil || !plan.slides.Replaced || containExactly(pages, plan.slides.Prepared) {
 		return pages, err
 	}
 	for range s.cfg.LectureIngestion.ConvergenceMaxEscalations {
-		// If stale index rows temporarily evaded the first sweep, remove them
-		// by verified identity while preserving the pages already written.
+		// Another deletion cannot bring back a missing row.
 		if len(pages) < len(plan.slides.Prepared) {
 			break
 		}
@@ -87,6 +96,7 @@ func (s *Service) readAuditedPages(ctx context.Context, plan lecturePlan) ([]vec
 	return nil, errors.New("stored PDF chunks did not converge to the prepared generation")
 }
 
+// containExactly reports whether rows are the objects and nothing else.
 func containExactly(rows []vector.Hit, objects []vector.Object) bool {
 	if len(rows) != len(objects) {
 		return false

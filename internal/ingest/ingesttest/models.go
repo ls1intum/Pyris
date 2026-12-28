@@ -1,5 +1,7 @@
 package ingesttest
 
+// This file replaces the models.
+
 import (
 	"context"
 	"errors"
@@ -10,16 +12,26 @@ import (
 	"github.com/ls1intum/Pyris/internal/llm"
 )
 
+// Models answers like real models and counts the requests. A function that is
+// nil is replaced by a fixed answer.
 type Models struct {
-	OnChat          func(context.Context, llm.ChatRequest) (llm.ChatResult, error)
-	OnEmbed         func([]string) ([][]float32, error)
-	OnTranscribe    func(context.Context, string) (llm.Transcript, error)
-	ChatCalls       atomic.Int64
+	// OnChat answers a request to a language model.
+	OnChat func(context.Context, llm.ChatRequest) (llm.ChatResult, error)
+	// OnEmbed returns the vectors for texts.
+	OnEmbed func([]string) ([][]float32, error)
+	// OnTranscribe returns the transcript of an audio file. Without it, a
+	// request fails.
+	OnTranscribe func(context.Context, string) (llm.Transcript, error)
+	ChatCalls    atomic.Int64
+	// VisionCalls counts the requests that read a slide. They are also part of
+	// ChatCalls.
 	VisionCalls     atomic.Int64
 	EmbedCalls      atomic.Int64
 	TranscribeCalls atomic.Int64
 }
 
+// Chat returns an answer that fits the role: a slide number, the description of
+// a slide, its text, or a summary.
 func (m *Models) Chat(ctx context.Context, request llm.ChatRequest) (llm.ChatResult, error) {
 	m.ChatCalls.Add(1)
 	if request.ResponseFormat != nil {
@@ -40,6 +52,7 @@ func (m *Models) Chat(ctx context.Context, request llm.ChatRequest) (llm.ChatRes
 	}
 }
 
+// Embed returns the same vector for every text.
 func (m *Models) Embed(_ context.Context, _ llm.Role, texts []string, _ bool) ([][]float32, error) {
 	m.EmbedCalls.Add(1)
 	if m.OnEmbed != nil {
@@ -52,6 +65,7 @@ func (m *Models) Embed(_ context.Context, _ llm.Role, texts []string, _ bool) ([
 	return embeddings, nil
 }
 
+// Transcribe calls OnTranscribe.
 func (m *Models) Transcribe(ctx context.Context, path, _, _ string) (llm.Transcript, error) {
 	m.TranscribeCalls.Add(1)
 	if m.OnTranscribe != nil {
