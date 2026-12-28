@@ -66,7 +66,8 @@ type rejectingWriteTransport struct {
 	// dropPage removes the last chunk of a batch without an error.
 	dropPage atomic.Bool
 
-	// Batches with this text are rejected after some are accepted.
+	// class is a text such as the name of a collection. Batches that contain it
+	// are rejected once accept of them have passed. Empty means that none is.
 	class string
 	// accept is the number of batches with the text class that still pass.
 	accept int

@@ -28,16 +28,18 @@
 // # What always holds
 //
 // New rows are written and checked before old rows are deleted. A search never
-// finds an empty unit because of an update.
+// finds an empty unit because its content is replaced. Only a new visibility
+// hides a unit on purpose while its rows change, see
+// [Service.UpdateVisibility].
 //
 // A crash can happen between any two writes. What it leaves behind must never
 // look like a finished unit. This is why the first row of a collection is
 // marked as unfinished until all others are there, see [Service.replaceRows].
 //
 // Only one operation changes the rows of a unit at a time, see [keyedLocks].
-// The slow preparation runs without a lock, so a visibility update does not
-// have to wait for a model. The writing step reads the names and dates again
-// for this reason.
+// The slow preparation of a lecture unit runs without a lock, so a visibility
+// update does not have to wait for a model. The writing step reads the names
+// and dates again for this reason.
 //
 // # Nested packages
 //

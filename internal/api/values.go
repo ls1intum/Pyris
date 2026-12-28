@@ -13,8 +13,7 @@ func Value[T any](value *T) T {
 	return *value
 }
 
-// Ptr returns a pointer to a copy of value. Optional properties need one, and
-// Go has no pointer to a constant.
+// Ptr returns a pointer to a copy of value, as optional properties need it.
 func Ptr[T any](value T) *T { return &value }
 
 // TextOr returns the text, or fallback if the text is missing or empty.

@@ -55,6 +55,9 @@ func sameVisibility(first, second slideVisibility) bool {
 // UpdateVisibility stores the release date and the dates of the slides in
 // request. Other slides keep their dates. It returns false if the unit is not
 // stored.
+//
+// Students do not find the unit while the dates of its slides change. After an
+// error, it can stay hidden until the update is sent again.
 func (s *Service) UpdateVisibility(ctx context.Context, request api.LectureUnitVisibilityUpdateDTO) (bool, error) {
 	ctx = vector.WithRetryBudget(ctx)
 	if err := s.db.EnsureSchema(ctx); err != nil {
