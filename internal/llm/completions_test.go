@@ -1,5 +1,8 @@
 package llm
 
+// This file tests chat requests with the Chat Completions API: parameters,
+// retries, streams and incomplete answers.
+
 import (
 	"encoding/json"
 	"errors"
@@ -9,6 +12,9 @@ import (
 	"testing"
 )
 
+// TestChatCompletionRetryAndUsage protects a complete request: the parameters
+// follow the capabilities of the model, a rate limit is retried, the draft is
+// reset, and the log probabilities do not contain the reasoning.
 func TestChatCompletionRetryAndUsage(t *testing.T) {
 	var attempts, reset atomic.Int32
 	client := newTestClient(t, Model{Type: "openai_chat", SupportsReasoningEffort: true, ReasoningEffortValues: []string{"low", "high"},
@@ -41,6 +47,8 @@ func TestChatCompletionRetryAndUsage(t *testing.T) {
 	}
 }
 
+// TestChatSSEToolCall protects the assembly of a tool call that arrives in
+// parts. The text before the call is withdrawn from the draft.
 func TestChatSSEToolCall(t *testing.T) {
 	var draft string
 	var clears int
@@ -69,6 +77,8 @@ data: [DONE]
 	}
 }
 
+// TestIncompleteToolCallsNeverRun makes sure that no part of a cut or filtered
+// answer is used, and that its tokens are billed anyway.
 func TestIncompleteToolCallsNeverRun(t *testing.T) {
 	for _, tc := range []struct {
 		name, reply       string
@@ -99,8 +109,8 @@ func TestIncompleteToolCallsNeverRun(t *testing.T) {
 	}
 }
 
-// An operator sets sampling values in extra_body for models that must not
-// receive the temperature of a pipeline.
+// TestExtraBodySampling protects the last word of the operator. extra_body sets
+// sampling values for models that must not get the temperature of a pipeline.
 func TestExtraBodySampling(t *testing.T) {
 	temperature := 0.2
 	_, parameters := chatParameters(Model{Type: "openai_chat", ExtraBody: map[string]any{
@@ -111,6 +121,8 @@ func TestExtraBodySampling(t *testing.T) {
 	}
 }
 
+// TestReasoningFieldNames protects both names of the reasoning field and values
+// of another type.
 func TestReasoningFieldNames(t *testing.T) {
 	for _, tc := range []struct{ message, want string }{
 		{`{"reasoning_content":"old"}`, "old"},

@@ -1,5 +1,7 @@
 package vector
 
+// This file creates the collections and completes older ones.
+
 import (
 	"context"
 	"fmt"
@@ -8,13 +10,20 @@ import (
 	"github.com/ls1intum/Pyris/internal/guard"
 )
 
+// schemaSetup is a running call of [Client.EnsureSchema] that other callers can
+// wait for.
 type schemaSetup struct {
+	// done is closed at the end. err may be read only after that.
 	done chan struct{}
 	err  error
 }
 
-// Ensure creates missing collections and adds missing properties to earlier
-// Pyris schemas. Existing indexes, descriptions and object vectors are preserved.
+// EnsureSchema creates missing collections and adds missing properties to
+// existing ones. Rows, vectors and descriptions are not changed.
+//
+// Call it before every use of the database. It is fast once it has succeeded.
+// Parallel callers share one attempt. After a failure, the next call tries
+// again, so Pyris can start before its database.
 func (c *Client) EnsureSchema(ctx context.Context) error {
 	c.schemaMu.Lock()
 	switch {
@@ -48,6 +57,8 @@ func (c *Client) EnsureSchema(ctx context.Context) error {
 	return err
 }
 
+// ensureSchemas does the work of [Client.EnsureSchema]. It returns the existing
+// collections whose rows may need base_url_exact.
 func (c *Client) ensureSchemas(ctx context.Context) ([]string, error) {
 	var current struct{ Classes []collectionSchema }
 	if err := c.request(ctx, http.MethodGet, "/v1/schema", nil, &current); err != nil {
@@ -85,6 +96,9 @@ func (c *Client) ensureSchemas(ctx context.Context) ([]string, error) {
 	return backfill, nil
 }
 
+// createCollection creates a collection and returns its schema. The second
+// result is true if the collection already existed: another Pyris can create it
+// at the same time.
 func (c *Client) createCollection(ctx context.Context, desired collectionSchema) (collectionSchema, bool, error) {
 	desired.VectorConfig = defaultVector
 	var stored collectionSchema
@@ -98,6 +112,8 @@ func (c *Client) createCollection(ctx context.Context, desired collectionSchema)
 	return stored, false, nil
 }
 
+// addMissingProperties adds the properties that stored lacks and updates
+// stored. A property that another Pyris has just added is fine.
 func (c *Client) addMissingProperties(ctx context.Context, stored *collectionSchema, desired collectionSchema) error {
 	changed := false
 	for _, missing := range desired.Properties {
@@ -123,8 +139,9 @@ func (c *Client) addMissingProperties(ctx context.Context, stored *collectionSch
 	return nil
 }
 
-// EnsureFAQs also handles the FAQ collection being removed while Pyris is
-// running. A subsequent Artemis push creates it again.
+// EnsureFAQCollection creates the collection for FAQs even if
+// [Client.EnsureSchema] has already succeeded. If an operator removes the
+// collection while Pyris runs, the next FAQ from Artemis creates it again.
 func (c *Client) EnsureFAQCollection(ctx context.Context) error {
 	var stored collectionSchema
 	err := c.request(ctx, http.MethodGet, "/v1/schema/"+FAQs, nil, &stored)
@@ -141,6 +158,7 @@ func (c *Client) EnsureFAQCollection(ctx context.Context) error {
 	return nil
 }
 
+// HasCollection reports whether a collection exists.
 func (c *Client) HasCollection(ctx context.Context, collection string) (bool, error) {
 	err := c.request(ctx, http.MethodGet, "/v1/schema/"+collection, nil, nil)
 	if hasStatus(err, http.StatusNotFound) {
@@ -149,6 +167,7 @@ func (c *Client) HasCollection(ctx context.Context, collection string) (bool, er
 	return err == nil, err
 }
 
+// rememberSchema stores what later calls need to know about a collection.
 func (c *Client) rememberSchema(schema collectionSchema, exact bool) {
 	c.schemaMu.Lock()
 	defer c.schemaMu.Unlock()
@@ -156,6 +175,7 @@ func (c *Client) rememberSchema(schema collectionSchema, exact bool) {
 	_, c.namedVectors[schema.Class] = schema.VectorConfig["default"]
 }
 
+// findProperty returns the property of a collection with this name.
 func findProperty(schema collectionSchema, name string) (schemaProperty, bool) {
 	for _, candidate := range schema.Properties {
 		if candidate.Name == name {

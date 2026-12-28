@@ -1,11 +1,15 @@
 package llm
 
+// This file tests the translation for Ollama.
+
 import (
 	"io"
 	"net/http"
 	"testing"
 )
 
+// TestOllamaImagesAndTools protects the form of images, the joined system
+// messages and the created ID of a tool call.
 func TestOllamaImagesAndTools(t *testing.T) {
 	client := newTestClient(t, Model{Type: "ollama", LeadingSystemMessageOnly: true, Think: false}, func(w http.ResponseWriter, r *http.Request) {
 		data := requestBody(t, r)

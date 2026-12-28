@@ -1,5 +1,7 @@
 package llm
 
+// This file decides whether and when a failed request is repeated.
+
 import (
 	"context"
 	"errors"
@@ -12,18 +14,26 @@ import (
 	"time"
 )
 
-// transientError is a lost connection or an unusable reply. The transport
-// reports the same loss under many types, some of which it does not export.
+// transientError marks a lost connection or an unusable reply. Go reports a
+// lost connection with many types, and some of them are not exported.
+// cause is the original error.
 type transientError struct{ cause error }
 
+// Error returns the text of the cause.
 func (e transientError) Error() string { return e.cause.Error() }
 
+// Unwrap returns the cause, for example for [errors.Is].
 func (e transientError) Unwrap() error { return e.cause }
 
+// lostConnection returns err as a [transientError].
 func lostConnection(err error) error {
 	return transientError{fmt.Errorf("model provider connection failed: %w", err)}
 }
 
+// retryAfter returns the pause that the provider asks for in its headers, or -1
+// if there is none. It accepts milliseconds, seconds and a date. A longer pause
+// than 30 seconds is returned as 31 seconds, which [providerRequest.retryDelay]
+// refuses.
 func retryAfter(header http.Header) time.Duration {
 	for _, field := range []string{"Retry-After-Ms", "Retry-After"} {
 		raw := header.Get(field)
@@ -48,6 +58,13 @@ func retryAfter(header http.Header) time.Duration {
 	return -1
 }
 
+// retryDelay returns how long to wait before the next attempt, and whether
+// there should be one. attempt starts at zero.
+//
+// Repeated are timeouts, lost connections, rate limits and errors of the
+// server. All other refusals would only be refused again. Without a wish of the
+// provider, the pause doubles with every attempt up to 16 seconds. A random
+// part keeps parallel requests from coming back at the same moment.
 func (r providerRequest) retryDelay(err error, attempt int) (time.Duration, bool) {
 	var status *HTTPError
 	var transient transientError
@@ -59,6 +76,7 @@ func (r providerRequest) retryDelay(err error, attempt int) (time.Duration, bool
 				return 0, false
 			}
 		}
+		// A user does not wait longer than 30 seconds for the next attempt.
 		if status.retryAfter >= 0 && r.pauseStep == 0 {
 			return status.retryAfter, status.retryAfter <= 30*time.Second
 		}

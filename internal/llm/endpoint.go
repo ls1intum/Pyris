@@ -1,11 +1,18 @@
 package llm
 
+// This file builds the addresses of the providers.
+
 import (
 	"net/url"
 	"os"
 	"strings"
 )
 
+// endpoint returns the complete URL for a route such as "chat/completions".
+// Rerankers have a fixed path and ignore the route.
+//
+// The variable OPENAI_BASE_URL replaces the official address for OpenAI models
+// without a base_url.
 func endpoint(model Model, route string) string {
 	switch {
 	case model.Type == "ollama":

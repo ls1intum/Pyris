@@ -1,13 +1,20 @@
 package llm
 
+// This file sorts texts by their relevance to a query.
+
 import (
 	"context"
 	"errors"
 	"time"
 )
 
-// Rerank normalizes Cohere and vLLM scores. Never invent zero relevance when
-// the provider changes its protocol: the calibrated floor would hide hits.
+// Rerank returns at most topN documents with their scores, in the order of the
+// provider, which is best first.
+//
+// A model of the type passthrough_reranker keeps the given order and sends
+// nothing. A reply that does not fit the request is an error. If a missing
+// score became zero, the search would drop good results without anyone
+// noticing.
 func (c *Client) Rerank(ctx context.Context, role Role, query string, documents []string, topN int) ([]RankedDocument, error) {
 	topN = min(len(documents), topN)
 	if topN <= 0 {
@@ -35,8 +42,9 @@ func (c *Client) Rerank(ctx context.Context, role Role, query string, documents 
 	if err != nil {
 		return nil, err
 	}
-	// A failure turns reranking off for all chats for a while, so a short rate
-	// limit is worth another try. A local reranker has no rate limit.
+	// A failure turns reranking off for all chats for a while, see
+	// internal/search. A short rate limit is therefore worth another attempt. A
+	// local reranker has no rate limit.
 	request.attempts, request.timeoutRetries = 1, 0
 	if model.Type == "cohere_azure" {
 		request.attempts = 3
@@ -76,7 +84,11 @@ func (c *Client) Rerank(ctx context.Context, role Role, query string, documents 
 	return ranks, nil
 }
 
+// RankedDocument is one result of [Client.Rerank].
 type RankedDocument struct {
+	// Index is the position in the list of documents.
 	Index int
+	// Score is the relevance. The scale depends on the model, so scores of
+	// different models cannot be compared.
 	Score float64
 }

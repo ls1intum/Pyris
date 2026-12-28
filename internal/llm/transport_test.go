@@ -1,5 +1,8 @@
 package llm
 
+// This file tests failures: refused requests, lost connections, silence, and
+// how often each is repeated.
+
 import (
 	"context"
 	"errors"
@@ -18,8 +21,9 @@ import (
 	"github.com/ls1intum/Pyris/internal/config"
 )
 
-// Only an exhausted output limit is an incomplete answer. Search shows its
-// sources without an answer then, but it must report a provider failure.
+// TestProviderFailureInsideResponse protects the difference between an answer
+// that is too long and a failed provider. The global search shows its sources
+// without an answer in the first case, and reports an error in the second.
 func TestProviderFailureInsideResponse(t *testing.T) {
 	const failed = `{"status":"failed","error":{"code":"server_error","message":"private data"}}`
 	for _, tc := range []struct {
@@ -48,6 +52,9 @@ func TestProviderFailureInsideResponse(t *testing.T) {
 	}
 }
 
+// TestProviderErrorHandling protects that a refusal is not repeated, that a
+// long pause ends the request, that a canceled run stops at once, and that the
+// reply does not appear in the error.
 func TestProviderErrorHandling(t *testing.T) {
 	for _, status := range []int{400, 401, 403, 429, 500} {
 		var attempts atomic.Int32
@@ -73,6 +80,8 @@ func TestProviderErrorHandling(t *testing.T) {
 	}
 }
 
+// TestRejectionNamesTheField makes sure that an operator sees which field the
+// provider refused, but not the prompt.
 func TestRejectionNamesTheField(t *testing.T) {
 	client := newTestClient(t, Model{Type: "openai_chat"}, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
@@ -84,8 +93,9 @@ func TestRejectionNamesTheField(t *testing.T) {
 	}
 }
 
-// Gateways close idle connections and restart. The transport then reports a
-// plain EOF, a reset or an unexported HTTP/2 error.
+// TestLostConnectionIsRetried protects chats against servers that close idle
+// connections or restart. Go reports this as a plain EOF, a reset or an
+// unexported HTTP/2 error.
 func TestLostConnectionIsRetried(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -122,6 +132,9 @@ func TestLostConnectionIsRetried(t *testing.T) {
 	}
 }
 
+// TestStreamLosesConnection protects a streamed answer. It is complete after
+// its finish reason, even if the connection breaks. Before that, the request is
+// repeated.
 func TestStreamLosesConnection(t *testing.T) {
 	const answer = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
 	for _, tc := range []struct {
@@ -154,6 +167,8 @@ func TestStreamLosesConnection(t *testing.T) {
 	}
 }
 
+// TestTimeoutLimitsSilenceOnly makes sure that a slow answer is not cut while
+// it still arrives, and that a silent provider is asked once more.
 func TestTimeoutLimitsSilenceOnly(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var attempts int
@@ -190,6 +205,8 @@ func TestTimeoutLimitsSilenceOnly(t *testing.T) {
 	})
 }
 
+// TestRetryPolicies protects the different rules for rerankers and Whisper,
+// including the length of the pauses.
 func TestRetryPolicies(t *testing.T) {
 	for _, tc := range []struct {
 		kind      string

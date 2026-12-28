@@ -1,11 +1,16 @@
 package llm
 
+// This file tests the computed cost.
+
 import (
 	"encoding/json"
 	"math"
 	"testing"
 )
 
+// TestPricing protects the bill: cached tokens have their own price, a long
+// input raises all prices, a cost in another currency is not taken over, and a
+// missing count gives no total.
 func TestPricing(t *testing.T) {
 	rate := func(v float64) *float64 { return &v }
 	model := Model{InputRate: 2, OutputRate: 5, CachedInputRate: rate(.5), InputRateUSD: rate(2), OutputRateUSD: rate(5), CachedInputRateUSD: rate(.5), CacheWriteRateUSD: rate(3),

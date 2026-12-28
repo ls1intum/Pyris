@@ -1,5 +1,7 @@
 package llm
 
+// This file turns texts into vectors.
+
 import (
 	"context"
 	"errors"
@@ -10,10 +12,17 @@ import (
 	"github.com/tiktoken-go/tokenizer"
 )
 
-// Load the vocabulary only on the cloud path. Custom endpoints (including
-// local embedding servers) expect raw strings and use their own tokenizer.
+// cloudTokenizer loads the vocabulary of the OpenAI embedding models at the
+// first use. Only the cloud path needs it. Other servers expect plain text and
+// have their own tokenizer.
 var cloudTokenizer = sync.OnceValues(func() (tokenizer.Codec, error) { return tokenizer.Get(tokenizer.Cl100kBase) })
 
+// Embed returns one vector for each text, in the same order.
+//
+// Set isQuery for the question of a user. The model entry can then add an
+// instruction, which must not be part of stored texts. texts is not changed.
+//
+// An embedding is only comparable with others of the same model.
 func (c *Client) Embed(ctx context.Context, role Role, texts []string, isQuery bool) ([][]float32, error) {
 	if len(texts) == 0 {
 		return [][]float32{}, nil
@@ -61,6 +70,13 @@ func (c *Client) Embed(ctx context.Context, role Role, texts []string, isQuery b
 	return c.embedInChunks(ctx, model, texts)
 }
 
+// requestEmbeddings sends one request in the OpenAI format. input is a list of
+// texts, a list of token lists, or a single text. count is the number of
+// vectors that must come back.
+//
+// The provider can return the vectors in another order. A missing vector, a
+// second one for the same text or one of another length is an error, because it
+// would silently damage the search index.
 func (c *Client) requestEmbeddings(ctx context.Context, model Model, input any, count int) ([][]float32, error) {
 	request, err := jsonRequest(model, "embeddings", map[string]any{"model": model.Model, "input": input, "encoding_format": "float"})
 	if err != nil {
@@ -91,9 +107,14 @@ func (c *Client) requestEmbeddings(ctx context.Context, model Model, input any, 
 	return vectors, nil
 }
 
-// Match the Python OpenAIEmbeddings length-safe path. A long document is
-// represented by the normalized, token-weighted mean of its chunk vectors.
-// Single chunks keep the provider vector unchanged.
+// embedInChunks handles texts that are longer than the limit of the OpenAI
+// models, 8191 tokens. It splits them, embeds the parts and combines the
+// vectors.
+//
+// The vector of a long text is the mean of its parts, weighted by their number
+// of tokens and scaled to length 1. A short text keeps the vector of the
+// provider unchanged. This is how the Python library did it. Another method
+// would not fit the vectors that are already stored.
 func (c *Client) embedInChunks(ctx context.Context, model Model, texts []string) ([][]float32, error) {
 	codec, err := cloudTokenizer()
 	if err != nil {
@@ -116,6 +137,8 @@ func (c *Client) embedInChunks(ctx context.Context, model Model, texts []string)
 	}
 	var vectors [][]float32
 	for start := 0; start < len(chunks); {
+		// One request may contain 300000 tokens. The number of parts is limited
+		// to 1000.
 		end, tokenCount := start, 0
 		for end < len(chunks) && end-start < 1000 && tokenCount+len(chunks[end]) <= 300000 {
 			tokenCount += len(chunks[end])
@@ -134,6 +157,8 @@ func (c *Client) embedInChunks(ctx context.Context, model Model, texts []string)
 		start, end := offsets[i], offsets[i+1]
 		switch end - start {
 		case 0:
+			// An empty text has no tokens. The provider still has a vector for
+			// it, which is requested once.
 			if empty == nil {
 				batch, err := c.requestEmbeddings(ctx, model, "", 1)
 				if err != nil {

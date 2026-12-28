@@ -1,5 +1,7 @@
 package llm
 
+// This file turns speech into text with Whisper.
+
 import (
 	"bytes"
 	"context"
@@ -19,21 +21,31 @@ import (
 	"github.com/ls1intum/Pyris/internal/telemetry"
 )
 
+// Segment is a piece of speech, usually one or two sentences. Start and End are
+// seconds from the beginning of the audio file.
 type Segment struct {
-	Start        float64 `json:"start"`
-	End          float64 `json:"end"`
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+	// NoSpeechProb is the probability between 0 and 1 that nobody speaks.
+	// Whisper invents text for silence, and this value reveals it.
 	NoSpeechProb float64 `json:"no_speech_prob"`
 	Text         string  `json:"text"`
 }
 
+// Transcript is the result for one audio file.
 type Transcript struct {
+	// Language is the language that Whisper recognized, as a name such as
+	// "english" or as a code.
 	Language string    `json:"language"`
 	Text     string    `json:"text"`
 	Segments []Segment `json:"segments"`
 }
 
-// Transcribe sends one bounded ffmpeg audio chunk. The ingestion pipeline
-// owns splitting the recording and applying offsets across parallel chunks.
+// Transcribe sends one MP3 file to the configured Whisper model. The caller has
+// to split a long recording and to add the start time of each part.
+//
+// language is an ISO 639-1 code, or empty to let Whisper recognize it. prompt
+// can contain words that help with the spelling, and can be empty.
 func (c *Client) Transcribe(ctx context.Context, audioPath, language, prompt string) (Transcript, error) {
 	settings := c.cfg.Transcription
 	model, ok := c.cfg.Models[settings.WhisperModel]
@@ -81,8 +93,9 @@ func (c *Client) Transcribe(ctx context.Context, audioPath, language, prompt str
 		timeout: time.Duration(settings.WhisperRequestTimeoutSeconds) * time.Second, attempts: attempts, timeoutRetries: attempts,
 		pauseStep: 10 * time.Second,
 	}
+	// The quota on Azure is counted per minute and often allows only a few
+	// requests.
 	if model.Type == "azure_whisper" {
-		// Its quota is counted per minute and is often a few requests only.
 		request.pauseStep = 30 * time.Second
 	}
 	start := time.Now()
@@ -98,7 +111,8 @@ func (c *Client) Transcribe(ctx context.Context, audioPath, language, prompt str
 	if err != nil {
 		return Transcript{}, err
 	}
-	// A silent chunk has no segments. Text without segments has no timestamps.
+	// A silent file has no segments and no text. Text without segments is
+	// useless, because a citation needs the time.
 	if transcript.Segments == nil && strings.TrimSpace(transcript.Text) != "" {
 		return Transcript{}, errors.New("Whisper did not return timestamped segments")
 	}

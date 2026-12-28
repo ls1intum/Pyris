@@ -1,5 +1,8 @@
 package llm
 
+// This file runs a chat request from the role to the result, independent of the
+// protocol.
+
 import (
 	"context"
 	"encoding/json"
@@ -12,6 +15,15 @@ import (
 	"github.com/ls1intum/Pyris/internal/telemetry"
 )
 
+// Chat sends one chat request and returns the complete answer.
+//
+// If [ChatRequest.OnDelta] is set, it gets the text while it arrives. Attempts
+// that failed after the provider had counted tokens are billed too, so the
+// result contains the usage of every such attempt, also when Chat returns an
+// error. The caller must report this usage to Artemis in both cases.
+//
+// Chat returns [ErrContentFiltered] if the provider refused the content, and
+// [ErrIncomplete] if the answer stopped at a point where it cannot be used.
 func (c *Client) Chat(ctx context.Context, request ChatRequest) (ChatResult, error) {
 	model, err := c.Resolve(request.Role)
 	if err != nil {
@@ -32,7 +44,8 @@ func (c *Client) Chat(ctx context.Context, request ChatRequest) (ChatResult, err
 	var result ChatResult
 	var usage []Usage
 	err = c.send(ctx, model, outgoing, func(res *http.Response) error {
-		// A provider can ignore stream=true and return the entire response.
+		// A provider can ignore the wish for a stream and send the whole answer
+		// at once.
 		streamed := request.OnDelta != nil && !strings.HasPrefix(res.Header.Get("Content-Type"), "application/json")
 		var response providerAnswer
 		var err error
@@ -78,16 +91,30 @@ func (c *Client) Chat(ctx context.Context, request ChatRequest) (ChatResult, err
 	return result, err
 }
 
+// providerAnswer is the reply of a provider after its protocol has been
+// removed. It is not checked yet, see [providerAnswer.result].
 type providerAnswer struct {
-	text      string
+	// text is the part that the user may see.
+	text string
+	// reasoning is the text that the model wrote for itself, if the provider
+	// returns it.
 	reasoning string
 	calls     []ToolCall
-	finish    string
-	logprobs  []Logprob
-	usage     *providerUsage
-	items     []json.RawMessage
+	// finish is the reason why the model stopped, in the words of the provider.
+	finish   string
+	logprobs []Logprob
+	// usage is nil if the reply had no token counts.
+	usage *providerUsage
+	// items are the raw output items of the Responses API. They contain
+	// encrypted reasoning.
+	items []json.RawMessage
 }
 
+// result checks the answer and turns it into a [ChatResult].
+//
+// A tool call that was cut off must not run. Its arguments could be valid JSON
+// and still be wrong. The answer is then [ErrIncomplete]. A text that was cut
+// off is returned, and FinishReason says so.
 func (answer providerAnswer) result(model Model) (ChatResult, error) {
 	if answer.finish == "content_filter" {
 		return ChatResult{}, ErrContentFiltered

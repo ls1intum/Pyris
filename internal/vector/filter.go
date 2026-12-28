@@ -1,5 +1,7 @@
 package vector
 
+// This file builds filters and reads values.
+
 import (
 	"fmt"
 	"time"
@@ -7,39 +9,50 @@ import (
 	weaviate "github.com/weaviate/weaviate/grpc/generated/protocol/v1"
 )
 
-// Filter describes the predicates accepted by Weaviate for searches and deletes.
+// Filter is a condition for rows. The zero value matches all rows. Combine
+// filters with [And] and [Or].
 type Filter struct {
 	request *weaviate.Filters
 }
 
+// Equal matches rows whose field has this value. A value can be a string, an
+// int, a float64, a bool or a [time.Time].
 func Equal(field string, value any) Filter {
 	return comparison(weaviate.Filters_OPERATOR_EQUAL, field, value)
 }
 
+// ContainsAny matches rows whose field is one of the values.
 func ContainsAny(field string, values []int) Filter {
 	return comparison(weaviate.Filters_OPERATOR_CONTAINS_ANY, field, values)
 }
 
+// ContainsNone matches rows whose field is none of the values.
 func ContainsNone(field string, values []int) Filter {
 	return comparison(weaviate.Filters_OPERATOR_CONTAINS_NONE, field, values)
 }
 
+// LessThanEqual matches rows whose field is at most value.
 func LessThanEqual(field string, value any) Filter {
 	return comparison(weaviate.Filters_OPERATOR_LESS_THAN_EQUAL, field, value)
 }
 
+// GreaterThan matches rows whose field is more than value.
 func GreaterThan(field string, value any) Filter {
 	return comparison(weaviate.Filters_OPERATOR_GREATER_THAN, field, value)
 }
 
+// IDIn matches the rows with these IDs.
 func IDIn(ids []string) Filter {
 	return comparison(weaviate.Filters_OPERATOR_CONTAINS_ANY, "_id", ids)
 }
 
+// IDNotIn matches all rows except those with these IDs.
 func IDNotIn(ids []string) Filter {
 	return comparison(weaviate.Filters_OPERATOR_CONTAINS_NONE, "_id", ids)
 }
 
+// comparison builds the condition for one property. It panics for a type that
+// no property has, because that is a mistake in the program.
 func comparison(operator weaviate.Filters_Operator, property string, value any) Filter {
 	filter := &weaviate.Filters{
 		Operator: operator,
@@ -70,14 +83,18 @@ func comparison(operator weaviate.Filters_Operator, property string, value any) 
 	return Filter{filter}
 }
 
+// And matches rows that match all filters. Empty filters are ignored.
 func And(filters ...Filter) Filter {
 	return joinFilters(weaviate.Filters_OPERATOR_AND, filters)
 }
 
+// Or matches rows that match at least one filter. Empty filters are ignored, so
+// Or without any other filter matches all rows.
 func Or(filters ...Filter) Filter {
 	return joinFilters(weaviate.Filters_OPERATOR_OR, filters)
 }
 
+// joinFilters combines the filters that are not empty.
 func joinFilters(operator weaviate.Filters_Operator, filters []Filter) Filter {
 	predicates := make([]*weaviate.Filters, 0, len(filters))
 	for _, filter := range filters {
@@ -95,6 +112,8 @@ func joinFilters(operator weaviate.Filters_Operator, filters []Filter) Filter {
 	}
 }
 
+// scalarValue returns a stored value as string, int, float64 or bool. A date is
+// returned as its text. The result is nil for a missing value.
 func scalarValue(property *weaviate.Value) any {
 	switch value := property.GetKind().(type) {
 	case *weaviate.Value_TextValue:

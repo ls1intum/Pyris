@@ -1,20 +1,34 @@
 package callback
 
+// This file defines the JSON fields of each pipeline.
+
 import (
 	"maps"
 
 	"github.com/ls1intum/Pyris/internal/llm"
 )
 
+// The names of the pipelines that need special treatment in this package. The
+// name is a part of the callback address and the name of the run in the log.
+// The other pipelines are named only in internal/server.
 const (
-	PipelineIngestion    = "ingestion"
-	PipelineFAQ          = "faqs"
-	PipelineChat         = "chat"
+	// PipelineIngestion is the ingestion and deletion of lecture units.
+	PipelineIngestion = "ingestion"
+	// PipelineFAQ is the ingestion and deletion of FAQs.
+	PipelineFAQ = "faqs"
+	// PipelineChat is the chat with a student.
+	PipelineChat = "chat"
+	// PipelineGlobalSearch is the answer to a global search.
 	PipelineGlobalSearch = "global-search"
 )
 
-// Defaults match the endpoint-specific status DTOs. In particular a null
-// result is not an empty chat answer, and search arrays must not be null.
+// frame returns a complete message with the given fields.
+//
+// It starts with the empty value of every field that Artemis expects from this
+// pipeline. Null and an empty list are not the same there: a missing result is
+// null, but the sources of a search must be a list. Then come the fields that
+// belong to every message, then those that could not be delivered before, and
+// then the new ones.
 func (s *Sender) frame(fields Fields) Fields {
 	frame := Fields{"runState": "RUNNING", "error": nil, "tokens": []llm.Usage{}, "result": nil}
 	switch s.pipeline {

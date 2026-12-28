@@ -1,5 +1,7 @@
 package vector
 
+// This file writes, reads and deletes single rows and lists of rows.
+
 import (
 	"context"
 	"errors"
@@ -12,16 +14,27 @@ import (
 	weaviate "github.com/weaviate/weaviate/grpc/generated/protocol/v1"
 )
 
+// Object is a row in the JSON form of Weaviate.
 type Object struct {
-	Class      string               `json:"class,omitempty"`
-	ID         string               `json:"id"`
-	Properties map[string]any       `json:"properties"`
-	Vector     []float32            `json:"vector,omitempty"`
-	Vectors    map[string][]float32 `json:"vectors,omitempty"`
+	// Class is the name of the collection. The methods of [Client] set it.
+	Class string `json:"class,omitempty"`
+	// ID is a UUID. Writing an existing ID replaces the row.
+	ID         string         `json:"id"`
+	Properties map[string]any `json:"properties"`
+	// Vector is always set by callers. [Client.Write] moves it to Vectors if
+	// the collection has a named vector.
+	Vector  []float32            `json:"vector,omitempty"`
+	Vectors map[string][]float32 `json:"vectors,omitempty"`
 }
 
+// batchSize is the number of rows in one request, for writing and for
+// [Client.Scan].
 const batchSize = 100
 
+// Write inserts or replaces rows. objects is not changed.
+//
+// An error can leave some of the rows written. The caller has to be able to
+// repeat the whole write or to remove the rest.
 func (c *Client) Write(ctx context.Context, collection string, objects []Object) error {
 	c.schemaMu.RLock()
 	hasNamedVector := c.namedVectors[collection]
@@ -45,6 +58,8 @@ func (c *Client) Write(ctx context.Context, collection string, objects []Object)
 	return nil
 }
 
+// writeBatch writes one batch. Weaviate reports the result for each row. Only
+// rows that failed because of an overload are sent again.
 func (c *Client) writeBatch(ctx context.Context, collection string, pending []Object) error {
 	return retry(ctx, func() error {
 		var response []struct {
@@ -99,12 +114,14 @@ func (c *Client) writeBatch(ctx context.Context, collection string, pending []Ob
 	})
 }
 
+// Patch changes single properties of a row and keeps the others and the vector.
 func (c *Client) Patch(ctx context.Context, collection, id string, properties map[string]any) error {
 	return retry(ctx, func() error {
 		return c.request(ctx, http.MethodPatch, objectPath(collection, id), Object{Class: collection, ID: id, Properties: properties}, nil)
 	})
 }
 
+// Get returns a row with its vector.
 func (c *Client) Get(ctx context.Context, collection, id string) (Object, error) {
 	var object Object
 	err := retry(ctx, func() error {
@@ -113,6 +130,8 @@ func (c *Client) Get(ctx context.Context, collection, id string) (Object, error)
 	return object, err
 }
 
+// Exists reports whether a row can really be read. A search can still find a
+// row that is gone, see [Client.ConfirmStored].
 func (c *Client) Exists(ctx context.Context, collection, id string) (bool, error) {
 	err := retry(ctx, func() error {
 		return c.request(ctx, http.MethodHead, objectPath(collection, id), nil, nil)
@@ -123,11 +142,13 @@ func (c *Client) Exists(ctx context.Context, collection, id string) (bool, error
 	return err == nil, err
 }
 
+// objectPath returns the path of a row.
 func objectPath(collection, id string) string {
 	return "/v1/objects/" + url.PathEscape(collection) + "/" + url.PathEscape(id)
 }
 
-// Scan iterates a collection by UUID without an offset or a query result cap.
+// Scan calls visit for every row of a collection and stops at the first error.
+// It follows the IDs of the rows, so it has no upper limit, unlike a search.
 func (c *Client) Scan(ctx context.Context, collection string, properties []string, visit func(Hit) error) error {
 	query := Query{Limit: batchSize, Properties: properties}
 	var after string
@@ -152,7 +173,12 @@ func (c *Client) Scan(ctx context.Context, collection string, properties []strin
 	}
 }
 
-// Confirm drops stale index entries whose objects cannot be read from storage.
+// ConfirmStored returns the rows that can really be read, in the same order.
+//
+// An interrupted write can leave a row that a search returns although it does
+// not exist. Nothing can delete it, and counting it would make a unit look
+// damaged forever. concurrency is the number of rows that are checked at the
+// same time.
 func (c *Client) ConfirmStored(ctx context.Context, collection string, rows []Hit, concurrency int) ([]Hit, error) {
 	if len(rows) == 0 {
 		return rows, nil
@@ -169,6 +195,7 @@ func (c *Client) ConfirmStored(ctx context.Context, collection string, rows []Hi
 			for position := range positions {
 				found, err := guard.Call(ctx, func() (bool, error) { return c.Exists(ctx, collection, rows[position].ID) })
 				if err != nil {
+					// The first failure ends the other checks as well.
 					once.Do(func() {
 						firstError = err
 						cancel()
@@ -204,8 +231,11 @@ send:
 	return confirmed, nil
 }
 
-// Delete removes rows matched by a scoped predicate, checking per-object
-// failures and continuing when Weaviate caps the number deleted in one call.
+// Delete removes all rows that match filter and returns their number. It
+// refuses an empty filter, which would remove everything.
+//
+// Weaviate limits the number of rows that one call deletes, so the call is
+// repeated until nothing is left.
 func (c *Client) Delete(ctx context.Context, collection string, filter Filter) (int, error) {
 	if c.rpcError != nil {
 		return 0, c.rpcError
@@ -234,6 +264,7 @@ func (c *Client) Delete(ctx context.Context, collection string, filter Filter) (
 		if reply.GetMatches() <= reply.GetSuccessful() {
 			return total, nil
 		}
+		// Without progress, the loop would never end.
 		if reply.GetSuccessful() == 0 {
 			return total, fmt.Errorf("%s could not delete %d matching rows", collection, reply.GetMatches())
 		}

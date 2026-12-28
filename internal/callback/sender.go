@@ -1,5 +1,7 @@
 package callback
 
+// This file contains the queue of a run and the streaming of the draft.
+
 import (
 	"context"
 	"errors"
@@ -15,30 +17,57 @@ import (
 	"github.com/ls1intum/Pyris/internal/guard"
 )
 
-// Sender serializes one run's updates. A delayed progress POST must never
-// overtake a later answer, and a slow Artemis must not block reading model
-// tokens. A single worker owns delivery, retry and usage accounting.
+// Sender sends the messages of one run. It is the [Reporter] of the running
+// service. All methods can be called from several goroutines.
+//
+// The fields below cleanDraft belong to the goroutine of
+// [Sender.deliverUntilFinished] and need no lock.
 type Sender struct {
-	ctx               context.Context
-	client            *http.Client
-	runURL            string
-	token             string
-	pipeline          string
-	contentID         *int
-	deliveries        chan delivery
-	stopped           chan struct{}
-	mu                sync.Mutex
-	closed            bool
-	draftTimer        *time.Timer
-	draftStarted      bool
-	draft             strings.Builder
-	cleanDraft        func(string) string
-	stickyFields      Fields
+	// ctx is the context of the run. Nothing is sent after it has ended.
+	ctx    context.Context
+	client *http.Client
+	// runURL is the callback address of the run without the action.
+	runURL string
+	// token authenticates the callbacks.
+	token    string
+	pipeline string
+	// contentID is the ID of the lecture unit or the FAQ, or nil.
+	contentID *int
+	// deliveries is the queue. A pipeline waits when 16 messages are in it.
+	deliveries chan delivery
+	// stopped is closed when the goroutine has ended.
+	stopped chan struct{}
+	// mu protects closed, draftStarted, draft and cleanDraft.
+	mu sync.Mutex
+	// closed is true once the last message is in the queue. Later messages are
+	// refused.
+	closed bool
+	// draftTimer fires when the next draft is due. It is nil if Artemis did not
+	// ask for a draft.
+	draftTimer *time.Timer
+	// draftStarted is true once the timer has been started for the first text.
+	draftStarted bool
+	draft        strings.Builder
+	cleanDraft   func(string) string
+	// stickyFields are part of every message, for example the current stage of
+	// an ingestion.
+	stickyFields Fields
+	// undeliveredFields are the fields of an important message that Artemis did
+	// not get.
 	undeliveredFields Fields
-	deliveredUsages   int
-	retryStep         time.Duration
+	// deliveredUsages is the number of usage records that Artemis already has.
+	deliveredUsages int
+	// retryStep is the unit of the pauses between attempts, one second except
+	// in tests.
+	retryStep time.Duration
 }
 
+// NewSender returns the sender for one run and starts its goroutine. The
+// goroutine ends after [Sender.Finish] or when ctx ends.
+//
+// pipeline is one of the constants of this package or the name of the pipeline
+// in the callback address. contentID is the lecture unit or the FAQ of the run
+// and is nil for all others.
 func NewSender(ctx context.Context, client *http.Client, pipeline string, settings api.PipelineExecutionSettingsDTO, contentID *int) *Sender {
 	path := "pipelines/" + pipeline
 	if pipeline == PipelineIngestion {
@@ -61,14 +90,22 @@ func NewSender(ctx context.Context, client *http.Client, pipeline string, settin
 	return sender
 }
 
+// Update implements [Reporter].
 func (s *Sender) Update(fields Fields) bool {
 	return s.queue(delivery{fields: fields, delivered: make(chan bool, 1)})
 }
 
+// Progress implements [Reporter].
 func (s *Sender) Progress(fields Fields) { s.queue(delivery{fields: fields}) }
 
+// Flush implements [Reporter].
 func (s *Sender) Flush() { s.queue(delivery{isFlush: true, delivered: make(chan bool, 1)}) }
 
+// Finish sends the last message with the result of the pipeline, or with its
+// error, and returns whether Artemis accepted it. Only the first call sends
+// something.
+//
+// An error that is not a [Failure] becomes the text "Fatal error.".
 func (s *Sender) Finish(fields Fields, err error) bool {
 	final := Fields{}
 	maps.Copy(final, fields)
@@ -89,6 +126,8 @@ func (s *Sender) Finish(fields Fields, err error) bool {
 	return s.queue(delivery{fields: final, isTerminal: true, delivered: make(chan bool, 1)})
 }
 
+// queue puts an entry into the queue and waits for its result if the entry asks
+// for it. It returns false if the run is finished or canceled.
 func (s *Sender) queue(update delivery) bool {
 	s.mu.Lock()
 	if s.closed {
@@ -101,6 +140,8 @@ func (s *Sender) queue(update delivery) bool {
 	s.mu.Unlock()
 	select {
 	case s.deliveries <- update:
+	// The goroutine can end between the delivery and this select. The result is
+	// there in that case.
 	case <-s.stopped:
 		return false
 	case <-s.ctx.Done():
@@ -124,6 +165,7 @@ func (s *Sender) queue(update delivery) bool {
 	}
 }
 
+// AppendDraft implements [Reporter].
 func (s *Sender) AppendDraft(text string, clean func(string) string) {
 	if s.draftTimer == nil || text == "" {
 		return
@@ -133,7 +175,7 @@ func (s *Sender) AppendDraft(text string, clean func(string) string) {
 		s.draft.WriteString(text)
 		s.cleanDraft = clean
 		if !s.draftStarted {
-			// Coalesce the first burst of tokens without waiting a full update interval.
+			// Wait a moment for the first words, but not for a whole interval.
 			s.draftStarted = true
 			s.draftTimer.Reset(20 * time.Millisecond)
 		}
@@ -141,12 +183,21 @@ func (s *Sender) AppendDraft(text string, clean func(string) string) {
 	s.mu.Unlock()
 }
 
+// ResetDraft implements [Reporter]. The next draft is empty, so the text
+// disappears for the user as well.
 func (s *Sender) ResetDraft() {
 	s.mu.Lock()
 	s.draft.Reset()
 	s.mu.Unlock()
 }
 
+// deliverUntilFinished is the goroutine of the run. It sends the messages in
+// order and, in between, the draft.
+//
+// A draft is sent every 350 milliseconds if it has changed. It has one attempt
+// and 2 seconds, because the next draft replaces it anyway. After five failures
+// in a row, or if Artemis refuses the run, no more drafts are sent. The run
+// itself continues.
 func (s *Sender) deliverUntilFinished() {
 	defer close(s.stopped)
 	var tick <-chan time.Time
@@ -163,6 +214,7 @@ func (s *Sender) deliverUntilFinished() {
 		case update := <-s.deliveries:
 			ok := true
 			if !update.isFlush {
+				// No draft may follow the answer.
 				if update.fields["final"] == true {
 					tick = nil
 				}
@@ -192,6 +244,8 @@ func (s *Sender) deliverUntilFinished() {
 			}
 			sequence++
 			fields := s.frame(Fields{"partialSeq": sequence, "partialResult": text})
+			// A draft only contains fields with a value. Null would delete what
+			// earlier messages have set.
 			maps.DeleteFunc(fields, func(_ string, value any) bool { return value == nil })
 			status, err := s.post("status", fields, 2*time.Second, nil)
 			if err == nil {
@@ -208,6 +262,7 @@ func (s *Sender) deliverUntilFinished() {
 	}
 }
 
+// SendCommand implements [Reporter].
 func (s *Sender) SendCommand(command Fields) (bool, error) {
 	var reply struct{ Applied bool }
 	_, err := s.post("command", command, 10*time.Second, &reply)

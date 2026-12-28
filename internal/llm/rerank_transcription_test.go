@@ -1,5 +1,7 @@
 package llm
 
+// This file tests rerankers and audio transcription.
+
 import (
 	"io"
 	"net/http"
@@ -9,6 +11,8 @@ import (
 	"testing"
 )
 
+// TestRerankerAndWhisper protects the requests to the three kinds of rerankers
+// and to Whisper, and that both names of the score are understood.
 func TestRerankerAndWhisper(t *testing.T) {
 	for _, kind := range []string{"cohere_azure", "vllm_rerank", "passthrough_reranker"} {
 		client := newTestClient(t, Model{Type: kind, RerankPath: "/rerank", Instruction: "relevance"}, func(w http.ResponseWriter, r *http.Request) {

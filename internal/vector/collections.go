@@ -1,60 +1,102 @@
 package vector
 
+// This file defines the collections and their properties. All of it is stored
+// in existing databases, including the descriptions.
+
 import "encoding/json"
 
+// Names of the collections.
 const (
-	Lectures              = "Lectures"
+	// Lectures contains the text of slides. A slide with much text has several
+	// rows.
+	Lectures = "Lectures"
+	// LectureTranscriptions contains what is said in a video, in pieces with a
+	// start and an end time.
 	LectureTranscriptions = "LectureTranscriptions"
-	LectureUnitSegments   = "LectureUnitSegments"
-	LectureUnits          = "LectureUnits"
-	FAQs                  = "Faqs"
+	// LectureUnitSegments contains one summary for each slide, together with
+	// what was said about it. A video without slides has a single one.
+	LectureUnitSegments = "LectureUnitSegments"
+	// LectureUnits contains one row for each lecture unit with its names, its
+	// visibility and the state of its ingestion.
+	LectureUnits = "LectureUnits"
+	// FAQs contains one row for each FAQ of a course.
+	FAQs = "Faqs"
 )
 
+// schemaProperty is a property of a collection in the JSON form of Weaviate.
 type schemaProperty struct {
-	Name            string   `json:"name"`
-	DataType        []string `json:"dataType"`
-	Description     string   `json:"description,omitempty"`
-	Tokenization    string   `json:"tokenization,omitempty"`
-	IndexSearchable bool     `json:"indexSearchable"`
+	Name string `json:"name"`
+	// DataType has one entry. It is a basic type or the name of another
+	// collection.
+	DataType    []string `json:"dataType"`
+	Description string   `json:"description,omitempty"`
+	// Tokenization is "field" for a text that is matched as a whole. Empty
+	// means that Weaviate splits it into words.
+	Tokenization string `json:"tokenization,omitempty"`
+	// IndexSearchable allows keyword search in the property.
+	IndexSearchable bool `json:"indexSearchable"`
 }
 
+// collectionSchema is a collection in the JSON form of Weaviate.
 type collectionSchema struct {
-	Class        string                     `json:"class"`
-	Description  string                     `json:"description,omitempty"`
-	Properties   []schemaProperty           `json:"properties"`
+	Class       string           `json:"class"`
+	Description string           `json:"description,omitempty"`
+	Properties  []schemaProperty `json:"properties"`
+	// VectorConfig contains the vectors by name. It is empty for old
+	// collections with a vector without a name.
 	VectorConfig map[string]json.RawMessage `json:"vectorConfig,omitempty"`
 }
 
+// property returns a property that can only be used in filters.
 func property(name, dataType, description string) schemaProperty {
 	return schemaProperty{Name: name, DataType: []string{dataType}, Description: description}
 }
 
+// searchableText returns a text property that keyword search can use.
 func searchableText(name, description string) schemaProperty {
 	created := property(name, "text", description)
 	created.IndexSearchable = true
 	return created
 }
 
+// Properties that several collections have.
 var (
-	courseID       = property("course_id", "int", "The ID of the course")
-	lectureID      = property("lecture_id", "int", "The ID of the lecture")
-	unitID         = property("lecture_unit_id", "int", "The ID of the lecture unit")
-	pageNumber     = property("page_number", "int", "The page number of the slide")
-	displayNumber  = property("display_page_number", "int", "Page number displayed on slide (extracted), -1 if not found")
-	courseName     = property("course_name", "text", "The name of the course")
+	// courseID is the ID of the course in Artemis. Together with lectureID,
+	// unitID and the address of the installation it says to whom a row belongs.
+	courseID = property("course_id", "int", "The ID of the course")
+	// lectureID is the ID of the lecture in Artemis.
+	lectureID = property("lecture_id", "int", "The ID of the lecture")
+	// unitID is the ID of the lecture unit in Artemis.
+	unitID = property("lecture_unit_id", "int", "The ID of the lecture unit")
+	// pageNumber is the position of the slide in the file, starting at 1. Rows
+	// of a video contain the printed number instead.
+	pageNumber = property("page_number", "int", "The page number of the slide")
+	// displayNumber is the number that is printed on the slide.
+	displayNumber = property("display_page_number", "int", "Page number displayed on slide (extracted), -1 if not found")
+	// courseName is stored only where a prompt or a result shows it.
+	courseName = property("course_name", "text", "The name of the course")
+	// courseLanguage is an ISO 639-1 code.
 	courseLanguage = property("course_language", "text", "The language of the course")
-	baseURL        = property("base_url", "text", "The base URL of the website where the lecture unit is hosted")
-	exactBaseURL   = schemaProperty{
+	// baseURL is the address of the Artemis installation exactly as it was
+	// sent.
+	baseURL = property("base_url", "text", "The base URL of the website where the lecture unit is hosted")
+	// exactBaseURL is a copy of baseURL that is matched as a whole.
+	exactBaseURL = schemaProperty{
 		Name: "base_url_exact", DataType: []string{"text"}, Tokenization: "field",
 		Description: "The base URL of the Artemis instance, matched exactly",
 	}
+	// faqBaseURL is matched as a whole, so the FAQs need no copy.
 	faqBaseURL = schemaProperty{
 		Name: "base_url", DataType: []string{"text"}, Tokenization: "field",
 		Description: "The base URL of the Artemis instance the FAQ belongs to",
 	}
+	// runID is different for each ingestion. Rows of a complete ingestion all
+	// have the same one.
 	runID = property("ingestion_run_id", "text", "Id of the ingestion run that wrote this row; rows of other runs are swept after a successful write")
 )
 
+// schemas contains all collections. The FAQs must be the last entry,
+// [Client.EnsureFAQCollection] relies on it.
 var schemas = []collectionSchema{
 	{
 		Class: Lectures, Description: exactURLMarker,
@@ -125,10 +167,14 @@ var schemas = []collectionSchema{
 	},
 }
 
+// defaultVector is the vector of a new collection. Weaviate does not compute
+// vectors itself. They are compared by the angle between them.
 var defaultVector = map[string]json.RawMessage{
 	"default": json.RawMessage(`{"vectorizer":{"none":{}},"vectorIndexType":"hnsw","vectorIndexConfig":{"distance":"cosine"}}`),
 }
 
+// hasTokenization reports whether a collection has this property with this
+// tokenization.
 func hasTokenization(schema collectionSchema, name, tokenization string) bool {
 	stored, found := findProperty(schema, name)
 	return found && stored.Tokenization == tokenization

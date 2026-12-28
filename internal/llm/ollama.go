@@ -1,5 +1,7 @@
 package llm
 
+// This file translates chat requests and replies for Ollama.
+
 import (
 	"encoding/json"
 	"io"
@@ -8,6 +10,8 @@ import (
 	"github.com/google/uuid"
 )
 
+// contentParts returns the content of a message as a list of parts. The content
+// of a [Message] can be a text or a list.
 func contentParts(content any) []any {
 	switch value := content.(type) {
 	case string:
@@ -24,6 +28,10 @@ func contentParts(content any) []any {
 	return nil
 }
 
+// ollamaParameters returns the body of an Ollama chat request. Ollama has its
+// own form for images, for tool calls and for the results of tools. messages
+// and format replace the values of request, because the caller has already
+// adapted them to the model.
 func ollamaParameters(model Model, request ChatRequest, messages []Message, format map[string]any) map[string]any {
 	converted := make([]Message, 0, len(messages))
 	for _, message := range messages {
@@ -76,6 +84,11 @@ func ollamaParameters(model Model, request ChatRequest, messages []Message, form
 	return parameters
 }
 
+// readOllama reads a reply, which is one JSON object or, in a stream, one
+// object per line.
+//
+// Ollama does not give IDs to tool calls. The function creates them, because
+// the rest of Pyris connects a result with its call by the ID.
 func readOllama(body io.Reader, request ChatRequest, stream bool) (providerAnswer, error) {
 	decoder := json.NewDecoder(body)
 	var parsed providerAnswer

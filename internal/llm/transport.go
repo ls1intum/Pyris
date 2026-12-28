@@ -1,5 +1,8 @@
 package llm
 
+// This file sends a request over HTTP and repeats it. All kinds of models use
+// it.
+
 import (
 	"bytes"
 	"context"
@@ -16,13 +19,15 @@ import (
 	"github.com/ls1intum/Pyris/internal/watchdog"
 )
 
-// responseBody reports progress so that a long answer does not time out while
-// the provider still sends it.
+// responseBody reports that data arrives. It keeps the timer of
+// [Client.attempt] from ending a long answer that is still being written.
 type responseBody struct {
 	io.ReadCloser
+	// progress is called after each successful read.
 	progress func()
 }
 
+// Read reads from the connection and marks a broken connection as transient.
 func (b responseBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if n > 0 {
@@ -34,21 +39,30 @@ func (b responseBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// providerRequest is a request that is ready to be sent, with the rules for its
+// repetition.
 type providerRequest struct {
+	// route is the part of the address that [endpoint] adds.
 	route     string
 	mediaType string
 	payload   []byte
 	// timeout limits the wait for the next bytes, not the whole answer.
-	timeout  time.Duration
+	timeout time.Duration
+	// attempts is the largest number of attempts, including the first.
 	attempts int
-	// timeoutRetries is lower than attempts: every timeout already blocked the
-	// run for its full length.
+	// timeoutRetries is lower than attempts, because every timeout has already
+	// blocked the run for its full length.
 	timeoutRetries int
-	// pause replaces the usual backoff with this step for each failed attempt.
+	// pauseStep replaces the usual pause. The pause is this step multiplied by
+	// the number of failed attempts. A pause that the provider asks for is
+	// ignored then.
 	pauseStep time.Duration
-	onRetry   func()
+	// onRetry is called before each repetition. It can be nil.
+	onRetry func()
 }
 
+// jsonRequest encodes body and applies the usual rules: five attempts, but only
+// one repetition after a timeout.
 func jsonRequest(model Model, route string, body any) (providerRequest, error) {
 	payload, err := json.Marshal(body)
 	timeout := time.Duration(model.RequestTimeoutSeconds * float64(time.Second))
@@ -58,6 +72,11 @@ func jsonRequest(model Model, route string, body any) (providerRequest, error) {
 	return providerRequest{route: route, mediaType: "application/json", payload: payload, timeout: timeout, attempts: 5, timeoutRetries: 1}, err
 }
 
+// send sends a request until an attempt succeeds, and passes the response to
+// consume. An error of consume counts as a failed attempt, so consume has to
+// start again each time.
+//
+// It returns the last error, or the error of ctx if the run was canceled.
 func (c *Client) send(ctx context.Context, model Model, request providerRequest, consume func(*http.Response) error) error {
 	var timeouts int
 	for attempt := 0; ; attempt++ {
@@ -91,18 +110,24 @@ func (c *Client) send(ctx context.Context, model Model, request providerRequest,
 	}
 }
 
+// attempt makes one attempt and cancels it when nothing has arrived for the
+// timeout of the request. The error is then [context.DeadlineExceeded].
 func (c *Client) attempt(parent context.Context, model Model, request providerRequest, consume func(*http.Response) error) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	silence := time.AfterFunc(request.timeout, func() { cancel(context.DeadlineExceeded) })
 	defer silence.Stop()
 	err := c.exchangeOnce(ctx, model, request, func() { silence.Reset(request.timeout) }, consume)
+	// The transport reports only that it was canceled. The cause says that it
+	// was the timer.
 	if err != nil && parent.Err() == nil && ctx.Err() != nil {
 		return context.Cause(ctx)
 	}
 	return err
 }
 
+// exchangeOnce sends the request and calls consume for a successful response.
+// progress is called while data arrives.
 func (c *Client) exchangeOnce(ctx context.Context, model Model, request providerRequest, progress func(), consume func(*http.Response) error) error {
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint(model, request.route), bytes.NewReader(request.payload))
 	if err != nil {
@@ -116,12 +141,14 @@ func (c *Client) exchangeOnce(ctx context.Context, model Model, request provider
 	} else if model.Type == "ollama" && model.Username != "" && model.Password != "" {
 		httpRequest.SetBasicAuth(model.Username, model.Password)
 	}
+	// The watchdog reacts if this call does not return after its context has
+	// ended.
 	stopWatch := watchdog.WatchModelCall(ctx)
 	defer stopWatch()
 	res, err := c.http.Do(httpRequest)
 	if err != nil {
-		// The URL wrapper can include request parameters. Preserve only its
-		// cause, which carries connection and timeout classification.
+		// The wrapper contains the URL, which can have a key as a parameter.
+		// Only its cause is used.
 		var urlError *url.Error
 		if errors.As(err, &urlError) {
 			err = urlError.Err
@@ -140,6 +167,8 @@ func (c *Client) exchangeOnce(ctx context.Context, model Model, request provider
 	return consume(res)
 }
 
+// postJSON sends a request, decodes the JSON reply into target and records the
+// call without token counts.
 func (c *Client) postJSON(ctx context.Context, model Model, request providerRequest, target any) error {
 	start := time.Now()
 	err := c.send(ctx, model, request, func(res *http.Response) error {

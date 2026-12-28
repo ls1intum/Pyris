@@ -1,5 +1,8 @@
 package vector
 
+// This file repeats operations while the database is overloaded or not
+// reachable.
+
 import (
 	"context"
 	"errors"
@@ -15,16 +18,25 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// ErrRateLimited means that the database was still overloaded after the last
+// attempt. Artemis can try again later.
 var ErrRateLimited = errors.New("Weaviate transient retry budget exhausted")
 
+// retryContextKey is the key of the [retryBudget] in a context.
 type retryContextKey struct{}
 
+// retryBudget is the time that a request may still spend with pauses.
 type retryBudget struct {
+	// mu protects remaining, because the operations of a request can run in
+	// parallel.
 	mu        sync.Mutex
 	remaining time.Duration
 }
 
-// WithRetry shares one backoff budget across the Weaviate operations of a request.
+// WithRetryBudget returns a context in which all operations of this package
+// share 8 seconds for pauses. A request with many operations would otherwise
+// wait again for each one. A context that already has a budget is returned
+// unchanged.
 func WithRetryBudget(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(retryContextKey{}).(*retryBudget); ok {
 		return ctx
@@ -32,6 +44,12 @@ func WithRetryBudget(ctx context.Context) context.Context {
 	return context.WithValue(ctx, retryContextKey{}, &retryBudget{remaining: 8 * time.Second})
 }
 
+// retry calls operation until it succeeds, at most six times. Only errors of an
+// overload are repeated, see [isTransient]. The pauses grow and have a random
+// part.
+//
+// It returns [ErrRateLimited] together with the last error if the attempts or
+// the budget are used up.
 func retry(ctx context.Context, operation func() error) error {
 	ctx = WithRetryBudget(ctx)
 	budget := ctx.Value(retryContextKey{}).(*retryBudget)
@@ -61,6 +79,7 @@ func retry(ctx context.Context, operation func() error) error {
 	}
 }
 
+// take reduces the budget by delay, or returns false if not enough is left.
 func (b *retryBudget) take(delay time.Duration) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -71,10 +90,11 @@ func (b *retryBudget) take(delay time.Duration) bool {
 	return true
 }
 
+// isTransient reports whether another attempt can help.
 func isTransient(err error) bool {
-	// A search that got no answer already blocked a chat for the whole request
-	// timeout. Another attempt would do it again. Writes use HTTP and can take
-	// long while Weaviate builds its index, so they get another chance.
+	// A search that got no answer has already blocked a chat for the whole time
+	// limit. Another attempt would do it again. Writes use HTTP and can take
+	// long while Weaviate builds its index, so they get another chance below.
 	if status.Code(err) == codes.DeadlineExceeded {
 		return false
 	}
@@ -89,6 +109,7 @@ func isTransient(err error) bool {
 	if status.Code(err) == codes.Unavailable {
 		return true
 	}
+	// Weaviate reports many problems only as text.
 	message := strings.ToLower(err.Error())
 	for _, marker := range []string{
 		"read-only", "read only", "resource pressure", "overloaded", "rate limit",

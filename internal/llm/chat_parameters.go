@@ -1,5 +1,9 @@
 package llm
 
+// This file builds the parameters of a chat request for the Chat Completions
+// API and for the Responses API. What a model accepts is part of its
+// configuration.
+
 import (
 	"encoding/json"
 	"maps"
@@ -8,8 +12,12 @@ import (
 	"github.com/ls1intum/Pyris/internal/config"
 )
 
-// OpenAI grants a separate reasoning budget only on some deployments. Each
-// model declares the efforts it accepts. Ties choose the lower cost effort.
+// acceptedEffort returns the reasoning effort to send, or an empty string if
+// the model has no such parameter.
+//
+// requested wins over the effort of the model entry. If the model does not
+// accept the effort, the nearest one is used. At the same distance, the lower
+// one wins, because it costs less.
 func acceptedEffort(model Model, requested string) string {
 	if !model.SupportsReasoningEffort {
 		return ""
@@ -31,6 +39,12 @@ func acceptedEffort(model Model, requested string) string {
 	return best
 }
 
+// withLeadingSystemMessageOnly rewrites a conversation for chat templates that
+// accept one system message at the beginning and nothing else.
+//
+// System messages at the beginning are joined. Later ones become user messages
+// that begin with "[System note]". A conversation without any user message gets
+// one, because these templates refuse it otherwise.
 func withLeadingSystemMessageOnly(messages []Message) []Message {
 	var result []Message
 	leading, hasUser := true, false
@@ -58,8 +72,14 @@ func withLeadingSystemMessageOnly(messages []Message) []Message {
 	return result
 }
 
+// chatParameters returns the route and the JSON body of a chat request.
+//
+// This is the only place that decides what a model gets. Capabilities that the
+// model entry denies are left out or replaced. [Model].ExtraBody is applied
+// last, so an operator can override everything.
 func chatParameters(model Model, request ChatRequest) (string, map[string]any) {
 	messages, format := request.Messages, request.ResponseFormat
+	// A model that cannot enforce a schema gets it as a message.
 	if format["type"] == "json_schema" && !model.SupportsStructuredOutput {
 		schema, _ := format["json_schema"].(map[string]any)
 		data, _ := json.Marshal(schema["schema"])
@@ -77,6 +97,8 @@ func chatParameters(model Model, request ChatRequest) (string, map[string]any) {
 	if request.Temperature != nil && model.SupportsTemperature {
 		parameters["temperature"] = *request.Temperature
 	}
+	// Without the parameter tool_choice, the only way to forbid tools is to
+	// leave them out.
 	if len(request.Tools) > 0 && (request.ToolChoice != "none" || model.SupportsToolChoice) {
 		parameters["tools"] = request.Tools
 		if request.ToolChoice != "" && model.SupportsToolChoice {
@@ -87,6 +109,7 @@ func chatParameters(model Model, request ChatRequest) (string, map[string]any) {
 		parameters["stream"] = true
 	}
 	reasoning := acceptedEffort(model, request.ReasoningEffort)
+	// The two APIs use other names for nearly every parameter.
 	if model.UseResponsesAPI {
 		route = "responses"
 		if model.Type == "azure_chat" {
@@ -115,6 +138,8 @@ func chatParameters(model Model, request ChatRequest) (string, map[string]any) {
 			parameters["text"] = map[string]any{"format": format}
 		}
 		if parameters["tools"] != nil {
+			// The Responses API expects the fields of the function one level
+			// higher.
 			tools := make([]map[string]any, 0, len(request.Tools))
 			for _, tool := range request.Tools {
 				if function, ok := tool["function"].(map[string]any); ok {

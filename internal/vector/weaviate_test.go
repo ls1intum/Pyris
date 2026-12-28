@@ -1,5 +1,8 @@
 package vector
 
+// This file tests the client with a real database. It only runs in Docker, see
+// integration/compose.yml.
+
 import (
 	"errors"
 	"net/http"
@@ -9,6 +12,11 @@ import (
 	"github.com/google/uuid"
 )
 
+// TestDockerWeaviate protects the upgrade of an old database and all operations
+// on a real one. It starts with a collection as an early version created it,
+// and checks that its rows survive, that installations with similar addresses
+// are separated, and that writing, searching, scanning and deleting work with
+// both kinds of vectors.
 func TestDockerWeaviate(t *testing.T) {
 	client := New(testDatabase(t), nil)
 	t.Cleanup(func() { _ = client.Close() })
@@ -137,6 +145,7 @@ func TestDockerWeaviate(t *testing.T) {
 	}
 }
 
+// deleteSchema removes a collection with all its rows.
 func deleteSchema(t *testing.T, client *Client, collection string) {
 	t.Helper()
 	err := client.request(t.Context(), http.MethodDelete, "/v1/schema/"+collection, nil, nil)

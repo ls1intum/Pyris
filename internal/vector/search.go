@@ -1,5 +1,7 @@
 package vector
 
+// This file finds rows.
+
 import (
 	"context"
 	"encoding/binary"
@@ -12,28 +14,47 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// Query describes a search.
 type Query struct {
-	Filter     Filter
-	Limit      int
-	Offset     int
-	Autocut    int
+	Filter Filter
+	// Limit is the largest number of rows. It must be set.
+	Limit int
+	// Offset skips this number of rows at the beginning.
+	Offset int
+	// Autocut ends the result after this number of large drops of the score.
+	// Zero turns it off.
+	Autocut int
+	// Properties are the properties to return.
 	Properties []string
-	Hybrid     *Hybrid
+	// Hybrid sorts the rows by relevance. Without it, all rows that match the
+	// filter are found, in no useful order.
+	Hybrid *Hybrid
 }
 
+// Hybrid combines keyword search with a search by meaning.
 type Hybrid struct {
-	Query      string
-	Vector     []float32
-	Alpha      float64
+	Query string
+	// Vector is the vector of the question. If it is empty, Alpha must be 0.
+	Vector []float32
+	// Alpha is the weight of the vector: 0 means only keywords, 1 means only
+	// the vector.
+	Alpha float64
+	// Properties are the properties for the keyword search.
 	Properties []string
 }
 
+// Hit is a row that was found.
 type Hit struct {
-	ID         string
-	Score      float64
+	ID string
+	// Score is the relevance. It is zero without [Query].Hybrid.
+	Score float64
+	// Properties contains the requested properties. The types are those of
+	// [scalarValue]. A missing value is nil.
 	Properties map[string]any
 }
 
+// Search returns the rows of a collection that match query. It creates the
+// collections first if necessary.
 func (c *Client) Search(ctx context.Context, collection string, query Query) ([]Hit, error) {
 	if err := c.EnsureSchema(ctx); err != nil {
 		return nil, err
@@ -41,6 +62,8 @@ func (c *Client) Search(ctx context.Context, collection string, query Query) ([]
 	return c.search(ctx, collection, query, "")
 }
 
+// search runs a query. after continues a scan behind this ID and is empty for
+// an ordinary search.
 func (c *Client) search(ctx context.Context, collection string, query Query, after string) ([]Hit, error) {
 	if c.rpcError != nil {
 		return nil, c.rpcError
@@ -65,7 +88,8 @@ func (c *Client) search(ctx context.Context, collection string, query Query, aft
 			Properties:    hybrid.Properties,
 			AlphaParam:    &alpha,
 			UseAlphaParam: true,
-			FusionType:    weaviate.Hybrid_FUSION_TYPE_RELATIVE_SCORE,
+			// Both scores are scaled to the same range before they are added.
+			FusionType: weaviate.Hybrid_FUSION_TYPE_RELATIVE_SCORE,
 		}
 		if len(hybrid.Vector) != 0 {
 			encoded := make([]byte, len(hybrid.Vector)*4)
@@ -89,8 +113,8 @@ func (c *Client) search(ctx context.Context, collection string, query Query, aft
 	}
 	err := search()
 	if after == "" && err != nil && strings.Contains(status.Convert(err).Message(), "could not find class "+collection+" in schema") {
-		// If Weaviate was replaced while Pyris kept running, recover the
-		// missing collections so Artemis can upload its data again.
+		// If the database was replaced while Pyris was running, the collections
+		// are created again, so that Artemis can send its data again.
 		c.schemaMu.Lock()
 		c.schemaReady = false
 		c.schemaMu.Unlock()
@@ -123,8 +147,9 @@ func (c *Client) search(ctx context.Context, collection string, query Query, aft
 	return hits, nil
 }
 
-// GroupInts lists distinct values of an integer property. Counts from grouped
-// aggregations are approximate in Weaviate, so callers fetch rows for counting.
+// DistinctInts returns the different values of an integer property, at most
+// limit. Weaviate also counts the rows of each value, but only approximately.
+// The caller has to read the rows for an exact number.
 func (c *Client) DistinctInts(ctx context.Context, collection, property string, filter Filter, limit int) ([]int, error) {
 	if c.rpcError != nil {
 		return nil, c.rpcError
@@ -153,9 +178,9 @@ func (c *Client) DistinctInts(ctx context.Context, collection, property string, 
 		switch value := group.GetGroupedBy().GetValue().(type) {
 		case *weaviate.AggregateReply_Group_GroupedBy_Int:
 			values = append(values, int(value.Int))
+		// Weaviate 1.37.9 can return an integer as a floating-point number
+		// here.
 		case *weaviate.AggregateReply_Group_GroupedBy_Number:
-			// Weaviate 1.37.9's object-store aggregation can return integer
-			// properties in the protobuf's Number arm.
 			values = append(values, int(value.Number))
 		}
 	}

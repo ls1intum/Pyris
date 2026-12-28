@@ -1,5 +1,7 @@
 package llm
 
+// This file reads replies of the Responses API and converts messages for it.
+
 import (
 	"cmp"
 	"encoding/json"
@@ -7,17 +9,28 @@ import (
 	"strings"
 )
 
+// responseOutput is a reply of the Responses API.
 type responseOutput struct {
-	Status     string            `json:"status"`
-	Usage      *providerUsage    `json:"usage"`
+	Status string         `json:"status"`
+	Usage  *providerUsage `json:"usage"`
+	// Output contains messages, tool calls and reasoning in the order in which
+	// the model wrote them. The items stay raw, because they are sent back
+	// unchanged.
 	Output     []json.RawMessage `json:"output"`
 	Incomplete struct {
 		Reason string `json:"reason"`
 	} `json:"incomplete_details"`
+	// Text is the joined text that some servers add. It is only used if Output
+	// has none.
 	Text  string          `json:"output_text"`
 	Error json.RawMessage `json:"error"`
 }
 
+// answer converts a complete reply. fallback is the text that was already
+// streamed. It is used if the final event does not repeat the text.
+//
+// A reply that stopped early is only accepted if its last message was written
+// to the end.
 func (o responseOutput) answer(fallback string) (providerAnswer, error) {
 	parsed := providerAnswer{usage: o.Usage, finish: o.Status, items: o.Output}
 	if o.Incomplete.Reason == "content_filter" {
@@ -76,8 +89,12 @@ func (o responseOutput) answer(fallback string) (providerAnswer, error) {
 	return parsed, nil
 }
 
-// Reasoning items are per-run provider state. They are replayed in their
-// original order exactly once, in place of reconstructing tool calls.
+// responsesInput converts messages to the input of the Responses API.
+//
+// If replay is true, an answer with tool calls is replaced by the items that
+// the provider sent. They contain the encrypted reasoning, which the model
+// needs after the tools have run. Sending the items and the rebuilt tool calls
+// together would be an error.
 func responsesInput(messages []Message, replay bool) []any {
 	var input []any
 	for _, message := range messages {
@@ -104,8 +121,11 @@ func responsesInput(messages []Message, replay bool) []any {
 	return input
 }
 
-// Text alone is sent as a plain string, which the API accepts for every role.
-// It rejects a typed input_text part in an earlier assistant answer.
+// responsesContent converts the content of a message, or returns nil if there
+// is none.
+//
+// Plain text is sent as a string, which the API accepts for every role. It
+// refuses the type input_text in an earlier answer of the assistant.
 func responsesContent(content any) any {
 	var texts []string
 	var typed []any

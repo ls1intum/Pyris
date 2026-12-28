@@ -1,5 +1,7 @@
 package llm
 
+// This file reads an answer that arrives in parts, as server-sent events.
+
 import (
 	"bufio"
 	"bytes"
@@ -11,8 +13,11 @@ import (
 	"strings"
 )
 
-// readEvent consumes a full SSE event, including multiline data. Reading by
-// line avoids the Scanner token limit on large tool arguments and images.
+// readEvent returns the data of the next event. An event can have several data
+// lines. It returns [io.EOF] when the stream has ended.
+//
+// It reads line by line without a limit, because a single event can contain the
+// arguments of a large tool call.
 func readEvent(reader *bufio.Reader) ([]byte, error) {
 	var payload []byte
 	for {
@@ -34,6 +39,13 @@ func readEvent(reader *bufio.Reader) ([]byte, error) {
 	}
 }
 
+// readStream reads a streamed answer and passes the text to
+// [ChatRequest.OnDelta].
+//
+// responses selects the Responses API, where the last event contains the
+// complete reply. In the other API, the parts have to be put together. Text
+// that arrives after the first tool call is dropped, and OnReset withdraws the
+// text before it.
 func readStream(body io.Reader, request ChatRequest, responses bool) (providerAnswer, error) {
 	reader := bufio.NewReader(body)
 	var parsed providerAnswer
@@ -54,9 +66,9 @@ func readStream(body io.Reader, request ChatRequest, responses bool) (providerAn
 	}
 	for {
 		raw, err := readEvent(reader)
+		// After its finish reason, the answer is complete, even if the
+		// connection breaks before the last event.
 		if err != nil || string(raw) == "[DONE]" {
-			// After its finish reason the answer is complete, even if the
-			// connection breaks before the last event.
 			if !responses && parsed.finish != "" {
 				break
 			}

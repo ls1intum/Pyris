@@ -1,18 +1,28 @@
 package llm
 
+// This file reads replies of the Chat Completions API. Servers such as vLLM
+// offer the same API with small differences, which are handled here as well.
+
 import (
 	"bytes"
 	"encoding/json"
 	"regexp"
 )
 
+// providerMessage is a message in a reply. A streamed reply uses the same form
+// for each part of a message. Ollama uses it too.
 type providerMessage struct {
-	Content          string `json:"content"`
+	Content string `json:"content"`
+	// ReasoningContent is the reasoning of the model under its older name.
 	ReasoningContent string `json:"reasoning_content"`
-	// Newer vLLM versions use this name. Other gateways put an object here.
+	// ReasoningValue is the name that newer versions of vLLM use. Other servers
+	// put an object here, so the type is not fixed.
 	ReasoningValue json.RawMessage `json:"reasoning"`
-	Refusal        string          `json:"refusal"`
-	Calls          []struct {
+	// Refusal is the text with which the model refuses to answer.
+	Refusal string `json:"refusal"`
+	// Calls are the tool calls. In a stream, Index says to which call a part
+	// belongs.
+	Calls []struct {
 		Index    int    `json:"index"`
 		ID       string `json:"id"`
 		Function struct {
@@ -22,6 +32,7 @@ type providerMessage struct {
 	} `json:"tool_calls"`
 }
 
+// reasoning returns the reasoning text under either name.
 func (m providerMessage) reasoning() string {
 	var text string
 	if m.ReasoningContent == "" && json.Unmarshal(m.ReasoningValue, &text) == nil {
@@ -30,6 +41,8 @@ func (m providerMessage) reasoning() string {
 	return m.ReasoningContent
 }
 
+// completion is a reply, or one part of a streamed reply. Then Delta is set
+// instead of Message.
 type completion struct {
 	Choices []struct {
 		Message  providerMessage `json:"message"`
@@ -39,10 +52,13 @@ type completion struct {
 			Content []Logprob `json:"content"`
 		} `json:"logprobs"`
 	} `json:"choices"`
-	Usage *providerUsage  `json:"usage"`
+	Usage *providerUsage `json:"usage"`
+	// Error is set if the provider accepted the request and failed later.
 	Error json.RawMessage `json:"error"`
 }
 
+// argumentText returns the arguments of a tool call as text. The standard is
+// JSON inside a string, but Ollama sends the object directly.
 func argumentText(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -54,6 +70,8 @@ func argumentText(raw json.RawMessage) string {
 	return string(raw)
 }
 
+// answer converts a complete reply. A reply without a choice is
+// [ErrIncomplete].
 func (c completion) answer() (providerAnswer, error) {
 	parsed := providerAnswer{usage: c.Usage}
 	if len(c.Choices) == 0 {
@@ -71,10 +89,16 @@ func (c completion) answer() (providerAnswer, error) {
 	return parsed, nil
 }
 
+// controlToken matches tokens such as "<|return|>", which end an answer and are
+// not part of it.
 var controlToken = regexp.MustCompile(`^<\|[a-zA-Z0-9_]+\|>$`)
 
-// A provider may expose log probabilities for both hidden reasoning and the
-// visible answer. Align bytes on token boundaries, including split UTF-8.
+// answerLogprobs returns the tokens that belong to text.
+//
+// Some providers return the tokens of the hidden reasoning as well, in front of
+// the answer. The function finds the last place where the tokens spell text.
+// The comparison uses bytes, because one character can be split over several
+// tokens. If text is not found at a token boundary, all tokens are returned.
 func answerLogprobs(tokens []Logprob, text string) []Logprob {
 	if text == "" || len(tokens) == 0 {
 		return tokens

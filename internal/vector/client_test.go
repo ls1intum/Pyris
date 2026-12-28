@@ -1,5 +1,7 @@
 package vector
 
+// This file tests the repetition of failed operations without a database.
+
 import (
 	"context"
 	"encoding/json"
@@ -18,6 +20,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/config"
 )
 
+// TestBatchRetriesOnlyFailedObjects makes sure that a repeated write contains
+// only the rows that failed.
 func TestBatchRetriesOnlyFailedObjects(t *testing.T) {
 	var lock sync.Mutex
 	var got [][]string
@@ -53,6 +57,8 @@ func TestBatchRetriesOnlyFailedObjects(t *testing.T) {
 	}
 }
 
+// TestRetryCancellation makes sure that a canceled run does not wait for the
+// next attempt.
 func TestRetryCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	err := retry(ctx, func() error {
@@ -64,8 +70,9 @@ func TestRetryCancellation(t *testing.T) {
 	}
 }
 
-// Weaviate can accept a connection and never answer. Six search attempts of
-// 30 seconds each would keep a student waiting for three minutes.
+// TestSilentDatabaseIsNotSearchedAgain protects a chat against a database that
+// accepts a connection and never answers. Six attempts of 30 seconds would keep
+// a student waiting for three minutes.
 func TestSilentDatabaseIsNotSearchedAgain(t *testing.T) {
 	attempts := 0
 	err := retry(t.Context(), func() error {
@@ -80,6 +87,8 @@ func TestSilentDatabaseIsNotSearchedAgain(t *testing.T) {
 	}
 }
 
+// TestTransientBudgetExhaustion protects the difference between an overloaded
+// database, which Artemis may ask again later, and a wrong request.
 func TestTransientBudgetExhaustion(t *testing.T) {
 	ctx := context.WithValue(t.Context(), retryContextKey{}, &retryBudget{})
 	for _, tc := range []struct {
@@ -101,6 +110,9 @@ func TestTransientBudgetExhaustion(t *testing.T) {
 	}
 }
 
+// testDatabase returns the address of the database for the tests of this
+// package. It skips the test if there is none. The tests delete whole
+// collections, so it must be a disposable one.
 func testDatabase(t *testing.T) config.Weaviate {
 	t.Helper()
 	port := os.Getenv("PYRIS_TEST_VECTOR_WEAVIATE_PORT")

@@ -1,28 +1,40 @@
 package llm
 
+// This file counts tokens and computes the cost of a call.
+
 import (
 	"encoding/json"
 	"math"
 )
 
-// Usage matches Artemis' token accounting record. Cache reads and writes
-// are included in NumInputTokens and must not be added to that total.
+// Usage is one billed call in the form that Artemis stores. The JSON names are
+// part of the interface with Artemis.
 type Usage struct {
-	Model                    string   `json:"model"`
-	NumInputTokens           int      `json:"numInputTokens"`
-	NumOutputTokens          int      `json:"numOutputTokens"`
-	NumCachedInputTokens     int      `json:"numCachedInputTokens"`
-	NumCacheWriteInputTokens int      `json:"numCacheWriteInputTokens"`
-	InputRate                float64  `json:"costPerMillionInputToken"`
-	OutputRate               float64  `json:"costPerMillionOutputToken"`
-	CachedInputRate          float64  `json:"costPerMillionCachedInputToken"`
-	CacheWriteRate           float64  `json:"costPerMillionCacheWriteInputToken"`
-	TotalCostUSD             *float64 `json:"totalCostUsd"`
-	PipelineID               string   `json:"pipelineId"`
+	// Model is the name that the provider knows.
+	Model string `json:"model"`
+	// NumInputTokens contains all input, including the tokens that were read
+	// from or written to the prompt cache. Do not add those again.
+	NumInputTokens           int `json:"numInputTokens"`
+	NumOutputTokens          int `json:"numOutputTokens"`
+	NumCachedInputTokens     int `json:"numCachedInputTokens"`
+	NumCacheWriteInputTokens int `json:"numCacheWriteInputTokens"`
+	// InputRate, OutputRate, CachedInputRate and CacheWriteRate are the prices
+	// of this call for one million tokens, after a possible step for long
+	// input.
+	InputRate       float64 `json:"costPerMillionInputToken"`
+	OutputRate      float64 `json:"costPerMillionOutputToken"`
+	CachedInputRate float64 `json:"costPerMillionCachedInputToken"`
+	CacheWriteRate  float64 `json:"costPerMillionCacheWriteInputToken"`
+	// TotalCostUSD is the cost of the call, or nil if it is unknown. Artemis
+	// must not show an unknown cost as zero.
+	TotalCostUSD *float64 `json:"totalCostUsd"`
+	// PipelineID is the name under which Artemis books the cost.
+	PipelineID string `json:"pipelineId"`
 }
 
-// Missing or malformed cost metadata must not discard the answer. Parse
-// optional counters separately from the required provider response.
+// providerUsage contains the token counts of a reply. The two APIs of OpenAI
+// use different names for the same counts. All values stay raw, because a
+// strange value must not make the answer unusable.
 type providerUsage struct {
 	Prompt        json.RawMessage `json:"prompt_tokens"`
 	Completion    json.RawMessage `json:"completion_tokens"`
@@ -30,15 +42,21 @@ type providerUsage struct {
 	Input         json.RawMessage `json:"input_tokens"`
 	Output        json.RawMessage `json:"output_tokens"`
 	InputDetails  cacheDetails    `json:"input_tokens_details"`
-	Cost          json.RawMessage `json:"cost"`
-	Currency      string          `json:"cost_currency"`
+	// Cost is the price that some gateways report for the call. It is only used
+	// if Currency is USD.
+	Cost     json.RawMessage `json:"cost"`
+	Currency string          `json:"cost_currency"`
 }
 
+// cacheDetails says which part of the input was read from or written to the
+// prompt cache.
 type cacheDetails struct {
 	Read  json.RawMessage `json:"cached_tokens"`
 	Write json.RawMessage `json:"cache_write_tokens"`
 }
 
+// readCounter returns a token count and whether it is valid. A missing count is
+// valid only if it is optional, and is zero then.
 func readCounter(raw json.RawMessage, optional bool) (int, bool) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return 0, optional
@@ -50,6 +68,11 @@ func readCounter(raw json.RawMessage, optional bool) (int, bool) {
 	return count, true
 }
 
+// usage computes the record for Artemis. An empty pipelineID becomes "NOT_SET".
+//
+// The total comes from the provider if it reports one in USD. Otherwise it is
+// computed from the prices in USD. It stays unknown if a count is invalid or if
+// a price for used tokens is missing.
 func (p providerUsage) usage(model Model, pipelineID string) Usage {
 	if pipelineID == "" {
 		pipelineID = "NOT_SET"

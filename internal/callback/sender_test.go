@@ -1,5 +1,8 @@
 package callback
 
+// This file tests the order, the repetition and the content of the messages
+// with a small Artemis.
+
 import (
 	"bytes"
 	"context"
@@ -20,6 +23,8 @@ import (
 	"github.com/ls1intum/Pyris/internal/telemetry"
 )
 
+// newSender returns a sender whose messages arrive at handler. handler returns
+// the HTTP status. The pauses between attempts are shortened.
 func newSender(t *testing.T, pipeline string, stream bool, handler func(Fields) int) *Sender {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,6 +44,8 @@ func newSender(t *testing.T, pipeline string, stream bool, handler func(Fields) 
 	return sender
 }
 
+// TestOrderedCallbacksAndBilling protects the order of messages, that nothing
+// follows the last one, and that each model call is billed exactly once.
 func TestOrderedCallbacksAndBilling(t *testing.T) {
 	events := make(chan Fields, 5)
 	sender := newSender(t, PipelineChat, false, func(body Fields) int { events <- body; return 200 })
@@ -69,6 +76,9 @@ func TestOrderedCallbacksAndBilling(t *testing.T) {
 	}
 }
 
+// TestUndeliveredAnswerCarriedToTerminal protects the answer of a chat. If its
+// message cannot be delivered, the last message contains it, with its token
+// counts.
 func TestUndeliveredAnswerCarriedToTerminal(t *testing.T) {
 	var attempts atomic.Int32
 	sender := newSender(t, PipelineChat, false, func(body Fields) int {
@@ -88,6 +98,9 @@ func TestUndeliveredAnswerCarriedToTerminal(t *testing.T) {
 	}
 }
 
+// TestIngestionStickyStagesAndSafeFailure protects the progress bar of an
+// ingestion, which needs the stage in every message, and the public text of a
+// failure.
 func TestIngestionStickyStagesAndSafeFailure(t *testing.T) {
 	frames := make(chan Fields, 4)
 	sender := newSender(t, PipelineIngestion, false, func(body Fields) int { frames <- body; return 200 })
@@ -103,6 +116,8 @@ func TestIngestionStickyStagesAndSafeFailure(t *testing.T) {
 	}
 }
 
+// TestPartialResetAndStop protects the draft: a reset empties it, and no draft
+// arrives after the answer.
 func TestPartialResetAndStop(t *testing.T) {
 	events := make(chan Fields, 10)
 	sender := newSender(t, PipelineChat, true, func(frame Fields) int { events <- frame; return 200 })
@@ -132,8 +147,8 @@ func TestPartialResetAndStop(t *testing.T) {
 	}
 }
 
-// Cleaning reads the whole draft. Doing it for every token took seconds of
-// processor time for a long answer.
+// TestDraftIsCleanedOnlyWhenSent protects the processor. Cleaning reads the
+// whole draft, and doing it for every token took seconds for a long answer.
 func TestDraftIsCleanedOnlyWhenSent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		events := make(draftRecorder, 10)
@@ -153,6 +168,8 @@ func TestDraftIsCleanedOnlyWhenSent(t *testing.T) {
 	})
 }
 
+// TestCommandAndLegacyCallback protects the reply to a command, and Artemis
+// versions that use the token as run ID.
 func TestCommandAndLegacyCallback(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer credential" || !strings.Contains(r.URL.Path, "/chat/runs/credential/") {
@@ -172,6 +189,9 @@ func TestCommandAndLegacyCallback(t *testing.T) {
 	}
 }
 
+// TestRevocationAndPanics makes sure that a panic becomes a general error
+// message, that this message is repeated, and that a canceled run sends
+// nothing.
 func TestRevocationAndPanics(t *testing.T) {
 	var calls atomic.Int32
 	failing := newSender(t, "struggle-intervention", false, func(frame Fields) int {
@@ -195,6 +215,8 @@ func TestRevocationAndPanics(t *testing.T) {
 	<-sender.stopped
 }
 
+// TestFailureIsLoggedWithItsCause makes sure that the log explains a failure
+// without credentials, and that Artemis gets only the public text.
 func TestFailureIsLoggedWithItsCause(t *testing.T) {
 	var log bytes.Buffer
 	previous := slog.Default()
@@ -225,8 +247,11 @@ func TestFailureIsLoggedWithItsCause(t *testing.T) {
 	}
 }
 
+// draftRecorder replaces the network and records the messages. Tests with
+// virtual time cannot use a real connection.
 type draftRecorder chan Fields
 
+// RoundTrip records the message and accepts it.
 func (r draftRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	defer req.Body.Close()
 	var frame Fields
@@ -237,7 +262,9 @@ func (r draftRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 }
 
-// Use virtual time so the timing assertions also hold on a busy CI runner.
+// TestDraftPacing protects how a draft feels: the first words appear almost at
+// once, later ones at a steady pace. It uses virtual time, so that it also
+// holds on a busy machine.
 func TestDraftPacing(t *testing.T) {
 	for _, pipeline := range []string{PipelineChat, PipelineGlobalSearch} {
 		t.Run(pipeline, func(t *testing.T) {

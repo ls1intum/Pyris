@@ -1,5 +1,7 @@
 package llm
 
+// This file tests the Responses API.
+
 import (
 	"encoding/json"
 	"fmt"
@@ -9,8 +11,8 @@ import (
 	"testing"
 )
 
-// OpenAI accepts input_text only from the user, the system and the developer.
-// A second chat turn failed when an earlier answer was sent that way.
+// TestResponsesMessageContent protects the form of each role. When an earlier
+// answer was sent as input_text, the second question of a chat failed.
 func TestResponsesMessageContent(t *testing.T) {
 	image := map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/jpeg;base64,YWJj", "detail": "high"}}
 	call := []map[string]any{{"id": "c", "type": "function", "function": map[string]any{"name": "lookup", "arguments": "{}"}}}
@@ -32,6 +34,9 @@ func TestResponsesMessageContent(t *testing.T) {
 	}
 }
 
+// TestResponsesReplayAndAzureTransport protects a run with a tool on Azure: the
+// address, the changed form of the tool, and the reasoning that comes back
+// before the result.
 func TestResponsesReplayAndAzureTransport(t *testing.T) {
 	var count atomic.Int32
 	client := newTestClient(t, Model{Type: "azure_chat", AzureDeployment: "deployment-name", UseResponsesAPI: true, ReplayReasoningItems: true,

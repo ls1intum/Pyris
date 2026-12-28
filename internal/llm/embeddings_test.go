@@ -1,5 +1,7 @@
 package llm
 
+// This file tests the order of vectors and the splitting of long texts.
+
 import (
 	"io"
 	"math"
@@ -9,6 +11,9 @@ import (
 	"testing"
 )
 
+// TestEmbeddingBatches protects two properties: each vector belongs to its
+// text, also if the provider changes the order, and a long text gets the
+// weighted mean of its parts.
 func TestEmbeddingBatches(t *testing.T) {
 	client := newTestClient(t, Model{Type: "openai_embedding", RetrievalInstruction: "Q: "}, func(w http.ResponseWriter, r *http.Request) {
 		sent := requestBody(t, r)
