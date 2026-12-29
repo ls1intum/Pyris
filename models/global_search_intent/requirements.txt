@@ -1,5 +1,5 @@
 # Optional, isolated model training and export only. See train.py.
-datasets>=5.0.1,<6
+datasets>=5.2.0,<6
 onnxruntime>=1.32.0,<2
 onnxscript>=0.5,<1
 pandas>=3.0.6,<4
