@@ -6,7 +6,7 @@ onnx_optimized/
 # The quantized model binary is downloaded from HuggingFace at Docker build time
 onnx/model_quantized.onnx
 
-# Tokenizer files are loaded from HuggingFace Hub at runtime
+# Tokenizer files are downloaded at image build time
 onnx/tokenizer.json
 onnx/tokenizer_config.json
 onnx/special_tokens_map.json

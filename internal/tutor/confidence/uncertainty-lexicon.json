@@ -1,0 +1,998 @@
+{
+  "antonyms": {
+    "above": [
+      "below"
+    ],
+    "absteigend": [
+      "aufsteigend"
+    ],
+    "abstract": [
+      "concrete"
+    ],
+    "accept": [
+      "reject"
+    ],
+    "accepted": [
+      "rejected"
+    ],
+    "acquire": [
+      "release"
+    ],
+    "acyclic": [
+      "cyclic"
+    ],
+    "add": [
+      "remove"
+    ],
+    "after": [
+      "before"
+    ],
+    "all": [
+      "none"
+    ],
+    "alle": [
+      "keine"
+    ],
+    "allocate": [
+      "deallocate"
+    ],
+    "allow": [
+      "deny"
+    ],
+    "allowed": [
+      "forbidden"
+    ],
+    "always": [
+      "never"
+    ],
+    "ascending": [
+      "descending"
+    ],
+    "ascent": [
+      "descent"
+    ],
+    "asymmetric": [
+      "symmetric"
+    ],
+    "async": [
+      "sync"
+    ],
+    "asynchronous": [
+      "synchronous"
+    ],
+    "aufsteigend": [
+      "absteigend"
+    ],
+    "authenticated": [
+      "authorized"
+    ],
+    "authentication": [
+      "authorization"
+    ],
+    "authorization": [
+      "authentication"
+    ],
+    "authorized": [
+      "authenticated"
+    ],
+    "außen": [
+      "innen"
+    ],
+    "back": [
+      "front"
+    ],
+    "backward": [
+      "forward"
+    ],
+    "batch": [
+      "online"
+    ],
+    "before": [
+      "after"
+    ],
+    "below": [
+      "above"
+    ],
+    "best": [
+      "worst"
+    ],
+    "bestanden": [
+      "durchgefallen"
+    ],
+    "bias": [
+      "variance"
+    ],
+    "big": [
+      "little"
+    ],
+    "bit": [
+      "byte"
+    ],
+    "bits": [
+      "bytes"
+    ],
+    "breadth": [
+      "depth"
+    ],
+    "byte": [
+      "bit"
+    ],
+    "bytes": [
+      "bits"
+    ],
+    "can": [
+      "cannot"
+    ],
+    "cannot": [
+      "can"
+    ],
+    "child": [
+      "parent"
+    ],
+    "ciphertext": [
+      "plaintext"
+    ],
+    "classification": [
+      "regression"
+    ],
+    "client": [
+      "server"
+    ],
+    "column": [
+      "row"
+    ],
+    "columns": [
+      "rows"
+    ],
+    "commit": [
+      "rollback"
+    ],
+    "compile": [
+      "runtime"
+    ],
+    "compiled": [
+      "interpreted"
+    ],
+    "complete": [
+      "sound"
+    ],
+    "composition": [
+      "inheritance"
+    ],
+    "concrete": [
+      "abstract"
+    ],
+    "concurrent": [
+      "sequential"
+    ],
+    "continuous": [
+      "discrete"
+    ],
+    "converge": [
+      "diverge"
+    ],
+    "convergence": [
+      "divergence"
+    ],
+    "correct": [
+      "incorrect",
+      "wrong"
+    ],
+    "cyclic": [
+      "acyclic"
+    ],
+    "darf": [
+      "muss"
+    ],
+    "deallocate": [
+      "allocate"
+    ],
+    "decode": [
+      "encode"
+    ],
+    "decrease": [
+      "increase"
+    ],
+    "decreases": [
+      "increases"
+    ],
+    "decrypt": [
+      "encrypt"
+    ],
+    "deep": [
+      "shallow"
+    ],
+    "delete": [
+      "insert"
+    ],
+    "dense": [
+      "sparse"
+    ],
+    "deny": [
+      "allow"
+    ],
+    "depth": [
+      "breadth"
+    ],
+    "descending": [
+      "ascending"
+    ],
+    "descent": [
+      "ascent"
+    ],
+    "deserialize": [
+      "serialize"
+    ],
+    "deterministic": [
+      "stochastic"
+    ],
+    "discrete": [
+      "continuous"
+    ],
+    "discriminative": [
+      "generative"
+    ],
+    "diverge": [
+      "converge"
+    ],
+    "divergence": [
+      "convergence"
+    ],
+    "do": [
+      "don"
+    ],
+    "does": [
+      "doesn"
+    ],
+    "doesn": [
+      "does"
+    ],
+    "don": [
+      "do"
+    ],
+    "down": [
+      "up"
+    ],
+    "durchgefallen": [
+      "bestanden"
+    ],
+    "dynamic": [
+      "static"
+    ],
+    "eager": [
+      "lazy"
+    ],
+    "edge": [
+      "node",
+      "vertex"
+    ],
+    "edges": [
+      "nodes",
+      "vertices"
+    ],
+    "encode": [
+      "decode"
+    ],
+    "encrypt": [
+      "decrypt"
+    ],
+    "erlaubt": [
+      "verboten"
+    ],
+    "erste": [
+      "letzte",
+      "nächste",
+      "zweite"
+    ],
+    "erster": [
+      "letzter",
+      "zweiter"
+    ],
+    "every": [
+      "no"
+    ],
+    "explicit": [
+      "implicit"
+    ],
+    "fail": [
+      "pass"
+    ],
+    "failed": [
+      "pass",
+      "passed"
+    ],
+    "fallend": [
+      "steigend"
+    ],
+    "falsch": [
+      "korrekt",
+      "richtig",
+      "wahr"
+    ],
+    "false": [
+      "true"
+    ],
+    "fewer": [
+      "more"
+    ],
+    "first": [
+      "last",
+      "next",
+      "second"
+    ],
+    "forbidden": [
+      "allowed"
+    ],
+    "forward": [
+      "backward",
+      "inverse"
+    ],
+    "free": [
+      "malloc"
+    ],
+    "front": [
+      "back"
+    ],
+    "generative": [
+      "discriminative"
+    ],
+    "global": [
+      "local"
+    ],
+    "gültig": [
+      "ungültig"
+    ],
+    "head": [
+      "tail"
+    ],
+    "heap": [
+      "stack"
+    ],
+    "higher": [
+      "lower"
+    ],
+    "horizontal": [
+      "vertical"
+    ],
+    "höher": [
+      "niedriger"
+    ],
+    "illegal": [
+      "legal"
+    ],
+    "immer": [
+      "nie",
+      "niemals"
+    ],
+    "implicit": [
+      "explicit"
+    ],
+    "incorrect": [
+      "correct"
+    ],
+    "increase": [
+      "decrease"
+    ],
+    "increases": [
+      "decreases"
+    ],
+    "inheritance": [
+      "composition"
+    ],
+    "inkorrekt": [
+      "korrekt"
+    ],
+    "innen": [
+      "außen"
+    ],
+    "input": [
+      "output"
+    ],
+    "insert": [
+      "delete"
+    ],
+    "inside": [
+      "outside"
+    ],
+    "interpreted": [
+      "compiled"
+    ],
+    "invalid": [
+      "valid"
+    ],
+    "inverse": [
+      "forward"
+    ],
+    "is": [
+      "not"
+    ],
+    "ist": [
+      "nicht"
+    ],
+    "iterative": [
+      "recursive"
+    ],
+    "ja": [
+      "nein"
+    ],
+    "kann": [
+      "nicht"
+    ],
+    "keine": [
+      "alle"
+    ],
+    "korrekt": [
+      "falsch",
+      "inkorrekt"
+    ],
+    "last": [
+      "first"
+    ],
+    "lazy": [
+      "eager",
+      "strict"
+    ],
+    "leaf": [
+      "root"
+    ],
+    "least": [
+      "most"
+    ],
+    "left": [
+      "right"
+    ],
+    "legal": [
+      "illegal"
+    ],
+    "less": [
+      "more"
+    ],
+    "letzte": [
+      "erste"
+    ],
+    "letzter": [
+      "erster"
+    ],
+    "links": [
+      "rechts"
+    ],
+    "little": [
+      "big"
+    ],
+    "local": [
+      "global"
+    ],
+    "loose": [
+      "tight"
+    ],
+    "lower": [
+      "higher",
+      "upper"
+    ],
+    "malloc": [
+      "free"
+    ],
+    "max": [
+      "min"
+    ],
+    "maximize": [
+      "minimize"
+    ],
+    "maximum": [
+      "minimum"
+    ],
+    "may": [
+      "must"
+    ],
+    "mehr": [
+      "weniger"
+    ],
+    "meisten": [
+      "wenigsten"
+    ],
+    "merge": [
+      "rebase"
+    ],
+    "min": [
+      "max"
+    ],
+    "minimize": [
+      "maximize"
+    ],
+    "minimum": [
+      "maximum"
+    ],
+    "more": [
+      "fewer",
+      "less"
+    ],
+    "most": [
+      "least",
+      "second"
+    ],
+    "muss": [
+      "darf"
+    ],
+    "must": [
+      "may"
+    ],
+    "nach": [
+      "vor"
+    ],
+    "nein": [
+      "ja"
+    ],
+    "never": [
+      "always"
+    ],
+    "next": [
+      "first"
+    ],
+    "nicht": [
+      "ist",
+      "kann"
+    ],
+    "nie": [
+      "immer"
+    ],
+    "niedriger": [
+      "höher"
+    ],
+    "niemals": [
+      "immer"
+    ],
+    "no": [
+      "every",
+      "yes"
+    ],
+    "node": [
+      "edge"
+    ],
+    "nodes": [
+      "edges"
+    ],
+    "none": [
+      "all"
+    ],
+    "not": [
+      "is"
+    ],
+    "nächste": [
+      "erste"
+    ],
+    "oben": [
+      "unten"
+    ],
+    "online": [
+      "batch"
+    ],
+    "optimistic": [
+      "pessimistic"
+    ],
+    "output": [
+      "input"
+    ],
+    "outside": [
+      "inside"
+    ],
+    "over": [
+      "under"
+    ],
+    "overload": [
+      "override"
+    ],
+    "overloading": [
+      "overriding"
+    ],
+    "override": [
+      "overload"
+    ],
+    "overriding": [
+      "overloading"
+    ],
+    "parallel": [
+      "sequential"
+    ],
+    "parent": [
+      "child"
+    ],
+    "partial": [
+      "total"
+    ],
+    "pass": [
+      "fail",
+      "failed"
+    ],
+    "passed": [
+      "failed"
+    ],
+    "pessimistic": [
+      "optimistic"
+    ],
+    "plaintext": [
+      "ciphertext"
+    ],
+    "pop": [
+      "push"
+    ],
+    "posterior": [
+      "prior"
+    ],
+    "precision": [
+      "recall"
+    ],
+    "prior": [
+      "posterior"
+    ],
+    "private": [
+      "protected",
+      "public"
+    ],
+    "protected": [
+      "private",
+      "public"
+    ],
+    "public": [
+      "private",
+      "protected"
+    ],
+    "pull": [
+      "push"
+    ],
+    "push": [
+      "pop",
+      "pull"
+    ],
+    "read": [
+      "write"
+    ],
+    "rebase": [
+      "merge"
+    ],
+    "recall": [
+      "precision"
+    ],
+    "rechts": [
+      "links"
+    ],
+    "recursive": [
+      "iterative"
+    ],
+    "reference": [
+      "value"
+    ],
+    "regression": [
+      "classification"
+    ],
+    "reject": [
+      "accept"
+    ],
+    "rejected": [
+      "accepted"
+    ],
+    "release": [
+      "acquire"
+    ],
+    "remove": [
+      "add"
+    ],
+    "richtig": [
+      "falsch"
+    ],
+    "right": [
+      "left",
+      "wrong"
+    ],
+    "rollback": [
+      "commit"
+    ],
+    "root": [
+      "leaf"
+    ],
+    "row": [
+      "column"
+    ],
+    "rows": [
+      "columns"
+    ],
+    "runtime": [
+      "compile"
+    ],
+    "second": [
+      "first",
+      "most"
+    ],
+    "sequential": [
+      "concurrent",
+      "parallel"
+    ],
+    "serialize": [
+      "deserialize"
+    ],
+    "server": [
+      "client"
+    ],
+    "shallow": [
+      "deep"
+    ],
+    "should": [
+      "shouldn"
+    ],
+    "shouldn": [
+      "should"
+    ],
+    "sign": [
+      "verify"
+    ],
+    "sinkt": [
+      "steigt"
+    ],
+    "sorted": [
+      "unsorted"
+    ],
+    "sound": [
+      "complete"
+    ],
+    "sparse": [
+      "dense"
+    ],
+    "stack": [
+      "heap"
+    ],
+    "static": [
+      "dynamic"
+    ],
+    "steigend": [
+      "fallend"
+    ],
+    "steigt": [
+      "sinkt"
+    ],
+    "stochastic": [
+      "deterministic"
+    ],
+    "strict": [
+      "lazy"
+    ],
+    "strong": [
+      "weak"
+    ],
+    "symmetric": [
+      "asymmetric"
+    ],
+    "sync": [
+      "async"
+    ],
+    "synchronous": [
+      "asynchronous"
+    ],
+    "tail": [
+      "head"
+    ],
+    "test": [
+      "train",
+      "training"
+    ],
+    "tight": [
+      "loose"
+    ],
+    "total": [
+      "partial"
+    ],
+    "train": [
+      "test"
+    ],
+    "training": [
+      "test"
+    ],
+    "true": [
+      "false"
+    ],
+    "under": [
+      "over"
+    ],
+    "ungültig": [
+      "gültig"
+    ],
+    "unsorted": [
+      "sorted"
+    ],
+    "unten": [
+      "oben"
+    ],
+    "unter": [
+      "über"
+    ],
+    "up": [
+      "down"
+    ],
+    "upper": [
+      "lower"
+    ],
+    "valid": [
+      "invalid"
+    ],
+    "value": [
+      "reference"
+    ],
+    "variance": [
+      "bias"
+    ],
+    "verboten": [
+      "erlaubt"
+    ],
+    "verify": [
+      "sign"
+    ],
+    "vertex": [
+      "edge"
+    ],
+    "vertical": [
+      "horizontal"
+    ],
+    "vertices": [
+      "edges"
+    ],
+    "vor": [
+      "nach"
+    ],
+    "wahr": [
+      "falsch"
+    ],
+    "weak": [
+      "strong"
+    ],
+    "weniger": [
+      "mehr"
+    ],
+    "wenigsten": [
+      "meisten"
+    ],
+    "will": [
+      "won"
+    ],
+    "won": [
+      "will"
+    ],
+    "worst": [
+      "best"
+    ],
+    "write": [
+      "read"
+    ],
+    "wrong": [
+      "correct",
+      "right"
+    ],
+    "yes": [
+      "no"
+    ],
+    "zweite": [
+      "erste"
+    ],
+    "zweiter": [
+      "erster"
+    ],
+    "über": [
+      "unter"
+    ]
+  },
+  "negators": [
+    "kein",
+    "keine",
+    "never",
+    "nicht",
+    "nie",
+    "niemals",
+    "no",
+    "not"
+  ],
+  "prefixes": [
+    "un",
+    "in",
+    "im",
+    "ir",
+    "non",
+    "dis"
+  ],
+  "speculative": [
+    "anscheinend",
+    "apparently",
+    "approximately",
+    "arguably",
+    "circa",
+    "conceivably",
+    "could",
+    "dürfte",
+    "dürften",
+    "etwa",
+    "eventuell",
+    "gegebenenfalls",
+    "könnte",
+    "könnten",
+    "likely",
+    "may",
+    "maybe",
+    "might",
+    "mutmaßlich",
+    "möglich",
+    "möglicherweise",
+    "perhaps",
+    "possible",
+    "possibly",
+    "presumably",
+    "probably",
+    "roughly",
+    "scheinbar",
+    "seemingly",
+    "supposedly",
+    "ungefähr",
+    "unlikely",
+    "unwahrscheinlich",
+    "vermutlich",
+    "vielleicht",
+    "wahrscheinlich",
+    "womöglich"
+  ],
+  "stems": [
+    "abhängig",
+    "accurate",
+    "balanced",
+    "blocking",
+    "bounded",
+    "certain",
+    "complete",
+    "connected",
+    "consistent",
+    "convex",
+    "correct",
+    "decidable",
+    "defined",
+    "definiert",
+    "dependent",
+    "deterministic",
+    "directed",
+    "documented",
+    "endlich",
+    "entscheidbar",
+    "equal",
+    "erreichbar",
+    "finite",
+    "geordnet",
+    "gerichtet",
+    "gültig",
+    "handled",
+    "initialized",
+    "konsistent",
+    "korrekt",
+    "likely",
+    "linear",
+    "mutable",
+    "möglich",
+    "ordered",
+    "possible",
+    "reachable",
+    "reliable",
+    "resolved",
+    "safe",
+    "secure",
+    "sicher",
+    "sichtbar",
+    "signed",
+    "sorted",
+    "sortiert",
+    "sound",
+    "stabil",
+    "stable",
+    "supervised",
+    "supported",
+    "synchronized",
+    "typed",
+    "typisiert",
+    "valid",
+    "visible",
+    "vollständig",
+    "wahrscheinlich",
+    "zulässig"
+  ]
+}

@@ -1,11 +1,9 @@
-# Keep the root build context limited to the inputs copied by Dockerfile.
+# Application and model credentials are mounted at runtime.
 *
-!pyproject.toml
-!poetry.lock
-!src/iris
-!log_conf.yml
-!models
-**/__pycache__
-**/.venv
-**/.pytest_cache
-**/.mypy_cache
+!go.mod
+!go.sum
+!api/
+!cmd/
+!internal/
+!models/global_search_intent/onnx/model_head.json
+!models/global_search_intent/onnx/pooling_config.json

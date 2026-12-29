@@ -14,58 +14,49 @@ jobs:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v7
-
-      - name: Install Poetry
-        run: |
-          curl -sSL https://install.python-poetry.org | python3 -
-          poetry config virtualenvs.create true
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
+      - uses: actions/checkout@v7
         with:
-          python-version: "3.13"
-          cache: "poetry"
-
-      - name: Install Dependencies
-        run: poetry install
-
-      # pre-commit is a tool, not an Iris dependency. Keeping it out of
-      # poetry.lock keeps its virtualenv dependency out as well.
-      - name: Install pre-commit
-        run: pipx install pre-commit==4.7.0
-
-      - name: Run pre-commit hooks
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go mod tidy -diff
+      - run: go mod verify
+      - run: go vet ./...
+      - name: Check generated server and wire types
         run: |
-          # Activate poetry env
-          poetry env use python
-          source "$(poetry env info --path)/bin/activate"
-          # Run pre-commit hooks
-          pre-commit run --all-files
+          go generate ./internal/api
+          git diff --exit-code -- internal/api/api.gen.go
+      - run: pipx run --spec pre-commit==4.7.0 pre-commit run --all-files
 
   test:
     name: test
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v7
-
-      - name: Install Poetry
-        run: |
-          curl -sSL https://install.python-poetry.org | python3 -
-          poetry config virtualenvs.create true
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
+      - uses: actions/checkout@v7
         with:
-          python-version: "3.13"
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go test -race -cover ./...
 
-      - name: Install Dependencies
-        run: poetry install
-
-      - name: Run Tests
-        run: poetry run coverage run -m pytest
-
-      - name: Generate Coverage Report
-        run: poetry run coverage xml
+  parity:
+    name: Python and Go compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_FILE: integration/compose.yml
+      COMPOSE_PROJECT_NAME: pyris-compat
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check HTTP, callbacks, worker and rollback with both servers
+        run: docker compose run --build --rm --use-aliases parity
+      - name: Verify the native classifier, media tools, vector index and retrieval
+        run: docker compose run --build --rm checks
+      - if: failure()
+        run: docker compose --profile checks logs
+      - if: always()
+        run: docker compose --profile checks down -v

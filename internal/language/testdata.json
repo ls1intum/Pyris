@@ -1,0 +1,210 @@
+[
+  {
+    "text": "OK",
+    "language": "pt"
+  },
+  {
+    "text": "Danke",
+    "language": "da"
+  },
+  {
+    "text": "Ja!",
+    "language": "sw"
+  },
+  {
+    "text": "Please explain.",
+    "language": "en"
+  },
+  {
+    "text": "Kannst du das erklären?",
+    "language": "de"
+  },
+  {
+    "text": "Can you give me a quiz question about recursion?",
+    "language": "fr"
+  },
+  {
+    "text": "Gib mir eine Quizfrage zur Rekursion.",
+    "language": "de"
+  },
+  {
+    "text": "Where do I find the exam registration deadline?",
+    "language": "en"
+  },
+  {
+    "text": "Wo finde ich die Frist für die Prüfungsanmeldung?",
+    "language": "de"
+  },
+  {
+    "text": "Could you explain that in German?",
+    "language": "en"
+  },
+  {
+    "text": "Kannst du das bitte auf Englisch erklären?",
+    "language": "de"
+  },
+  {
+    "text": "Danke, ich habe den Fehler jetzt gefunden.",
+    "language": "de"
+  },
+  {
+    "text": "Thank you, I found the bug now.",
+    "language": "en"
+  },
+  {
+    "text": "Was ist der Unterschied zwischen einer Liste und einem Feld?",
+    "language": "de"
+  },
+  {
+    "text": "A loop checks its condition before it executes the body.",
+    "language": "en"
+  },
+  {
+    "text": "Berechne die Anzahl der Elemente im linken Teilbaum.",
+    "language": "de"
+  },
+  {
+    "text": "Which algorithm handles duplicates and retains the original order?",
+    "language": "en"
+  },
+  {
+    "text": "Welche Methode liefert dasselbe Ergebnis bei doppelten Einträgen?",
+    "language": "de"
+  },
+  {
+    "text": "Ja, genau. Die Funktion darf für eine leere Eingabe keine Elemente bearbeiten.",
+    "language": "de"
+  },
+  {
+    "text": "Yes, that is right. The function should handle the empty input first.",
+    "language": "en"
+  },
+  {
+    "text": "Eine Liste kann ihre Größe ändern. Ein Feld hat dagegen eine feste Länge.",
+    "language": "de"
+  },
+  {
+    "text": "An array's length is fixed, while a list can grow or shrink during execution.",
+    "language": "en"
+  },
+  {
+    "text": "Was bedeutet O(n)?",
+    "language": "de"
+  },
+  {
+    "text": "What does O(n) mean?",
+    "language": "af"
+  },
+  {
+    "text": "Sort the values",
+    "language": "en"
+  },
+  {
+    "text": "Sortiere die Werte",
+    "language": "af"
+  },
+  {
+    "text": "Quiz zu Java",
+    "language": "hr"
+  },
+  {
+    "text": "Need a hint",
+    "language": "en"
+  },
+  {
+    "text": "Bitte gib einen Hinweis.",
+    "language": "de"
+  },
+  {
+    "text": "Fühlst du dich mit dem Ergebnis schon sicher? Prüfe den leeren Fall zuerst.",
+    "language": "de"
+  },
+  {
+    "text": "Try a trace of both loops on a list with two equal values.",
+    "language": "en"
+  },
+  {
+    "text": "Could you help a little more?",
+    "language": "en"
+  },
+  {
+    "text": "Gibt es noch einen Hinweis?",
+    "language": "de"
+  },
+  {
+    "text": "Test, Code, API, REST, JVM, IDE, HTML",
+    "language": "en"
+  },
+  {
+    "text": "Iteration recursion Stack heap",
+    "language": "en"
+  },
+  {
+    "text": "  111001 + 32",
+    "language": ""
+  },
+  {
+    "text": "@#$% … .·–",
+    "language": "ko"
+  },
+  {
+    "text": "if (i < j) { values[i] = 4; }",
+    "language": "ca"
+  },
+  {
+    "text": "Use the [course notes](https://beispiel.example/mit/deutschen/woertern) to compare the cases.",
+    "language": "en"
+  },
+  {
+    "text": "Lies die Folien [cite:lecture:123:4:irgendwo] und dann den Absatz mit dem Beispiel. [src:2]",
+    "language": "de"
+  },
+  {
+    "text": "Bonjour.",
+    "language": "fr"
+  },
+  {
+    "text": "Peux-tu expliquer la récursivité ?",
+    "language": "fr"
+  },
+  {
+    "text": "¿Puedes explicar la recursión?",
+    "language": "es"
+  },
+  {
+    "text": "La recursión resuelve un problema en partes más pequeñas. Cuando se encuentra un caso base, la función termina y devuelve su resultado.",
+    "language": "es"
+  },
+  {
+    "text": "Pour comprendre la récursivité, commence par identifier un cas simple. Ensuite, vérifie que chaque appel rapproche le problème de ce cas.",
+    "language": "fr"
+  },
+  {
+    "text": "Una funzione ricorsiva chiama sé stessa con un problema più piccolo fino al caso base. Controlla prima quando la chiamata deve terminare.",
+    "language": "it"
+  },
+  {
+    "text": "この講義では再帰の基本を勉強します。関数が自分自身を呼び出すとき、小さい問題に分けて、最も簡単な場合に結果を返します。入力が空の場合を先に確認すると、実装の動作を理解しやすくなります。",
+    "language": "ja"
+  },
+  {
+    "text": "В этой лекции объясняется рекурсия. Каждый вызов уменьшает задачу, пока не будет достигнут простой случай. Затем результаты объединяются в правильном порядке.",
+    "language": "ru"
+  },
+  {
+    "text": "Bài giảng này giới thiệu đệ quy và cách chia bài toán thành các phần nhỏ hơn. Hãy xem điều kiện dừng trước khi theo dõi các ví dụ trong tài liệu.",
+    "language": "vi"
+  },
+  {
+    "text": "在这个算法中，每次递归调用都会缩小问题的范围，直到遇到基本情况。理解这个过程以后，可以通过追踪一个简单的例子来检查代码是否满足所有要求。请先判断什么时候应该返回，再尝试编写其他部分。",
+    "language": "zh-cn"
+  },
+  {
+    "text": "```\nThe loop never terminates while the condition stays true.\n```\nDanke",
+    "language": "en"
+  },
+  {
+    "text": "Die rekursive Funktion ruft sich selbst auf. `return recursiveFunction(value);`",
+    "language": "de"
+  }
+]

@@ -25,7 +25,7 @@ and use the matching EduTelligence tag. See [Deployment](../admin/deployment.md#
 
 | Requirement        | Details                                         |
 | ------------------ | ----------------------------------------------- |
-| **Python**         | 3.13 or higher                                  |
+| **Go**             | Version in `go.mod` for development on the host |
 | **Docker**         | Required for running Weaviate (vector database) |
 | **LLM API access** | At least one supported LLM provider (see below) |
 
@@ -47,6 +47,6 @@ Iris can be deployed in several ways:
 
 - **Docker Compose** — simplest setup for development and small deployments
 - **Kubernetes** — recommended for production environments
-- **Local development** — run directly with Poetry for contributing to the project
+- **Local development** — run the Go service as described in [local setup](../developer/local-setup.md)
 
 For detailed setup instructions, see the [Administrator Guide](/docs/admin/deployment).

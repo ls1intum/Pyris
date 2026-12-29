@@ -1,0 +1,178 @@
+package slides
+
+// This file decides what has to be done and connects the steps.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/ls1intum/Pyris/internal/api"
+	"github.com/ls1intum/Pyris/internal/config"
+	"github.com/ls1intum/Pyris/internal/ingest/courseindex"
+	"github.com/ls1intum/Pyris/internal/ingest/job"
+	"github.com/ls1intum/Pyris/internal/language"
+	"github.com/ls1intum/Pyris/internal/vector"
+)
+
+// noContentText is stored for a slide that has no text and that the model has
+// refused. Every page needs at least one chunk.
+const noContentText = "[This slide has no extractable text and could not be described.]"
+
+// Names that Artemis stores. They must not change.
+const (
+	// slideBilling is the name under which the cost is booked.
+	slideBilling = "IRIS_LECTURE_INGESTION"
+	// pageFailed is the code for a failure with a page.
+	pageFailed = "PAGE_INGESTION_FAILED"
+	// visionFailed is the code for a failure of the vision model.
+	visionFailed = "SLIDE_VISION_FAILED"
+)
+
+// Preparer prepares the slides of a unit. It has no state.
+type Preparer struct {
+	Config *config.Config
+	Models job.Models
+	Index  courseindex.Store
+}
+
+// Prepare returns the plan for the PDF in request.
+//
+// runID marks the new rows. storedUnit contains the properties of the unit
+// before this run, or nil if there was none. The stored rows are kept if they
+// are complete and Artemis does not ask for a new run, and if a new run asked
+// for by Artemis gives a worse result.
+func (p *Preparer) Prepare(ctx context.Context, progress *job.Progress, owner courseindex.Owner, request api.IngestionPipelineExecutionDto, runID string, storedUnit map[string]any) (Plan, error) {
+	unit := request.PyrisLectureUnit
+	storedRows, capped, err := p.Index.Owned(ctx, vector.Lectures, owner, vector.Filter{}, p.Index.RowLimit(), Properties...)
+	if err != nil {
+		return Plan{}, job.Failure(ctx, pageFailed, "Could not read the indexed PDF.", err)
+	}
+	if capped {
+		return Plan{}, job.Failure(ctx, "PAGE_RANGE_FETCH_CAPPED", "Could not confirm the entire PDF page range.", errors.New("page chunk lookup reached its row limit"))
+	}
+	plan := Plan{Replacement: courseindex.Replacement{Stored: storedRows}, HasPDF: api.Value(unit.PdfFile) != ""}
+	if !plan.HasPDF {
+		plan.Replaced = len(storedRows) > 0
+		plan.ChunkCounts = map[int]int{}
+		return plan, nil
+	}
+
+	tempDir, err := os.MkdirTemp("", "pyris-pdf-")
+	if err != nil {
+		return Plan{}, job.Failure(ctx, pageFailed, "Could not prepare the PDF.", err)
+	}
+	defer os.RemoveAll(tempDir)
+	path := filepath.Join(tempDir, "slides.pdf")
+	if err := decodePDF(path, api.Value(unit.PdfFile)); err != nil {
+		return Plan{}, job.Failure(ctx, pageFailed, "Could not decode the PDF attachment.", err)
+	}
+	pageTexts, err := extractPageTexts(ctx, path)
+	if err != nil {
+		return Plan{}, job.Failure(ctx, pageFailed, "Could not read the PDF attachment.", err)
+	}
+	if len(pageTexts) == 0 {
+		return Plan{}, job.Failure(ctx, "NO_INGESTIBLE_CONTENT", "The PDF attachment has no readable pages.", errors.New("empty PDF"))
+	}
+
+	plan.Language = p.detectCourseLanguage(unit, pageTexts)
+	expectedCounts, countsKnown := ParseChunkCounts(storedUnit["expected_chunk_counts"])
+	isCurrent, storedNumbers := IsComplete(storedRows, len(pageTexts), api.Value(unit.AttachmentVersion), plan.Language, expectedCounts, countsKnown)
+	// Counts that cannot be read do not prove anything.
+	if storedUnit["expected_chunk_counts"] != nil && !countsKnown {
+		isCurrent = false
+	}
+	force := api.Value(unit.ForceReingest)
+	if isCurrent && !force {
+		plan.DisplayNumbers = storedNumbers
+		if storedUnit == nil {
+			// An earlier first attempt stored these pages but failed before it
+			// could record their quality in the unit.
+			chunksByPage := make(map[int][]string)
+			for _, row := range storedRows {
+				page, _ := row.Properties["page_number"].(int)
+				text, _ := row.Properties["page_text_content"].(string)
+				chunksByPage[page] = append(chunksByPage[page], text)
+			}
+			plan.assess(chunksByPage)
+		}
+		return plan, nil
+	}
+
+	interpreted, err := job.Parallel(ctx, len(pageTexts), p.Config.LectureIngestion.VisionConcurrency,
+		func(ctx context.Context, i int) (slide, error) {
+			previous := ""
+			if i > 0 {
+				previous = pageTexts[i-1]
+			}
+			image, err := renderPage(ctx, path, i+1)
+			if err != nil {
+				return slide{}, job.Failure(ctx, pageFailed, "Could not render a PDF slide.", err)
+			}
+			return p.interpretSlide(ctx, progress, request.Settings, image, pageTexts[i], previous, api.Value(unit.LectureName), plan.Language)
+		},
+		func(finished int) { progress.ReportStageProgress("vision", finished, len(pageTexts)) },
+	)
+	if err != nil {
+		return Plan{}, err
+	}
+
+	recognizedNumbers := make([]int, len(interpreted))
+	chunksByPage := make(map[int][]string, len(interpreted))
+	for i, page := range interpreted {
+		recognizedNumbers[i] = page.displayNumber
+		chunksByPage[i+1] = splitText(page.text, 512, 102, slideSeparators)
+	}
+	plan.DisplayNumbers = reconcileDisplayNumbers(recognizedNumbers)
+	plan.assess(chunksByPage)
+	// Models do not always give the same result. A better one is not replaced.
+	if storedScore, ok := storedUnit["quality_score"].(float64); force && isCurrent && ok && storedScore > *plan.qualityScore {
+		plan.DisplayNumbers, plan.qualityScore, plan.qualityFlags, plan.ChunkCounts = storedNumbers, nil, nil, nil
+		return plan, nil
+	}
+
+	plan.Replaced = true
+	for i, number := range plan.DisplayNumbers {
+		page := i + 1
+		chunks := chunksByPage[page]
+		if len(chunks) == 0 {
+			return Plan{}, job.Failure(ctx, pageFailed, "Could not index text for every PDF slide.", fmt.Errorf("slide %d has no content", page))
+		}
+		for _, chunk := range chunks {
+			properties := owner.Properties()
+			properties["page_number"] = page
+			properties["display_page_number"] = number
+			properties["attachment_version"] = api.Value(unit.AttachmentVersion)
+			properties["course_language"] = plan.Language
+			properties["page_text_content"] = chunk
+			properties["ingestion_run_id"] = runID
+			plan.Prepared = append(plan.Prepared, vector.Object{ID: uuid.NewString(), Properties: properties})
+		}
+	}
+	if err := job.EmbedObjects(ctx, p.Models, progress, "embedding", job.ModelRole(request.Settings, job.SlidePipeline, "embedding"), plan.Prepared, "page_text_content"); err != nil {
+		return Plan{}, job.Failure(ctx, pageFailed, "Could not embed the PDF slides.", err)
+	}
+	return plan, nil
+}
+
+// detectCourseLanguage returns the language from the request. If it is missing,
+// the language is detected from the text, and with too little text the default
+// is used.
+func (p *Preparer) detectCourseLanguage(unit api.LectureUnitPageDTO, pageTexts []string) string {
+	if declared := strings.TrimSpace(api.Value(unit.CourseLanguage)); declared != "" {
+		return declared
+	}
+	settings := p.Config.LectureIngestion
+	sample := []rune(strings.TrimSpace(strings.Join(pageTexts, "\n")))
+	if len(sample) >= settings.LanguageDetectionMinChars && settings.LanguageDetectionMaxChars > 0 {
+		if detected := language.Detect(string(sample[:min(len(sample), settings.LanguageDetectionMaxChars)])); detected != "" {
+			return detected
+		}
+	}
+	return settings.DefaultLanguage
+}

@@ -9,13 +9,19 @@
       - any-glob-to-any-file: ["Dockerfile", "docker/**", "compose/**"]
 "component:LLM":
   - changed-files:
-      - any-glob-to-any-file: ["src/iris/llm/**"]
+      - any-glob-to-any-file: ["internal/llm/**"]
 "component:Pipeline":
   - changed-files:
-      - any-glob-to-any-file: ["src/iris/pipeline/**"]
+      - any-glob-to-any-file:
+          [
+            "internal/tutor/**",
+            "internal/ingest/**",
+            "internal/search/**",
+            "internal/worker/**",
+          ]
 "component:Domain":
   - changed-files:
-      - any-glob-to-any-file: ["src/iris/domain/**"]
-"component:FastAPI":
+      - any-glob-to-any-file: ["api/**", "internal/api/**"]
+"component:API":
   - changed-files:
-      - any-glob-to-any-file: ["src/iris/web/**"]
+      - any-glob-to-any-file: ["internal/server/**"]

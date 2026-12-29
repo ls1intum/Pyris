@@ -20,6 +20,24 @@ The production profiles under `compose/` pull from `ghcr.io/ls1intum/pyris` by d
 Before updating these profiles, check your current image. If it comes from EduTelligence, set `PYRIS_IMAGE_REPOSITORY=ghcr.io/ls1intum/edutelligence/iris` in `docker.env` and pin the corresponding release tag. Do not reuse `latest` across repositories. Keep the old image and its configuration together until you have tested the replacement.
 :::
 
+## Go service upgrades
+
+Use the image entry point with the same two configuration mounts. Remove any override that starts Uvicorn. Before switching traffic, check the new image against the mounted files with `docker compose -f compose/pyris-dev.yml run --rm --no-deps pyris-app -check-config` for the development profile. For production, select the matching production profile and supply its environment file. This check validates assignments without running a job or contacting model providers.
+
+Configuration files of the Python service stay valid. Read the warnings of the check: Pyris names repeated settings, repeated model IDs and incomplete model entries that no role uses. An incomplete model that a role uses, and a reranker with `request_timeout: 0`, stop the start.
+
+If you maintain your own Compose file, set `stop_grace_period: 45s` for the service. After a stop signal, Pyris claims no new lectures and gives running requests, such as chats, 30 seconds to finish. Then it cancels the lecture jobs that are still running. Artemis starts them again, and Pyris reuses the pages and the transcript that are already stored.
+
+Keep the installation URL, embedding model and vector dimensions unchanged when reusing an existing index. The ingestion version stays at 1, so the upgrade does not make Artemis process existing lectures again. Back up the index before a rollout and verify an owned lecture and FAQ after switching. Keep the previous image and configuration together for rollback.
+
+For local AI, upgrade Pyris first and then Artemis. Older Artemis versions omit the model selection on synchronous lecture searches. Older Pyris versions ignore it. Keep local AI unavailable to users until both sides support the selection and you have checked the model assignments.
+
+The example disables `local_llm_enabled` because it uses a shared cloud embedding model. Before enabling local processing, check that every local or shared model, including embeddings and rerankers, runs inside your institution's network. One model ID without a `local`/`cloud` pair applies to both modes. Pyris cannot verify where that model runs.
+
+Pyris rejects an explicit `LOCAL_AI` request with HTTP 400 when local AI is disabled. A local search falls back to keyword matching when the configured local embedding model differs from a model used to build the shared index. This can miss relevant passages with different wording. Check the warnings from `-check-config` and see [embedding models](./llm-configuration.md#embedding-model-configuration).
+
+Pyris rejects malformed installation URLs and omits prompts, model output and error bodies from telemetry. See [monitoring](./monitoring.md) for the diagnostic information it exports.
+
 ## Docker Compose Files
 
 Use the Compose files under `compose/` for new installations. Existing Pyris installations that already use `docker/` keep that path.
@@ -254,7 +272,7 @@ Use this endpoint for Docker health checks or load balancer probes.
 
 ## Resource Considerations
 
-- **Iris application**: Lightweight Python process. 1-2 CPU cores and 2 GB RAM is sufficient for moderate load.
+- **Iris application**: Size CPU and memory for the configured ingestion concurrency and your largest decks and videos. Measure the container under load before changing `PYRIS_MEMORY_LIMIT`.
 - **Weaviate**: Resource usage depends on the volume of indexed lecture content. Weaviate persists data to a volume mount at `/var/lib/weaviate`. Allocate at least 4 GB RAM for production workloads.
 - **Weaviate disk warnings**: Weaviate is configured to warn at 80% disk usage (`DISK_USE_WARNING_PERCENTAGE=80`).
 
