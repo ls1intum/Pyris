@@ -6,4 +6,4 @@ pandas>=3.0.6,<4
 scikit-learn>=1.10.0,<2
 sentence-transformers[train]>=6.3.0
 setfit>=1.2.0,<2
-torch>=2.14.1
+torch>=2.16.0
