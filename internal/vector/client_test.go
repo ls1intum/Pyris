@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	weaviate "github.com/weaviate/weaviate/grpc/generated/protocol/v1"
 	"google.golang.org/grpc"
@@ -221,6 +223,27 @@ func TestHasCollectionRetries(t *testing.T) {
 			t.Errorf("HTTP %d after an overload: %v %v, %d calls", final, exists, err, calls)
 		}
 	}
+}
+
+// TestHasCollectionStopsWithoutAnswer makes sure that all attempts together take
+// no longer than one request may.
+func TestHasCollectionStopsWithoutAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		silent := &http.Client{Transport: silentTransport{}}
+		start := time.Now()
+		_, err := (&Client{endpoint: "http://weaviate", http: silent}).HasCollection(t.Context(), FAQs)
+		if err == nil || time.Since(start) != requestTimeout {
+			t.Errorf("stopped after %v: %v", time.Since(start), err)
+		}
+	})
+}
+
+// silentTransport never answers a request.
+type silentTransport struct{}
+
+func (silentTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	<-request.Context().Done()
+	return nil, request.Context().Err()
 }
 
 // testDatabase returns the address of the database for the tests of this
