@@ -6,6 +6,8 @@ package vector
 import (
 	"errors"
 	"net/http"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -106,7 +108,7 @@ func TestDockerWeaviate(t *testing.T) {
 	if err != nil || deleted != 1 {
 		t.Fatalf("scoped batch delete = %d, %v", deleted, err)
 	}
-	live, err := client.ConfirmStored(t.Context(), FAQs, faqs, 2)
+	live, err := client.ConfirmStored(t.Context(), FAQs, faqs)
 	if err != nil || len(live) != 1 || live[0].ID != faq1 {
 		t.Fatalf("object-store-confirmed FAQs = %#v, %v", live, err)
 	}
@@ -118,7 +120,7 @@ func TestDockerWeaviate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pages := make([]Object, 211)
+	pages := make([]Object, confirmBatchSize+111)
 	for i := range pages {
 		pages[i] = Object{ID: uuid.NewString(), Vector: []float32{1, 0, 0},
 			Properties: map[string]any{"base_url": ownedURL, "course_id": course, "faq_id": i + 100}}
@@ -136,6 +138,15 @@ func TestDockerWeaviate(t *testing.T) {
 	})
 	if err != nil || len(known) != len(pages)+1 {
 		t.Fatalf("cursor scan saw %d rows: %v", len(known), err)
+	}
+	// The deleted row stands between the two batches.
+	wanted := make([]Hit, len(pages))
+	for i, page := range pages {
+		wanted[i].ID = page.ID
+	}
+	live, err = client.ConfirmStored(t.Context(), FAQs, slices.Insert(slices.Clone(wanted), confirmBatchSize, Hit{ID: faq2}))
+	if err != nil || !reflect.DeepEqual(live, wanted) {
+		t.Fatalf("confirmed %d of %d rows: %v", len(live), len(wanted), err)
 	}
 
 	deleteSchema(t, client, LectureUnits)

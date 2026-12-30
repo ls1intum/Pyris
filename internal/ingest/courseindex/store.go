@@ -84,7 +84,7 @@ func (s Store) Owned(ctx context.Context, collection string, owner Owner, condit
 }
 
 // Matching returns the rows that match filter, belong to baseURL and can be
-// read by their ID. The properties have to include base_url.
+// found by their ID. The properties have to include base_url.
 //
 // The second result is true if the limit was reached before other rows were
 // removed. More rows can exist then, even if the result is short.
@@ -97,7 +97,7 @@ func (s Store) Matching(ctx context.Context, collection, baseURL string, filter 
 	owned := slices.DeleteFunc(rows, func(row vector.Hit) bool {
 		return row.Properties["base_url"] != baseURL
 	})
-	confirmed, err := s.DB.ConfirmStored(ctx, collection, owned, s.Config.LectureIngestion.CensusConfirmConcurrency)
+	confirmed, err := s.DB.ConfirmStored(ctx, collection, owned)
 	return confirmed, capped, err
 }
 
@@ -144,8 +144,8 @@ func (s Store) RowLimit() int {
 	return 10000
 }
 
-// WriteConfirmed writes the objects and returns an error unless all of them can
-// be read by their ID afterwards.
+// WriteConfirmed writes the objects and returns an error unless a query finds
+// all of them by their ID afterwards.
 func (s Store) WriteConfirmed(ctx context.Context, collection string, objects []vector.Object) error {
 	if err := s.DB.Write(ctx, collection, objects); err != nil {
 		return err
@@ -154,7 +154,7 @@ func (s Store) WriteConfirmed(ctx context.Context, collection string, objects []
 	for i, object := range objects {
 		written[i].ID = object.ID
 	}
-	confirmed, err := s.DB.ConfirmStored(ctx, collection, written, s.Config.LectureIngestion.CensusConfirmConcurrency)
+	confirmed, err := s.DB.ConfirmStored(ctx, collection, written)
 	if err != nil {
 		return err
 	}

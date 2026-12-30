@@ -17,7 +17,8 @@
 //   - [Hit] is a row that was found.
 //   - [Query] and [Filter] describe a search.
 //
-// Weaviate has two interfaces. Schema and writes use HTTP, searches and bulk
+// Weaviate has two interfaces. The schema, writes and requests for a single row
+// use HTTP. Searches, the check of many rows in [Client.ConfirmStored] and bulk
 // deletes use gRPC. Callers do not notice the difference.
 //
 // # Several installations in one database

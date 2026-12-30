@@ -165,7 +165,12 @@ func (c *Client) EnsureFAQCollection(ctx context.Context) error {
 
 // HasCollection reports whether a collection exists.
 func (c *Client) HasCollection(ctx context.Context, collection string) (bool, error) {
-	err := c.request(ctx, http.MethodGet, "/v1/schema/"+collection, nil, nil)
+	// The limit covers all attempts, because the FAQ deletion holds its lock meanwhile.
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	err := retry(ctx, func() error {
+		return c.request(ctx, http.MethodGet, "/v1/schema/"+collection, nil, nil)
+	})
 	if hasStatus(err, http.StatusNotFound) {
 		return false, nil
 	}

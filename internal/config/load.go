@@ -131,7 +131,7 @@ func (c *Config) validate() error {
 		return errors.New("ingestion_worker requires positive capacity and intervals and a heartbeat timeout of at most 30 seconds")
 	}
 	ingestion := c.LectureIngestion
-	if ingestion.VisionMaxAttempts < 1 || ingestion.VisionConcurrency < 1 || ingestion.SegmentSummaryConcurrency < 1 || ingestion.SkipCheckFetchLimit < 1 || ingestion.ConvergenceMaxEscalations < 0 || ingestion.CensusConfirmConcurrency < 1 ||
+	if ingestion.VisionMaxAttempts < 1 || ingestion.VisionConcurrency < 1 || ingestion.SegmentSummaryConcurrency < 1 || ingestion.SkipCheckFetchLimit < 1 || ingestion.ConvergenceMaxEscalations < 0 ||
 		ingestion.LanguageDetectionMinChars < 1 || ingestion.LanguageDetectionMaxChars < ingestion.LanguageDetectionMinChars {
 		return errors.New("invalid lecture_ingestion bounds or concurrency")
 	}

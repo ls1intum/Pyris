@@ -6,8 +6,8 @@
 // docs/docs/developer/ingestion-reliability.md explains the fields.
 //
 // [Reader.Lectures] counts one course and [Reader.FAQs] a whole installation.
-// Both only read, and both count a row only if it can be read by its ID. A
-// search index can contain rows that do not exist any more.
+// Both only read, and both count a row only if it can be found by its ID. A
+// filter can match rows that an interrupted write left behind.
 //
 // Package ingest offers both functions to internal/server.
 package census

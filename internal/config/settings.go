@@ -123,9 +123,6 @@ type LectureIngestion struct {
 	// ConvergenceMaxEscalations is how often old rows are removed again if some
 	// survive. With zero, the run fails and Artemis starts it again.
 	ConvergenceMaxEscalations int `yaml:"convergence_max_escalations"`
-	// CensusConfirmConcurrency is the number of rows that are checked at the
-	// same time for whether they still exist.
-	CensusConfirmConcurrency int `yaml:"census_confirm_concurrency"`
 	// LanguageDetectionMinChars is the amount of text below which the language
 	// is not detected.
 	LanguageDetectionMinChars int `yaml:"language_detection_min_chars"`
