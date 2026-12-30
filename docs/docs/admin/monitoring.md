@@ -50,6 +50,8 @@ Read structured service logs with `docker compose -f compose/pyris-dev.yml logs 
 | `Could not deliver Artemis update`                                | Artemis did not accept a status update of a run.                                                            |
 | `Recovered from a panic`                                          | A programming error with its stack. The run fails, the service continues.                                   |
 
+The last line of a run also names the language models that answered (`models`) and their total cost (`cost_usd`). `cost_usd` is missing if the cost of a call is unknown, for example because the price of the model is not configured. Embeddings, reranking and transcription are not included.
+
 The log contains no prompts, answers or course material. It names a slide or lecture unit only by its number.
 
 For a diagnostic dump of the Go goroutines, send `docker kill -s USR1 pyris-app` and read the container log.

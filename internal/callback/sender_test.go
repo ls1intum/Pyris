@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -244,6 +245,36 @@ func TestFailureIsLoggedWithItsCause(t *testing.T) {
 	}
 	if strings.Contains(log.String(), "secret") || strings.Contains(log.String(), "fixture") {
 		t.Errorf("credential in the log: %s", &log)
+	}
+}
+
+// TestLastLogLineNamesModelsAndCost makes sure that the log shows which models a
+// run used and what they cost, and that it never shows a cost that is too low.
+func TestLastLogLineNamesModelsAndCost(t *testing.T) {
+	call := func(model string, cost *float64) llm.Usage { return llm.Usage{Model: model, TotalCostUSD: cost} }
+	for _, test := range []struct {
+		name  string
+		usage []llm.Usage
+		err   error
+		want  string
+	}{
+		{"several calls", []llm.Usage{call("cloud", new(0.0012)), call("local", new(0.0)), call("cloud", new(0.0003))}, nil, `msg="Run finished" duration=X models=cloud,local cost_usd=0.0015`},
+		{"failed run", []llm.Usage{call("cloud", new(0.0012))}, errors.New("broken"), `msg="Run failed" duration=X models=cloud cost_usd=0.0012 error=`},
+		{"unknown cost", []llm.Usage{call("cloud", new(0.0012)), call("new", nil)}, nil, `msg="Run finished" duration=X models=cloud,new` + "\n"},
+		{"no model", nil, nil, `msg="Run finished" duration=X` + "\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var log bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(telemetry.NewLogger(&log))
+			defer slog.SetDefault(previous)
+			sender := newSender(t, PipelineChat, false, func(Fields) int { return 200 })
+			_ = Execute(t.Context(), sender, func() (Fields, error) { return Fields{"tokens": test.usage}, test.err })
+			got := regexp.MustCompile(`duration=[^ \n]+`).ReplaceAllString(log.String(), "duration=X")
+			if !strings.Contains(got, test.want) {
+				t.Errorf("missing %q in %s", test.want, got)
+			}
+		})
 	}
 }
 
