@@ -2,7 +2,7 @@
 datasets>=5.0.1,<6
 onnxruntime>=1.32.0,<2
 onnxscript>=0.5,<1
-pandas>=3.0.6,<4
+pandas>=3.1.2,<4
 scikit-learn>=1.10.0,<2
 sentence-transformers[train]>=6.3.0
 setfit>=1.2.0,<2
