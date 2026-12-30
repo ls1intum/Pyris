@@ -201,6 +201,28 @@ func TestConfirmStored(t *testing.T) {
 	}
 }
 
+// TestHasCollectionRetries makes sure that a short overload is neither an error
+// nor a missing collection.
+func TestHasCollectionRetries(t *testing.T) {
+	for _, final := range []int{http.StatusOK, http.StatusNotFound} {
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			if calls == 1 {
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			w.WriteHeader(final)
+		}))
+		client := &Client{endpoint: server.URL, http: server.Client()}
+		exists, err := client.HasCollection(t.Context(), FAQs)
+		server.Close()
+		if err != nil || exists != (final == http.StatusOK) || calls != 2 {
+			t.Errorf("HTTP %d after an overload: %v %v, %d calls", final, exists, err, calls)
+		}
+	}
+}
+
 // testDatabase returns the address of the database for the tests of this
 // package. It skips the test if there is none. The tests delete whole
 // collections, so it must be a disposable one.
