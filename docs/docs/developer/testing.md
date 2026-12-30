@@ -43,4 +43,4 @@ The `checks` run compares token IDs, attention masks, numeric scores and decisio
 
 Measure request decoding and variant discovery with `go test -bench=. -benchmem ./internal/api ./internal/server`. Compare repeated runs on the same hardware with the same workload.
 
-To measure a census, start a separate, empty local Weaviate and point `APPLICATION_YML_PATH` at its configuration. Run `go run ./cmd/measure-census -help` to inspect the dataset and parallelism options. The command creates synthetic rows and compares the sequential and parallel results. It removes those rows unless you use `-keep`. Do not run it against an index you want to keep.
+To measure a census, start a separate, empty local Weaviate and point `APPLICATION_YML_PATH` at its configuration. Run `go run ./cmd/measure-census -help` to inspect the dataset options. The command creates synthetic rows, measures the census and checks that its result is complete. It removes those rows unless you use `-keep`. Do not run it against an index you want to keep.

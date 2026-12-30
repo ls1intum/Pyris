@@ -62,9 +62,9 @@ The worker verifies the new objects and their indexed values before it removes o
 
 ### Ghost rows
 
-An interrupted write can leave a row that a Weaviate scan still returns, but that has no record in the object store: `vector.Client.Exists` is false for it, retrieval never surfaces it, and no delete can remove it. Counting generations from a raw scan would count such a ghost, so a unit with one real generation would look dirty forever, and every re-ingestion would fail to clean it.
+An interrupted write can leave a row that a filter for the course or the unit still matches, but that no query for its id finds. A bulk delete that names its id does not match it either. Counting generations from the filtered list alone would count such a ghost, so a unit with one real generation would look dirty.
 
-`internal/vector` confirms each generation against the object store: a generation is real only if at least one of its rows can be fetched by id. Convergence, the audit and the census all count confirmed generations and rows only.
+`vector.Client.ConfirmStored` therefore asks for the listed rows again by their ids, up to 500 per gRPC query. Weaviate looks up each id in its id index and then loads the object, so a row counts only if both exist. Convergence, the audit and the census all count confirmed generations and rows only.
 
 ### Skipping unchanged content
 
@@ -72,7 +72,7 @@ Before it does any work, the pipeline checks whether the stored chunks are alrea
 
 - the stored attachment version and requested language match the request;
 - every chunk has a printed slide number;
-- all chunks belong to one generation, and the object store confirms every one of them;
+- all chunks belong to one generation, and every one of them is found by its id;
 - the chunks cover every page of the PDF; and
 - the chunk count per page matches the manifest recorded by the previous run.
 
@@ -86,7 +86,7 @@ A crash-damaged unit therefore never passes as current, and an unchanged one is 
 
 `FINISHED` is a verified claim. Before the terminal callback, `auditLecture` in `internal/ingest/lecture_audit.go` reads back what Weaviate holds for the unit and compares it with a manifest derived only from the request: the PDF's page count, the slide numbers of the transcript, the attachment version, and the content fingerprint that Artemis computed for the unit. A missing page, a chunk from an older attachment version, a transcript that should or should not exist, a gap in the segments, or a duplicated unit row fails the run instead of certifying a partial unit.
 
-The audit makes no LLM calls. It confirms the rows it reads against the object store, so its cost grows with the size of the unit.
+The audit makes no LLM calls. It confirms the rows it reads by their ids, so its cost grows with the size of the unit.
 
 ### Quality
 
@@ -117,7 +117,7 @@ It returns one `IngestionCensusUnitDTO` per lecture unit (`api/openapi.json`). A
 | `pipelineVersion`, `qualityScore`, `courseLanguage` | What the last run stamped on the unit row.                                                    |
 | `truncated`                                         | The unit's fetch hit the row cap, so its counts may be too low.                               |
 
-The response also carries `currentPipelineVersion` and a course-level `truncated` flag. When the course-wide scan hits its cap, a unit whose row was not read looks exactly like a unit without a row, so a truncated response must not be treated as exhaustive. Confirming rows against the object store runs with `lecture_ingestion.census_confirm_concurrency` (default 16) parallel reads.
+The response also carries `currentPipelineVersion` and a course-level `truncated` flag. When the course-wide scan hits its cap, a unit whose row was not read looks exactly like a unit without a row, so a truncated response must not be treated as exhaustive.
 
 ## Configuration
 
@@ -129,7 +129,6 @@ The response also carries `currentPipelineVersion` and a course-level `truncated
 | `ingestion_worker.heartbeat_timeout_seconds`    | `10.0`  | Request timeout of a heartbeat, kept well below the Artemis lease. |
 | `ingestion_worker.allowed_upstream_hosts`       | `[]`    | Hosts accepted as upstreams; empty accepts every announced host.   |
 | `lecture_ingestion.convergence_max_escalations` | `0`     | Repeated removals of older page rows when generations stay mixed.  |
-| `lecture_ingestion.census_confirm_concurrency`  | `16`    | Parallel object-store reads of the census.                         |
 
 The worker always runs and claims every job that Artemis queues; Iris has no switch to stop it. To stop ingestion for an Artemis instance, stop it on the Artemis side; see the [Artemis administration guide](https://docs.artemis.cit.tum.de/admin/artemis-intelligence).
 

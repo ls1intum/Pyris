@@ -10,9 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
-	"net/http"
 	"os"
-	"reflect"
 	"runtime"
 	"strconv"
 	"time"
@@ -45,10 +43,7 @@ type options struct {
 	videoUnits int
 	// transcriptRows is the total for all videos.
 	transcriptRows int
-	// concurrency is the number of rows that the parallel census checks at the
-	// same time.
-	concurrency int
-	// repeats is the number of measurements for each of the two ways.
+	// repeats is the number of measurements.
 	repeats int
 	// latencySamples is the number of single rows that are read to measure the
 	// database itself.
@@ -67,8 +62,7 @@ func main() {
 	flag.IntVar(&settings.chunksPerPage, "chunks-per-page", 2, "chunks per page")
 	flag.IntVar(&settings.videoUnits, "video-units", 5, "number of transcript-only units")
 	flag.IntVar(&settings.transcriptRows, "transcript-rows", 300, "total transcript rows")
-	flag.IntVar(&settings.concurrency, "parallel", 16, "concurrent object checks")
-	flag.IntVar(&settings.repeats, "repeats", 3, "measurements per mode")
+	flag.IntVar(&settings.repeats, "repeats", 3, "number of measurements")
 	flag.IntVar(&settings.latencySamples, "latency-samples", 200, "individual latency samples")
 	flag.IntVar(&settings.vectorDimension, "vector-dim", 8, "synthetic vector dimension")
 	flag.BoolVar(&settings.keepRows, "keep", false, "leave synthetic rows for inspection")
@@ -83,8 +77,8 @@ func main() {
 // run writes the rows, measures and prints the report. It returns an error if
 // the measurement does not pass.
 func run(settings options) error {
-	if min(settings.pdfUnits, settings.pagesPerUnit, settings.chunksPerPage, settings.videoUnits, settings.concurrency, settings.repeats, settings.latencySamples, settings.vectorDimension) < 1 || settings.transcriptRows < settings.videoUnits {
-		return errors.New("sizes and parallelism must be positive, with at least one row per video")
+	if min(settings.pdfUnits, settings.pagesPerUnit, settings.chunksPerPage, settings.videoUnits, settings.repeats, settings.latencySamples, settings.vectorDimension) < 1 || settings.transcriptRows < settings.videoUnits {
+		return errors.New("sizes must be positive, with at least one row per video")
 	}
 	cfg, err := config.LoadSettings()
 	if err != nil {
@@ -96,11 +90,8 @@ func run(settings options) error {
 	default:
 		return errors.New("only a disposable local Weaviate may be seeded")
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.MaxIdleConnsPerHost = settings.concurrency
-	defer transport.CloseIdleConnections()
 	ctx := context.Background()
-	db := vector.New(cfg.Weaviate, &http.Client{Transport: transport})
+	db := vector.New(cfg.Weaviate, nil)
 	defer db.Close()
 	if err := db.EnsureSchema(ctx); err != nil {
 		return err
@@ -142,51 +133,33 @@ func run(settings options) error {
 		}
 	}
 	latency := time.Since(start).Seconds() * 1000 / float64(len(samples))
-	// The function runs the census several times and returns the times and the
-	// last result.
-	measure := func(concurrency int) ([]float64, api.IngestionCensusDTO, error) {
-		cfg.LectureIngestion.CensusConfirmConcurrency = concurrency
-		service := ingest.New(cfg, db, nil)
-		times := make([]float64, settings.repeats)
-		var result api.IngestionCensusDTO
-		for i := range times {
-			start := time.Now()
-			result, err = service.LectureCensus(ctx, baseURL, courseID)
-			if err != nil {
-				return nil, result, err
-			}
-			times[i] = time.Since(start).Seconds()
-		}
-		return times, result, nil
-	}
-	sequentialTimes, sequentialResult, err := measure(1)
-	if err != nil {
-		return err
-	}
-	parallelTimes, parallelResult, err := measure(settings.concurrency)
-	if err != nil {
-		return err
-	}
-	sameResult := reflect.DeepEqual(sequentialResult, parallelResult)
+	service := ingest.New(cfg, db, nil)
+	times := make([]float64, settings.repeats)
 	var mean float64
-	for _, seconds := range parallelTimes {
-		mean += seconds / float64(len(parallelTimes))
+	var result api.IngestionCensusDTO
+	for i := range times {
+		start := time.Now()
+		result, err = service.LectureCensus(ctx, baseURL, courseID)
+		if err != nil {
+			return err
+		}
+		times[i] = time.Since(start).Seconds()
+		mean += times[i] / float64(len(times))
 	}
-	complete := len(sequentialResult.Units) == settings.pdfUnits+settings.videoUnits && !sequentialResult.Truncated
-	for i, unit := range sequentialResult.Units {
+	complete := len(result.Units) == settings.pdfUnits+settings.videoUnits && !result.Truncated
+	for i, unit := range result.Units {
 		if i < settings.pdfUnits {
 			complete = complete && unit.ChunkCount == settings.pagesPerUnit*settings.chunksPerPage && unit.SegmentCount == settings.pagesPerUnit
 		} else {
 			complete = complete && unit.TranscriptionCount > 0
 		}
 	}
-	passed := mean < limitSeconds && sameResult && complete
+	passed := mean < limitSeconds && complete
 	report := map[string]any{
 		"environment":  map[string]string{"weaviate_host": cfg.Weaviate.URL(), "go": runtime.Version(), "machine": runtime.GOOS + "/" + runtime.GOARCH},
 		"data_size":    map[string]int{"unit_rows": len(rows[vector.LectureUnits]), "page_chunks": len(rows[vector.Lectures]), "segments": len(rows[vector.LectureUnitSegments]), "transcript_rows": len(rows[vector.LectureTranscriptions])},
-		"seed_seconds": seeded.Seconds(), "mean_read_latency_ms": latency, "sequential_seconds": sequentialTimes, "parallel_concurrency": settings.concurrency,
-		"parallel_seconds": parallelTimes, "same_result": sameResult, "complete": complete,
-		"acceptance": map[string]any{"limit_seconds": limitSeconds, "parallel_mean_seconds": mean, "passed": passed},
+		"seed_seconds": seeded.Seconds(), "mean_read_latency_ms": latency, "census_seconds": times, "complete": complete,
+		"acceptance": map[string]any{"limit_seconds": limitSeconds, "mean_seconds": mean, "passed": passed},
 	}
 	encoded, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {

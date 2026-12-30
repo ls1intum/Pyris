@@ -100,6 +100,7 @@ global_search_rerank_floor: "0.2"
 global_search_expand_units: true
 global_search_expand_units: "false"
 unknown_setting: {enabled: "?"}
+lecture_ingestion: {census_confirm_concurrency: 1}
 `+usesTest, `
 - {id: test, type: openai_chat, model: first, api_key: fixture, supports_temperature: "false", max_input_tokens: "4096",
    cost_per_million_input_token: "0.4", model: last, extra_body: {chat_template_kwargs: {enable_thinking: no, mode: "no", level: On}, stop: [off, x]}}
