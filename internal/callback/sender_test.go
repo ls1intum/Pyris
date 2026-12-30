@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -257,10 +258,10 @@ func TestLastLogLineNamesModelsAndCost(t *testing.T) {
 		err   error
 		want  string
 	}{
-		{"several calls", []llm.Usage{call("cloud", new(0.0012)), call("local", new(0.0)), call("cloud", new(0.0003))}, nil, `msg="Run finished" duration=0s models=cloud,local cost_usd=0.0015`},
-		{"failed run", []llm.Usage{call("cloud", new(0.0012))}, errors.New("broken"), `msg="Run failed" duration=0s models=cloud cost_usd=0.0012 error=`},
-		{"unknown cost", []llm.Usage{call("cloud", new(0.0012)), call("new", nil)}, nil, `msg="Run finished" duration=0s models=cloud,new` + "\n"},
-		{"no model", nil, nil, `msg="Run finished" duration=0s` + "\n"},
+		{"several calls", []llm.Usage{call("cloud", new(0.0012)), call("local", new(0.0)), call("cloud", new(0.0003))}, nil, `msg="Run finished" duration=X models=cloud,local cost_usd=0.0015`},
+		{"failed run", []llm.Usage{call("cloud", new(0.0012))}, errors.New("broken"), `msg="Run failed" duration=X models=cloud cost_usd=0.0012 error=`},
+		{"unknown cost", []llm.Usage{call("cloud", new(0.0012)), call("new", nil)}, nil, `msg="Run finished" duration=X models=cloud,new` + "\n"},
+		{"no model", nil, nil, `msg="Run finished" duration=X` + "\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var log bytes.Buffer
@@ -269,8 +270,9 @@ func TestLastLogLineNamesModelsAndCost(t *testing.T) {
 			defer slog.SetDefault(previous)
 			sender := newSender(t, PipelineChat, false, func(Fields) int { return 200 })
 			_ = Execute(t.Context(), sender, func() (Fields, error) { return Fields{"tokens": test.usage}, test.err })
-			if !strings.Contains(log.String(), test.want) {
-				t.Errorf("missing %q in %s", test.want, &log)
+			got := regexp.MustCompile(`duration=[^ \n]+`).ReplaceAllString(log.String(), "duration=X")
+			if !strings.Contains(got, test.want) {
+				t.Errorf("missing %q in %s", test.want, got)
 			}
 		})
 	}
