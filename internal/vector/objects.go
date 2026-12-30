@@ -8,9 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sync"
+	"slices"
 
-	"github.com/ls1intum/Pyris/internal/guard"
 	weaviate "github.com/weaviate/weaviate/grpc/generated/protocol/v1"
 )
 
@@ -130,8 +129,8 @@ func (c *Client) Get(ctx context.Context, collection, id string) (Object, error)
 	return object, err
 }
 
-// Exists reports whether a row can really be read. A search can still find a
-// row that is gone, see [Client.ConfirmStored].
+// Exists reports whether the object store has a row with this ID. It sends one
+// HTTP request. Use [Client.ConfirmStored] to check many rows.
 func (c *Client) Exists(ctx context.Context, collection, id string) (bool, error) {
 	err := retry(ctx, func() error {
 		return c.request(ctx, http.MethodHead, objectPath(collection, id), nil, nil)
@@ -173,59 +172,36 @@ func (c *Client) Scan(ctx context.Context, collection string, properties []strin
 	}
 }
 
-// ConfirmStored returns the rows that can really be read, in the same order.
+// confirmBatchSize is the number of rows that [Client.ConfirmStored] looks up
+// with one query.
+const confirmBatchSize = 500
+
+// ConfirmStored returns the rows that a query for their IDs finds, in the same
+// order. An error in one of the queries fails the whole call.
 //
-// An interrupted write can leave a row that a search returns although it does
-// not exist. Nothing can delete it, and counting it would make a unit look
-// damaged forever. concurrency is the number of rows that are checked at the
-// same time.
-func (c *Client) ConfirmStored(ctx context.Context, collection string, rows []Hit, concurrency int) ([]Hit, error) {
-	if len(rows) == 0 {
-		return rows, nil
-	}
-	ctx, cancel := context.WithCancel(WithRetryBudget(ctx))
-	defer cancel()
-	var workers sync.WaitGroup
-	var firstError error
-	var once sync.Once
-	present := make([]bool, len(rows))
-	positions := make(chan int)
-	for range min(len(rows), max(1, concurrency)) {
-		workers.Go(func() {
-			for position := range positions {
-				found, err := guard.Call(ctx, func() (bool, error) { return c.Exists(ctx, collection, rows[position].ID) })
-				if err != nil {
-					// The first failure ends the other checks as well.
-					once.Do(func() {
-						firstError = err
-						cancel()
-					})
-					return
-				}
-				present[position] = found
-			}
-		})
-	}
-send:
-	for position := range rows {
-		select {
-		case positions <- position:
-		case <-ctx.Done():
-			break send
-		}
-	}
-	close(positions)
-	workers.Wait()
-	if firstError != nil {
-		return nil, firstError
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
+// An interrupted write can leave a row that other filters still match, although
+// it cannot be found by its ID. Counting it would make a complete unit look
+// damaged.
+func (c *Client) ConfirmStored(ctx context.Context, collection string, rows []Hit) ([]Hit, error) {
+	ctx = WithRetryBudget(ctx)
 	confirmed := make([]Hit, 0, len(rows))
-	for position, row := range rows {
-		if present[position] {
-			confirmed = append(confirmed, row)
+	for chunk := range slices.Chunk(rows, confirmBatchSize) {
+		ids := make([]string, len(chunk))
+		for i, row := range chunk {
+			ids[i] = row.ID
+		}
+		found, err := c.search(ctx, collection, Query{Filter: IDIn(ids), Limit: len(ids)}, "")
+		if err != nil {
+			return nil, err
+		}
+		stored := make(map[string]bool, len(found))
+		for _, row := range found {
+			stored[row.ID] = true
+		}
+		for _, row := range chunk {
+			if stored[row.ID] {
+				confirmed = append(confirmed, row)
+			}
 		}
 	}
 	return confirmed, nil

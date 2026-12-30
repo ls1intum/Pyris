@@ -41,7 +41,7 @@ func (r *Reader) FAQs(ctx context.Context, baseURL string) (api.FaqCensusDTO, er
 	// countRows checks and counts the collected rows. They are handled in
 	// groups, so that a large collection does not have to fit into memory.
 	countRows := func() error {
-		confirmed, err := r.Index.DB.ConfirmStored(ctx, vector.FAQs, rows, r.Index.Config.LectureIngestion.CensusConfirmConcurrency)
+		confirmed, err := r.Index.DB.ConfirmStored(ctx, vector.FAQs, rows)
 		if err != nil {
 			return err
 		}
